@@ -2,6 +2,4 @@
 
 package fsutil
 
-func IsTransient(err error) bool {
-	return false
-}
+var transientErrors []error

@@ -76,7 +76,7 @@ func ReadAll(repoPath, siteUID string) ([]types.HistoryEntry, error) {
 
 func ReadAllSites(repoPath string) ([]types.HistoryEntry, error) {
 	base := fsutil.PathOS(repoPath, ".vit", dirName)
-	sites, err := os.ReadDir(base)
+	sites, err := readDirRetry(base)
 	if fsutil.IsNotExist(err) {
 		return nil, nil
 	}
@@ -174,7 +174,7 @@ func walkStreams(
 	visit func(site string, segs []string, siteDir string) (Position, error),
 ) (Cursor, error) {
 	base := fsutil.PathOS(repoPath, ".vit", dirName)
-	sites, err := os.ReadDir(base)
+	sites, err := readDirRetry(base)
 	if err != nil && !fsutil.IsNotExist(err) {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func walkStreams(
 }
 
 func completeLines(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFileRetry(path)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func findActiveSegment(dir string) (string, int, error) {
 }
 
 func listSegments(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+	entries, err := readDirRetry(dir)
 	if fsutil.IsNotExist(err) {
 		return nil, nil
 	}
@@ -320,7 +320,7 @@ func nextSegmentName(currentPath string) string {
 }
 
 func countLines(path string) (int, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFileRetry(path)
 	if fsutil.IsNotExist(err) {
 		return 0, nil
 	}
@@ -337,9 +337,29 @@ func countLines(path string) (int, error) {
 }
 
 func readSegment(path string) ([]types.HistoryEntry, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFileRetry(path)
 	if err != nil {
 		return nil, err
 	}
 	return parseLines(strings.Split(string(data), "\n")), nil
+}
+
+func readDirRetry(dir string) ([]os.DirEntry, error) {
+	var entries []os.DirEntry
+	err := fsutil.RetryTransient(func() error {
+		var rerr error
+		entries, rerr = os.ReadDir(dir)
+		return rerr
+	})
+	return entries, err
+}
+
+func readFileRetry(path string) ([]byte, error) {
+	var data []byte
+	err := fsutil.RetryTransient(func() error {
+		var rerr error
+		data, rerr = os.ReadFile(path)
+		return rerr
+	})
+	return data, err
 }
