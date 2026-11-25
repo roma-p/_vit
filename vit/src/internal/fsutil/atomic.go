@@ -35,6 +35,12 @@ func WriteFileAtomic(filename string, mode os.FileMode, write func(f *os.File) e
 		return fmt.Errorf("failed to sync temp file: %w", err)
 	}
 
+	tmpInfo, err := tmpFile.Stat()
+	if err != nil {
+		tmpFile.Close()
+		os.Remove(tmpPath)
+		return fmt.Errorf("failed to stat temp file: %w", err)
+	}
 	if err := tmpFile.Close(); err != nil {
 		os.Remove(tmpPath)
 		return fmt.Errorf("failed to close temp file: %w", err)
@@ -45,7 +51,7 @@ func WriteFileAtomic(filename string, mode os.FileMode, write func(f *os.File) e
 		return fmt.Errorf("failed to chmod temp file: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, filename); err != nil {
+	if err := renameKnown(tmpPath, filename, tmpInfo); err != nil {
 		os.Remove(tmpPath)
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}
@@ -102,13 +108,36 @@ func RemoveFileAtomic(filename string) error {
 	base := BaseOS(filename)
 	tmpFile := PathOS(dir, fmt.Sprintf(".%s.tmp.%d", base, time.Now().UnixNano()))
 
-	if err := os.Rename(filename, tmpFile); err != nil {
+	if err := renameOnce(filename, tmpFile); err != nil {
 		return fmt.Errorf("failed to move file to temp location: %w", err)
 	}
 	if err := os.Remove(tmpFile); err != nil {
 		return fmt.Errorf("failed to remove temp file: %w", err)
 	}
 	return nil
+}
+
+var renameFn = os.Rename
+
+func renameOnce(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	return renameKnown(src, dst, info)
+}
+
+// renameKnown renames src, whose identity is srcInfo, to dst. A rename replayed by an NFS client after
+// a lost reply fails with ENOENT although it happened: it succeeded when dst is now src's inode.
+func renameKnown(src, dst string, srcInfo os.FileInfo) error {
+	err := renameFn(src, dst)
+	if err == nil || !IsNotExist(err) {
+		return err
+	}
+	if got, serr := os.Lstat(dst); serr == nil && os.SameFile(got, srcInfo) {
+		return nil
+	}
+	return err
 }
 
 // syncDir syncs a directory to ensure the directory entry

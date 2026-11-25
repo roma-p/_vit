@@ -140,7 +140,7 @@ func copyOneRequest(
 		cleanup()
 		return err
 	}
-	if err := os.Rename(tmpDir, dstRoot); err != nil {
+	if err := renameOnce(tmpDir, dstRoot); err != nil {
 		cleanup()
 		return err
 	}
