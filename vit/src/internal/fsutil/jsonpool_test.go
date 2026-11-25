@@ -99,3 +99,40 @@ func stealLock(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestReleaseWriteLocksKeepsTheDataCached(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.json")
+	if err := NewJSONHandlerFromPath(path, &testData{Name: "before"}).Write(); err != nil {
+		t.Fatal(err)
+	}
+	pool := NewJSONHandlerPool()
+	defer pool.ReleaseAll()
+	h, err := ResolveHandler[testData](context.Background(), pool, path, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Data.Name = "after"
+	if err := pool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+
+	pool.ReleaseWriteLocks()
+	if _, err := os.Stat(lockDirPath(path)); !os.IsNotExist(err) {
+		t.Fatalf("write lock still held: %v", err)
+	}
+	read, err := ResolveHandler[testData](context.Background(), pool, path, false, nil)
+	if err != nil || read.Data.Name != "after" {
+		t.Fatalf("cached read = %+v, %v", read.Data, err)
+	}
+	h.Data.Name = "not flushed"
+	if err := pool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := ResolveHandler[testData](context.Background(), pool, path, true, nil)
+	if err != nil || again.Data.Name != "after" {
+		t.Fatalf("write again = %+v, %v", again.Data, err)
+	}
+	if _, err := os.Stat(lockDirPath(path)); err != nil {
+		t.Fatalf("write lock not taken again: %v", err)
+	}
+}

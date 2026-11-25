@@ -123,6 +123,7 @@ func run(
 			if flushErr == nil {
 				flushErr = tx.ensureStillValid()
 			}
+			r.Opctx.JSONPool.ReleaseWriteLocks()
 			phases.mark("flush")
 
 			// 4. Best effort finish: presentation, cache update.

@@ -399,6 +399,7 @@ type docOperation struct {
 	validateErr    error
 	duringDBUpdate func()
 	duringWrite    func()
+	duringFinish   func()
 	waitForCancel  bool
 	finished       bool
 }
@@ -446,6 +447,9 @@ func (o *docOperation) DBUpdate(
 func (o *docOperation) Finish(
 	context.Context, *opcontext.OperationContext, *db.Client, *slog.Logger, workspace.Presenter,
 ) {
+	if o.duringFinish != nil {
+		o.duringFinish()
+	}
 	o.finished = true
 }
 
@@ -555,5 +559,27 @@ func TestTransactionReapsOrphanedTransactionFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
 		t.Fatalf("orphan still there: %v", err)
+	}
+}
+
+func TestDocLocksAreReleasedBeforeFinish(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "asset.json")
+	writeDoc(t, doc, "before")
+	lock := filepath.Join(repo, ".asset.json.lock")
+	op := &docOperation{path: doc, value: "after", duringFinish: func() {
+		if _, err := os.Stat(lock); !os.IsNotExist(err) {
+			t.Errorf("doc lock held during Finish: %v", err)
+		}
+		if got := readDoc(t, doc); got != "after" {
+			t.Errorf("doc during Finish = %q", got)
+		}
+	}}
+
+	if err := runDoc(t, repo, op); err != nil {
+		t.Fatal(err)
+	}
+	if !op.finished {
+		t.Fatal("Finish skipped")
 	}
 }

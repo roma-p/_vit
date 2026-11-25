@@ -113,6 +113,19 @@ func (p *JSONHandlerPool) lostLock() (string, bool) {
 	return "", false
 }
 
+// ReleaseWriteLocks releases the locks of the flushed write entries, which stay cached for reads.
+func (p *JSONHandlerPool) ReleaseWriteLocks() {
+	for _, path := range p.order {
+		entry, ok := p.data[path]
+		if !ok || !entry.forWrite {
+			continue
+		}
+		releaseOwnedLock(entry.lockDir, entry.lockID)
+		entry.forWrite, entry.lockDir, entry.lockID = false, "", nil
+	}
+	p.order = nil
+}
+
 // Release releases a single entry and its lock. No-op if not cached.
 func (p *JSONHandlerPool) Release(path string) {
 	entry, ok := p.data[path]
