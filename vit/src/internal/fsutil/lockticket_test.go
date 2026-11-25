@@ -1,0 +1,137 @@
+package fsutil
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestLockReplayedLinkIsStillOurs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "asset.json")
+	linkFn = func(oldname, newname string) error {
+		if err := os.Link(oldname, newname); err != nil {
+			return err
+		}
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EEXIST}
+	}
+	t.Cleanup(func() { linkFn = os.Link })
+
+	lock, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ReleaseExclusiveLock(lock)
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 0 {
+		t.Fatalf("left after release: %v", names(entries))
+	}
+}
+
+func TestLockHeldByAnotherIsLeftAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "asset.json")
+	other, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherInfo, _ := os.Stat(other)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := AcquireExclusiveLock(ctx, path); err == nil {
+		t.Fatal("acquired a held lock")
+	}
+	if info, err := os.Stat(other); err != nil || !os.SameFile(info, otherInfo) {
+		t.Fatalf("held lock touched: %v", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 2 {
+		t.Fatalf("our ticket left behind: %v", names(entries))
+	}
+}
+
+func TestLockReleaseSparesALockTakenOver(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "asset.json")
+	lock, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ReleaseExclusiveLock(lock)
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("the lock of the new holder was removed: %v", err)
+	}
+}
+
+func TestLockLegacyDirBlocksWhileFreshThenIsReclaimed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "asset.json")
+	legacy := lockDirPath(path)
+	if err := os.Mkdir(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := AcquireExclusiveLock(ctx, path); err == nil {
+		t.Fatal("acquired over a fresh legacy lock dir")
+	}
+
+	old := time.Now().Add(-2 * LockAcquireTimeout)
+	if err := os.Chtimes(legacy, old, old); err != nil {
+		t.Fatal(err)
+	}
+	stale := legacy + ".deadbeef"
+	if err := os.WriteFile(stale, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ReleaseExclusiveLock(lock)
+	if info, err := os.Stat(lock); err != nil || info.IsDir() {
+		t.Fatalf("lock = %v, %v", info, err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale ticket kept: %v", err)
+	}
+}
+
+func TestLockAcquiredAfterALongWaitIsFresh(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "asset.json")
+	other, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(KeepaliveInterval + 500*time.Millisecond)
+		ReleaseExclusiveLock(other)
+	}()
+
+	lock, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ReleaseExclusiveLock(lock)
+	info, err := os.Stat(lock)
+	if err != nil || time.Since(info.ModTime()) > KeepaliveInterval {
+		t.Fatalf("acquired lock is %s old (%v)", time.Since(info.ModTime()), err)
+	}
+}
+
+func names(entries []os.DirEntry) []string {
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
