@@ -1,7 +1,9 @@
 package vit_test
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	testutils "vit/internal/testhelpers"
@@ -40,4 +42,48 @@ func TestCommit_presentsCommittedContent(t *testing.T) {
 
 	testutils.AssertEqual(t, env.read(filepath.Join(commitPath, "a.txt")), "WWW")        // edited → captured
 	testutils.AssertEqual(t, env.read(filepath.Join(commitPath, "sub", "b.txt")), "BBB") // unchanged → inherited & present
+}
+
+func depEdges(t *testing.T, g *types.DepGraph) []string {
+	t.Helper()
+	if g == nil {
+		return nil
+	}
+	var out []string
+	for _, e := range g.Edges {
+		out = append(out, e.Consumer.ObjectPath()+" "+e.Provider.RelativePath()+" "+e.Name+" "+string(e.Type))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// After a snapshot the branch head's closure is derived from the commit's: it must be the closure
+// rebuilt from the truth.
+func TestSnapshotCachesTheClosureTheTruthGives(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("lib/surf"), env.fileSrc("surf.ma", "s1")))
+	must(env.Tag(ctx, env.branchRef("lib/surf"), "approved", "ok"))
+	must(env.Add(ctx, env.abs("shot/layout"), env.fileSrc("layout.ma", "l1")))
+	ws := must(env.Add(ctx, env.abs("shot/anim"), env.fileSrc("anim.ma", "a1"))).String
+	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("lib/surf")+"@tag=approved", ".src/surf"))
+	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.branchRef("shot/layout"), ".src/layout"))
+	env.editFile(filepath.Join(ws, "anim.ma"), "anim v2")
+	snapshot := must(env.Snapshot(ctx, env.branchRef("shot/anim"), "v2")).String
+
+	views := []string{env.branchRef("shot/anim"), snapshot}
+	cached := make([][]string, len(views))
+	for i, v := range views {
+		cached[i] = depEdges(t, must(env.Ls(ctx, v)).Object.Dependencies)
+		if len(cached[i]) != 2 {
+			t.Fatalf("%s: cached edges %v", v, cached[i])
+		}
+	}
+	if err := os.RemoveAll(env.depGraphDir()); err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range views {
+		if rebuilt := depEdges(t, must(env.Ls(ctx, v)).Object.Dependencies); !slices.Equal(rebuilt, cached[i]) {
+			t.Fatalf("%s: cached %v, rebuilt from the truth %v", v, cached[i], rebuilt)
+		}
+	}
 }

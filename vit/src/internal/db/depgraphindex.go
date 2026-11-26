@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -108,21 +110,12 @@ func GetDependencies(
 	dbClient *Client,
 	ref *types.Ref,
 ) (*types.DepGraph, error) {
-	idx, err := dbClient.GetTreeIndex(ctx, opctx, ref.RepoPath)
+	cached, err := cachedClosures(ctx, opctx, dbClient, []*types.Ref{ref})
 	if err != nil {
 		return nil, err
 	}
-	if entry, ok := idx.PathToID[ref.AssetPath]; ok &&
-		entry.Type == types.TreeNodeTypeAsset && entry.AssetUID != "" {
-		cache, err := readGraphCache(pathDepGraph(ref.RepoPath, entry.AssetUID), ref)
-		if err != nil {
-			return nil, err
-		}
-		if cache != nil {
-			if g, ok := cache.forward(ref); ok {
-				return g, nil // HIT — index lookup + cache read, no JSON.
-			}
-		}
+	if cached[0] != nil {
+		return cached[0], nil // HIT — index lookup + cache read, no JSON.
 	}
 	// MISS build from truth IN MEMORY, do not persist
 	// (only the owning asset's Finish writes the cache, under its own lock).
@@ -260,6 +253,21 @@ func buildDependencies(
 	}
 	g.AddNode(root, node)
 
+	var children []*types.Ref
+	for _, dep := range deps {
+		if dep.Type == types.AssetDependencySource {
+			children = append(children, dep.RefResolved)
+		}
+	}
+	cached, err := cachedClosures(ctx, opctx, dbClient, children)
+	if err != nil {
+		return nil, err
+	}
+	childGraphs := make(map[*types.Ref]*types.DepGraph, len(children))
+	for i, child := range children {
+		childGraphs[child] = cached[i]
+	}
+
 	for name, dep := range deps {
 		switch dep.Type {
 		case types.AssetDependencySource:
@@ -267,9 +275,11 @@ func buildDependencies(
 			if err := g.Connect(root, child, dep.RefSpec, name, dep.Type); err != nil {
 				return nil, err
 			}
-			childG, err := GetDependencies(ctx, opctx, dbClient, child)
-			if err != nil {
-				return nil, err
+			childG := childGraphs[child]
+			if childG == nil {
+				if childG, err = buildDependencies(ctx, opctx, dbClient, child); err != nil {
+					return nil, err
+				}
 			}
 			g.Merge(childG)
 		case types.AssetDependencyProduct:
@@ -376,8 +386,23 @@ func cacheDependencies(
 	dbClient *Client,
 	refs ...*types.Ref,
 ) ([]*types.DepGraph, error) {
+	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, refs[0], false)
+	if err != nil {
+		return nil, err
+	}
 	graphs := make([]*types.DepGraph, len(refs))
+	firstDeps, _, err := dependenciesForRef(asset.Data, refs[0])
+	if err != nil {
+		return nil, err
+	}
 	for i, ref := range refs {
+		if i > 0 {
+			if deps, node, err := dependenciesForRef(asset.Data, ref); err == nil && reflect.DeepEqual(deps, firstDeps) {
+				closure, _ := normalizeClosure(refs[0].RepoUID, refs[0].AssetPath, refs[0].ObjectPath(), graphs[0])
+				graphs[i] = expandClosure(ref, closure, node)
+				continue
+			}
+		}
 		g, err := buildDependencies(ctx, opctx, dbClient, ref)
 		if err != nil {
 			return nil, err
@@ -385,10 +410,6 @@ func cacheDependencies(
 		graphs[i] = g
 	}
 
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, refs[0], false)
-	if err != nil {
-		return nil, err
-	}
 	cachePath := pathDepGraph(refs[0].RepoPath, asset.Data.AssetUID)
 
 	cache, err := readGraphCache(cachePath, refs[0])
@@ -413,6 +434,53 @@ func cacheDependencies(
 
 // readGraphCache reads the cache file of owner's asset. Forward closures in the former layout (one
 // full closure per object) are converted, so the cache is not lost.
+// cachedClosures reads the cached closures of refs, in parallel: each is a small file read, bound by the
+// filesystem's latency. A ref with no cached closure gets nil.
+func cachedClosures(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	refs []*types.Ref,
+) ([]*types.DepGraph, error) {
+	paths := make([]string, len(refs))
+	for i, ref := range refs {
+		idx, err := dbClient.GetTreeIndex(ctx, opctx, ref.RepoPath)
+		if err != nil {
+			return nil, err
+		}
+		if entry, ok := idx.PathToID[ref.AssetPath]; ok && entry.Type == types.TreeNodeTypeAsset && entry.AssetUID != "" {
+			paths[i] = pathDepGraph(ref.RepoPath, entry.AssetUID)
+		}
+	}
+	out := make([]*types.DepGraph, len(refs))
+	errs := make([]error, len(refs))
+	var wg sync.WaitGroup
+	for i, path := range paths {
+		if path == "" {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cache, err := readGraphCache(path, refs[i])
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			if cache != nil {
+				out[i], _ = cache.forward(refs[i])
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func readGraphCache(path string, owner *types.Ref) (*GraphCache, error) {
 	b, err := os.ReadFile(path)
 	if fsutil.IsNotExist(err) {
