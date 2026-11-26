@@ -495,13 +495,18 @@ func (d hookDoc) MarshalJSON() ([]byte, error) {
 
 func runDoc(t *testing.T, repo string, op Operation) error {
 	t.Helper()
+	return runDocCtx(t, context.Background(), repo, op)
+}
+
+func runDocCtx(t *testing.T, ctx context.Context, repo string, op Operation) error {
+	t.Helper()
 	opctx := &opcontext.OperationContext{
 		User:      "tester",
 		TimeStamp: time.Now(),
 		JSONPool:  fsutil.NewJSONHandlerPool(),
 	}
 	t.Cleanup(opctx.Close)
-	return Run(context.Background(), Request{
+	return Run(ctx, Request{
 		Opctx:     opctx,
 		Operation: op,
 		Logger:    slog.New(slog.DiscardHandler),
@@ -614,5 +619,28 @@ func TestScanLockLostBeforeStakingEndsFailsTheTransaction(t *testing.T) {
 	}
 	if _, err := os.Stat(lock); err != nil {
 		t.Fatalf("the new holder's lock was removed: %v", err)
+	}
+}
+
+func TestHistoryIsRecordedWhenCancelledAfterTheWrite(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "asset.json")
+	writeDoc(t, doc, "before")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	busy := func() {
+		cancel()
+		lock, err := fsutil.AcquireExclusiveLock(context.Background(), filepath.Join(repo, ".vit", "history", ".lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(300*time.Millisecond, func() { fsutil.ReleaseExclusiveLock(lock) })
+	}
+
+	if err := runDocCtx(t, ctx, repo, &docOperation{path: doc, value: "after", duringFinish: busy}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := history.ReadAll(repo, ""); len(entries) != 1 {
+		t.Fatalf("history after a cancel past the write: %+v", entries)
 	}
 }

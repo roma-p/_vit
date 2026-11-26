@@ -152,7 +152,7 @@ func run(
 	//    outside the repo transaction lock, best-effort
 	//    (attribute changes are recorded before the flush, by recordAttrEntry)
 	phases.mark("release")
-	recordHistory(ctx, r, tids, concurrent)
+	recordHistory(context.WithoutCancel(ctx), r, tids, concurrent)
 	phases.mark("history")
 	return err
 }
