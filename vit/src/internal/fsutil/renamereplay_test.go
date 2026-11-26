@@ -17,7 +17,7 @@ func replayRename(t *testing.T, done bool) {
 		}
 		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.ENOENT}
 	}
-	t.Cleanup(func() { renameFn = os.Rename })
+	t.Cleanup(func() { renameFn = rename })
 }
 
 func writeAtomic(path, data string) error {

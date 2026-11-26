@@ -136,16 +136,21 @@ func copyOneRequest(
 		}
 	}
 
-	if err := syncDir(tmpDir); err != nil {
+	tmpInfo, err := os.Lstat(tmpDir)
+	if err != nil {
 		cleanup()
 		return err
 	}
-	if err := renameOnce(tmpDir, dstRoot); err != nil {
+	if err := syncDirOn(tmpDir, tmpInfo); err != nil {
+		cleanup()
+		return err
+	}
+	if err := renameKnown(tmpDir, dstRoot, tmpInfo); err != nil {
 		cleanup()
 		return err
 	}
 
-	_ = syncDir(dstParent)
+	_ = syncDirOn(dstParent, tmpInfo)
 	return nil
 }
 

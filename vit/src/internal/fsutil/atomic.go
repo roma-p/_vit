@@ -17,11 +17,11 @@ func WriteFileAtomic(filename string, mode os.FileMode, write func(f *os.File) e
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
-	tmpFile, err := os.CreateTemp(dir, ".tmp-*")
+	tmpPath := PathOS(dir, ".tmp-"+GenerateUID(8))
+	tmpFile, err := os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE, mode)
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
-	tmpPath := tmpFile.Name()
 
 	if err := write(tmpFile); err != nil {
 		tmpFile.Close()
@@ -41,14 +41,16 @@ func WriteFileAtomic(filename string, mode os.FileMode, write func(f *os.File) e
 		os.Remove(tmpPath)
 		return fmt.Errorf("failed to stat temp file: %w", err)
 	}
+	if tmpInfo.Mode().Perm() != mode.Perm() {
+		if err := tmpFile.Chmod(mode); err != nil {
+			tmpFile.Close()
+			os.Remove(tmpPath)
+			return fmt.Errorf("failed to chmod temp file: %w", err)
+		}
+	}
 	if err := tmpFile.Close(); err != nil {
 		os.Remove(tmpPath)
 		return fmt.Errorf("failed to close temp file: %w", err)
-	}
-
-	if err := os.Chmod(tmpPath, mode); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("failed to chmod temp file: %w", err)
 	}
 
 	if err := renameKnown(tmpPath, filename, tmpInfo); err != nil {
@@ -56,8 +58,7 @@ func WriteFileAtomic(filename string, mode os.FileMode, write func(f *os.File) e
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}
 
-	// Flush directory entry so NFS clients see the new file.
-	_ = syncDir(dir)
+	_ = syncDirOn(dir, tmpInfo)
 
 	return nil
 }
@@ -117,7 +118,7 @@ func RemoveFileAtomic(filename string) error {
 	return nil
 }
 
-var renameFn = os.Rename
+var renameFn = rename
 
 func renameOnce(src, dst string) error {
 	info, err := os.Lstat(src)
@@ -138,6 +139,13 @@ func renameKnown(src, dst string, srcInfo os.FileInfo) error {
 		return nil
 	}
 	return err
+}
+
+func syncDirOn(dir string, on os.FileInfo) error {
+	if onNetworkFS(dir, on) {
+		return nil
+	}
+	return syncDir(dir)
 }
 
 // syncDir syncs a directory to ensure the directory entry
