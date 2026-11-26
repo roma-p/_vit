@@ -135,3 +135,56 @@ func names(entries []os.DirEntry) []string {
 	}
 	return out
 }
+
+func TestHeldLockIsKeptAlive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node.json")
+	lock, err := AcquireExclusiveLock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ReleaseExclusiveLock(lock)
+
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	heldTickets.Lock()
+	ticket := heldTickets.byLock[lock]
+	ticket.touched = old
+	heldTickets.byLock[lock] = ticket
+	heldTickets.Unlock()
+
+	touchHeldTickets()
+	if stale, err := IsStaleAt(lock, time.Now(), LockStaleAfter); err != nil || stale {
+		t.Fatalf("held lock left stale (err %v)", err)
+	}
+}
+
+func TestLockOfAStoppedHolderIsTakenOverWithinSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		age      time.Duration
+		takeover bool
+	}{
+		{5 * time.Second, false},
+		{15 * time.Second, true},
+	} {
+		path := filepath.Join(t.TempDir(), "node.json")
+		held := lockDirPath(path)
+		if err := os.WriteFile(held, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mtime := time.Now().Add(-tc.age)
+		if err := os.Chtimes(held, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		lock, err := AcquireExclusiveLock(ctx, path)
+		cancel()
+		if (err == nil) != tc.takeover {
+			t.Fatalf("lock aged %s: acquired = %v, want %v", tc.age, err == nil, tc.takeover)
+		}
+		if err == nil {
+			ReleaseExclusiveLock(lock)
+		}
+	}
+}

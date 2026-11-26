@@ -15,6 +15,7 @@ import (
 
 const (
 	LockAcquireTimeout = 60 * time.Second
+	LockStaleAfter     = 10 * time.Second
 	KeepaliveInterval  = 2 * time.Second
 	initialBackoff     = 50 * time.Millisecond
 	maxBackoff         = 100 * time.Millisecond
@@ -28,36 +29,14 @@ func AcquireExclusiveLock(ctx context.Context, lockPath string) (string, error) 
 	return lock, err
 }
 
-// AcquireExclusiveLockWithKeepalive is like AcquireExclusiveLock but spawns a
-// goroutine that periodically touches the lock directory to prevent orphan cleanup.
-// Use this for long-running operations (file copies, transactions).
-// The returned stop function stops the keepalive and releases the lock.
+// AcquireExclusiveLockWithKeepalive is AcquireExclusiveLock returning its release as a func.
+// Every held lock is kept alive (see keepHeldTicketsAlive).
 func AcquireExclusiveLockWithKeepalive(ctx context.Context, lockPath string) (stop func(), err error) {
 	lockDir, err := AcquireExclusiveLock(ctx, lockPath)
 	if err != nil {
 		return nil, err
 	}
-
-	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(KeepaliveInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-done:
-				return
-			case <-ticker.C:
-				_ = TouchNow(lockDir)
-			}
-		}
-	}()
-
-	return func() {
-		close(done)
-		ReleaseExclusiveLock(lockDir)
-	}, nil
+	return func() { ReleaseExclusiveLock(lockDir) }, nil
 }
 
 // ReleaseExclusiveLock releases a lock acquired by AcquireExclusiveLock, unless another process holds it now.
@@ -108,8 +87,8 @@ func WaitForLockRelease(ctx context.Context, lockPath string) error {
 		}
 		now := NowOn(DirOS(lockDir), info)
 		stale := false
-		if now.Sub(info.ModTime()) > LockAcquireTimeout {
-			stale, err = IsStaleAt(lockDir, now, LockAcquireTimeout)
+		if now.Sub(info.ModTime()) > LockStaleAfter {
+			stale, err = IsStaleAt(lockDir, now, LockStaleAfter)
 		}
 		if IsNotExist(err) {
 			return nil
@@ -141,10 +120,10 @@ func cleanOrphanedLock(lockDir string) {
 		return
 	}
 	now := NowOn(DirOS(lockDir), info)
-	if now.Sub(info.ModTime()) <= LockAcquireTimeout {
+	if now.Sub(info.ModTime()) <= LockStaleAfter {
 		return
 	}
-	if stale, _ := IsStaleAt(lockDir, now, LockAcquireTimeout); !stale {
+	if stale, _ := IsStaleAt(lockDir, now, LockStaleAfter); !stale {
 		return
 	}
 	_ = os.Remove(lockDir)
@@ -154,7 +133,7 @@ func cleanOrphanedLock(lockDir string) {
 		if !strings.HasPrefix(e.Name(), BaseOS(lockDir)+".") {
 			continue
 		}
-		if stale, _ := IsStaleAt(t, now, LockAcquireTimeout); stale {
+		if stale, _ := IsStaleAt(t, now, LockStaleAfter); stale {
 			_ = os.Remove(t)
 		}
 	}
@@ -175,15 +154,14 @@ func acquireLock(ctx context.Context, lockPath string) (string, os.FileInfo, err
 	backoff := initialBackoff
 	attempts := 0
 	start := time.Now()
-	touched := start
 	acquired := ""
 	defer func() { recordLockWait(lockPath, acquired, start, attempts) }()
 
 	for {
 		attempts++
-		if time.Since(touched) > KeepaliveInterval {
+		if time.Since(ticket.touched) > KeepaliveInterval {
 			_ = TouchNow(ticket.path)
-			touched = time.Now()
+			ticket.touched = time.Now()
 		}
 		if err := linkFn(ticket.path, lock); err == nil || ownsLock(lock, ticket) {
 			registerTicket(lock, ticket)
@@ -211,14 +189,40 @@ var heldTickets = struct {
 }{byLock: map[string]lockTicket{}}
 
 type lockTicket struct {
-	path string
-	id   os.FileInfo
+	path    string
+	id      os.FileInfo
+	touched time.Time
 }
+
+var startKeepalive sync.Once
 
 func registerTicket(lock string, ticket lockTicket) {
 	heldTickets.Lock()
-	defer heldTickets.Unlock()
 	heldTickets.byLock[lock] = ticket
+	heldTickets.Unlock()
+	startKeepalive.Do(func() { go keepHeldTicketsAlive() })
+}
+
+func keepHeldTicketsAlive() {
+	for range time.Tick(KeepaliveInterval / 2) {
+		touchHeldTickets()
+	}
+}
+
+func touchHeldTickets() {
+	heldTickets.Lock()
+	var due []string
+	for lock, t := range heldTickets.byLock {
+		if time.Since(t.touched) >= KeepaliveInterval {
+			due = append(due, t.path)
+			t.touched = time.Now()
+			heldTickets.byLock[lock] = t
+		}
+	}
+	heldTickets.Unlock()
+	for _, path := range due {
+		_ = TouchNow(path)
+	}
 }
 
 func takeTicket(lock string) (lockTicket, bool) {
@@ -246,7 +250,7 @@ func createTicket(path string) (lockTicket, error) {
 		os.Remove(path)
 		return lockTicket{}, err
 	}
-	return lockTicket{path: path, id: id}, nil
+	return lockTicket{path: path, id: id, touched: time.Now()}, nil
 }
 
 func ownsLock(lock string, ticket lockTicket) bool {
