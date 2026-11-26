@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -22,7 +21,14 @@ type Pointer struct {
 
 type PointerJSON = fsutil.JSONHandler[Pointer]
 
+// RefPointers is the reverse index of an asset's Pointers: where each of its objects is presented.
+// The Pointer it names stays the truth.
+type RefPointers struct {
+	Workspaces map[string]string `json:"workspaces"` // object path -> workspace path relative to repo root
+}
+
 func writePointer(
+	ctx context.Context,
 	pool *fsutil.JSONHandlerPool,
 	repoPath, wsPath string,
 	ref *types.Ref,
@@ -34,6 +40,9 @@ func writePointer(
 
 	path := pointerPath(repoPath, rel)
 	pool.Release(path)
+	if err := editRefPointers(ctx, repoPath, ref.AssetPath, func(w map[string]string) { w[ref.ObjectPath()] = rel }); err != nil {
+		return newErrWorkspaceInternal(err, "pointer: reverse write failed for "+rel)
+	}
 	h := fsutil.NewJSONHandlerFromPath(path, &Pointer{WorkspacePath: rel, Ref: *ref})
 	if err := h.Write(); err != nil {
 		return newErrWorkspaceInternal(err, "pointer: write failed for "+rel)
@@ -81,62 +90,49 @@ func ResolveCreateTarget(
 	return ref, nil
 }
 
-// ResolveWorkspacePathFromRef finds where a ref is materialized by scanning its
-// asset's pointer files and matching the recorded ref.
+// ResolveWorkspacePathFromRef finds where a ref is presented: its reverse pointer names the
+// workspace, whose pointer must record that ref.
 func ResolveWorkspacePathFromRef(repoPath string, ref *types.Ref) (string, bool, error) {
-	var kind string
 	switch ref.RefType {
-	case types.RefTypeBranch:
-		kind = "branches"
-	case types.RefTypeCommit:
-		kind = "snapshots"
-	case types.RefTypeTag:
-		kind = "tags"
+	case types.RefTypeBranch, types.RefTypeCommit, types.RefTypeTag:
 	default:
 		return "", false, nil
 	}
-	base := fsutil.PathOS(repoPath, ".vit", "workspace", "pointers",
-		fsutil.PathInternal(ref.AssetPath, kind))
-	return scanPointersForRef(base, ref)
-}
-
-func scanPointersForRef(dir string, ref *types.Ref) (string, bool, error) {
-	entries, err := os.ReadDir(dir)
-	if fsutil.IsNotExist(err) {
+	reverse, err := fsutil.NewJSONHandlerFromFile[RefPointers](refPointersPath(repoPath, ref.AssetPath))
+	if err != nil {
 		return "", false, nil
 	}
-	if err != nil {
-		return "", false, newErrWorkspaceInternal(err, "pointer: scan failed for "+dir)
+	rel, ok := reverse.Data.Workspaces[ref.ObjectPath()]
+	if !ok {
+		return "", false, nil
 	}
-	for _, e := range entries {
-		full := fsutil.PathOS(dir, e.Name())
-		if e.IsDir() { // tags nest by family
-			if p, ok, err := scanPointersForRef(full, ref); err != nil || ok {
-				return p, ok, err
-			}
-			continue
-		}
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		h, err := fsutil.NewJSONHandlerFromFile[Pointer](full)
-		if err != nil {
-			continue // tolerate a corrupt/partial pointer
-		}
-		if sameObject(&h.Data.Ref, ref) {
-			return h.Data.WorkspacePath, true, nil
-		}
+	h, err := fsutil.NewJSONHandlerFromFile[Pointer](pointerPath(repoPath, rel))
+	if err != nil || !sameObject(&h.Data.Ref, ref) {
+		return "", false, nil
 	}
-	return "", false, nil
+	return rel, true, nil
 }
 
-func RemovePointer(repoPath, wsPath string) error {
+func RemovePointer(ctx context.Context, repoPath, wsPath string) error {
 	rel, err := fsutil.RelInternal(repoPath, wsPath)
 	if err != nil {
 		return newErrWorkspaceInternal(err, "pointer: workspace path outside repo: "+wsPath)
 	}
-	if err := os.Remove(pointerPath(repoPath, rel)); err != nil && !fsutil.IsNotExist(err) {
+	path := pointerPath(repoPath, rel)
+	h, readErr := fsutil.NewJSONHandlerFromFile[Pointer](path)
+	if err := os.Remove(path); err != nil && !fsutil.IsNotExist(err) {
 		return newErrWorkspaceInternal(err, "pointer: remove failed for "+rel)
+	}
+	if readErr != nil {
+		return nil
+	}
+	obj := h.Data.Ref.ObjectPath()
+	if err := editRefPointers(ctx, repoPath, h.Data.Ref.AssetPath, func(w map[string]string) {
+		if w[obj] == rel {
+			delete(w, obj)
+		}
+	}); err != nil {
+		return newErrWorkspaceInternal(err, "pointer: reverse remove failed for "+rel)
 	}
 	return nil
 }
@@ -198,6 +194,34 @@ func tryResolveRef(
 
 func pointerPath(repoPath, rel string) string {
 	return fsutil.PathOS(repoPath, ".vit", "workspace", "pointers", rel+".json")
+}
+
+func refPointersPath(repoPath, assetPath string) string {
+	return fsutil.PathOS(repoPath, ".vit", "workspace", "refs", assetPath+".json")
+}
+
+func editRefPointers(ctx context.Context, repoPath, assetPath string, edit func(map[string]string)) error {
+	path := refPointersPath(repoPath, assetPath)
+	lock, err := fsutil.AcquireExclusiveLock(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer fsutil.ReleaseExclusiveLock(lock)
+	reverse, err := fsutil.NewJSONHandlerFromFile[RefPointers](path)
+	if fsutil.IsNotExist(err) {
+		reverse, err = fsutil.NewJSONHandlerFromPath(path, &RefPointers{}), nil
+	}
+	if err != nil {
+		return err
+	}
+	if reverse.Data.Workspaces == nil {
+		reverse.Data.Workspaces = map[string]string{}
+	}
+	edit(reverse.Data.Workspaces)
+	if !fsutil.HoldsExclusiveLock(lock) {
+		return fsutil.ErrLockLost
+	}
+	return reverse.Write()
 }
 
 func NewErrUntrackedFile(path string) error {
