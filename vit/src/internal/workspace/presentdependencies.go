@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"vit/internal/fsutil"
 	"vit/internal/types"
@@ -85,34 +86,59 @@ func aliasSources(
 	current *types.Ref,
 	p Presenter,
 ) error {
-	for i := range g.Edges {
-		e := g.Edges[i]
-		if e.Type != types.AssetDependencySource || !sameObject(e.Consumer, current) {
-			continue
+	var edges []types.DependencyGraphEdge
+	for _, e := range g.Edges {
+		if e.Type == types.AssetDependencySource && sameObject(e.Consumer, current) {
+			edges = append(edges, e)
 		}
-
-		target := e.Provider
-		sourceWorkspacePath := fsutil.PathOS(currentWorkspacePath, e.Name)
-
-		if err := p.Unpresent(sourceWorkspacePath); err != nil {
-			return err
-		}
-
-		targetRepo := refRepoPath(target, current.RepoPath)
-		rel, ok, err := ResolveWorkspacePathFromRef(targetRepo, target)
+	}
+	errs := make([]error, len(edges))
+	slots := make(chan struct{}, maxParallelSources)
+	var wg sync.WaitGroup
+	for i, e := range edges {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			errs[i] = aliasSource(ctx, currentWorkspacePath, e, current, p)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
-			return err
-		}
-		if !ok {
-			// TODO: later.
-			return newErrWorkspaceInternal(
-				fmt.Errorf("source provider not presented: %s", target.RelativePath()),
-				"present sources: cannot alias a provider that has no presentation",
-			)
-		}
-		if err := p.Alias(ctx, fsutil.PathOS(targetRepo, rel), sourceWorkspacePath); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+const maxParallelSources = 16
+
+func aliasSource(
+	ctx context.Context,
+	currentWorkspacePath string,
+	e types.DependencyGraphEdge,
+	current *types.Ref,
+	p Presenter,
+) error {
+	target := e.Provider
+	sourceWorkspacePath := fsutil.PathOS(currentWorkspacePath, e.Name)
+
+	if err := p.Unpresent(sourceWorkspacePath); err != nil {
+		return err
+	}
+
+	targetRepo := refRepoPath(target, current.RepoPath)
+	rel, ok, err := ResolveWorkspacePathFromRef(targetRepo, target)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		// TODO: later.
+		return newErrWorkspaceInternal(
+			fmt.Errorf("source provider not presented: %s", target.RelativePath()),
+			"present sources: cannot alias a provider that has no presentation",
+		)
+	}
+	return p.Alias(ctx, fsutil.PathOS(targetRepo, rel), sourceWorkspacePath)
 }
