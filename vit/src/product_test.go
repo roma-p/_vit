@@ -26,11 +26,11 @@ func (r *vitEnv) depGraphDir() string {
 func (r *vitEnv) forwardHasProductEdge(t *testing.T) bool {
 	t.Helper()
 	type fwdCache struct {
-		Forward map[string]struct {
+		Closures map[string]struct {
 			Edges []struct {
 				Type string `json:"type"`
 			} `json:"edges"`
-		} `json:"forward"`
+		} `json:"closures"`
 	}
 	found := false
 	_ = filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
@@ -48,7 +48,7 @@ func (r *vitEnv) forwardHasProductEdge(t *testing.T) bool {
 		if json.Unmarshal(b, &c) != nil {
 			return nil
 		}
-		for _, g := range c.Forward {
+		for _, g := range c.Closures {
 			for _, e := range g.Edges {
 				if e.Type == string(types.AssetDependencyProduct) {
 					found = true

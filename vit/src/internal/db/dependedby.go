@@ -161,7 +161,7 @@ func GetDependents(
 
 	// 1. cache: fresh hit if present and the asset isn't marked stale. The marker is
 	// stat'ed BEFORE the rebuild reads the truth, so a re-mark during it is detected.
-	cache, err := readGraphCache(cachePath)
+	cache, err := readGraphCache(cachePath, ref)
 	if err != nil {
 		return nil, err
 	}

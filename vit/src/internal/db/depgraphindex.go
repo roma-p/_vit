@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"os"
+	"slices"
+	"strings"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -34,14 +37,65 @@ import (
 //     ................. D /
 //
 //     reverse is build in code at dependedby.go
+//
+//     closures are stored once, by content: an object's closure with the object itself left out
+//     (its own node, and nil as the consumer of its direct edges), so the objects of an asset that
+//     share their dependencies share one closure.
 type GraphCache struct {
-	Forward map[string]*types.DepGraph `json:"forward"`
-	Reverse map[string]*types.DepGraph `json:"reverse,omitempty"`
+	Closures map[string]*types.DepGraph `json:"closures,omitempty"`
+	Forward  map[string]*forwardEntry   `json:"forward"`
+	Reverse  map[string]*types.DepGraph `json:"reverse,omitempty"`
+}
+
+type forwardEntry struct {
+	Closure string             `json:"closure"`
+	Node    types.DepGraphNode `json:"node"`
 }
 
 func newGraphCache() *GraphCache {
 	return &GraphCache{
-		Forward: make(map[string]*types.DepGraph),
+		Closures: make(map[string]*types.DepGraph),
+		Forward:  make(map[string]*forwardEntry),
+	}
+}
+
+func (c *GraphCache) forward(ref *types.Ref) (*types.DepGraph, bool) {
+	e, ok := c.Forward[ref.ObjectPath()]
+	if !ok {
+		return nil, false
+	}
+	closure, ok := c.Closures[e.Closure]
+	if !ok {
+		return nil, false
+	}
+	return expandClosure(ref, closure, e.Node), true
+}
+
+func (c *GraphCache) setForward(ref *types.Ref, g *types.DepGraph) error {
+	return c.setForwardOf(ref.RepoUID, ref.AssetPath, ref.ObjectPath(), g)
+}
+
+func (c *GraphCache) setForwardOf(repoUID, assetPath, objectPath string, g *types.DepGraph) error {
+	closure, node := normalizeClosure(repoUID, assetPath, objectPath, g)
+	b, err := json.Marshal(closure)
+	if err != nil {
+		return err
+	}
+	key := fsutil.HashBytes(b)[:16]
+	c.Closures[key] = closure
+	c.Forward[objectPath] = &forwardEntry{Closure: key, Node: node}
+	return nil
+}
+
+func (c *GraphCache) dropUnreferencedClosures() {
+	used := make(map[string]bool, len(c.Forward))
+	for _, e := range c.Forward {
+		used[e.Closure] = true
+	}
+	for key := range c.Closures {
+		if !used[key] {
+			delete(c.Closures, key)
+		}
 	}
 }
 
@@ -60,12 +114,12 @@ func GetDependencies(
 	}
 	if entry, ok := idx.PathToID[ref.AssetPath]; ok &&
 		entry.Type == types.TreeNodeTypeAsset && entry.AssetUID != "" {
-		cache, err := readGraphCache(pathDepGraph(ref.RepoPath, entry.AssetUID))
+		cache, err := readGraphCache(pathDepGraph(ref.RepoPath, entry.AssetUID), ref)
 		if err != nil {
 			return nil, err
 		}
 		if cache != nil {
-			if g, ok := cache.Forward[ref.ObjectPath()]; ok {
+			if g, ok := cache.forward(ref); ok {
 				return g, nil // HIT — index lookup + cache read, no JSON.
 			}
 		}
@@ -337,19 +391,19 @@ func cacheDependencies(
 	}
 	cachePath := pathDepGraph(refs[0].RepoPath, asset.Data.AssetUID)
 
-	cache, err := readGraphCache(cachePath)
+	cache, err := readGraphCache(cachePath, refs[0])
 	if err != nil {
 		return nil, err
 	}
 	if cache == nil {
 		cache = newGraphCache()
 	}
-	if cache.Forward == nil {
-		cache.Forward = make(map[string]*types.DepGraph)
-	}
 	for i, ref := range refs {
-		cache.Forward[ref.ObjectPath()] = graphs[i]
+		if err := cache.setForward(ref, graphs[i]); err != nil {
+			return nil, newErrDBInternal(err, "could not encode dep graph closure")
+		}
 	}
+	cache.dropUnreferencedClosures()
 
 	if err := fsutil.NewJSONHandlerFromPath(cachePath, cache).Write(); err != nil {
 		return nil, newErrDBInternal(err, "could not write dep graph cache")
@@ -357,15 +411,100 @@ func cacheDependencies(
 	return graphs, nil
 }
 
-func readGraphCache(path string) (*GraphCache, error) {
-	if _, err := os.Stat(path); err != nil {
+// readGraphCache reads the cache file of owner's asset. Forward closures in the former layout (one
+// full closure per object) are converted, so the cache is not lost.
+func readGraphCache(path string, owner *types.Ref) (*GraphCache, error) {
+	b, err := os.ReadFile(path)
+	if fsutil.IsNotExist(err) {
 		return nil, nil // not present yet = cache miss, not an error.
 	}
-	h := fsutil.NewJSONHandlerFromPath(path, &GraphCache{})
-	if err := h.Read(); err != nil {
+	if err != nil {
 		return nil, newErrDBInternal(err, "could not read dep graph cache")
 	}
-	return h.Data, nil
+	var file struct {
+		Closures map[string]*types.DepGraph `json:"closures"`
+		Forward  map[string]json.RawMessage `json:"forward"`
+		Reverse  map[string]*types.DepGraph `json:"reverse"`
+	}
+	if err := json.Unmarshal(b, &file); err != nil {
+		return nil, newErrDBInternal(err, "could not read dep graph cache")
+	}
+	cache := newGraphCache()
+	maps.Copy(cache.Closures, file.Closures)
+	cache.Reverse = file.Reverse
+	for obj, raw := range file.Forward {
+		var e forwardEntry
+		if json.Unmarshal(raw, &e) == nil && e.Closure != "" {
+			if cache.Closures[e.Closure] != nil {
+				cache.Forward[obj] = &e
+			}
+			continue
+		}
+		var former types.DepGraph
+		if json.Unmarshal(raw, &former) != nil {
+			continue
+		}
+		if err := cache.setForwardOf(owner.RepoUID, owner.AssetPath, obj, &former); err != nil {
+			return nil, newErrDBInternal(err, "could not convert dep graph cache")
+		}
+	}
+	return cache, nil
+}
+
+func normalizeClosure(repoUID, assetPath, objectPath string, g *types.DepGraph) (*types.DepGraph, types.DepGraphNode) {
+	var node types.DepGraphNode
+	closure := &types.DepGraph{Nodes: make(map[types.RepoUID]map[types.AssetPath]map[types.ObjectPath]types.DepGraphNode)}
+	for ru, byAsset := range g.Nodes {
+		for ap, byObj := range byAsset {
+			for op, n := range byObj {
+				if ru == repoUID && ap == assetPath && op == objectPath {
+					node = n
+					continue
+				}
+				if closure.Nodes[ru] == nil {
+					closure.Nodes[ru] = make(map[types.AssetPath]map[types.ObjectPath]types.DepGraphNode)
+				}
+				if closure.Nodes[ru][ap] == nil {
+					closure.Nodes[ru][ap] = make(map[types.ObjectPath]types.DepGraphNode)
+				}
+				closure.Nodes[ru][ap][op] = n
+			}
+		}
+	}
+	for _, e := range g.Edges {
+		if e.Consumer != nil && e.Consumer.RepoUID == repoUID && e.Consumer.AssetPath == assetPath &&
+			e.Consumer.ObjectPath() == objectPath {
+			e.Consumer = nil
+		}
+		closure.Edges = append(closure.Edges, e)
+	}
+	slices.SortFunc(closure.Edges, func(a, b types.DependencyGraphEdge) int {
+		return strings.Compare(closureEdgeKey(a), closureEdgeKey(b))
+	})
+	return closure, node
+}
+
+func expandClosure(root *types.Ref, closure *types.DepGraph, node types.DepGraphNode) *types.DepGraph {
+	g := types.NewDepGraph()
+	g.Merge(&types.DepGraph{Nodes: closure.Nodes})
+	g.AddNode(root, node)
+	for _, e := range closure.Edges {
+		if e.Consumer == nil {
+			e.Consumer = root
+		}
+		g.Edges = append(g.Edges, e)
+	}
+	return g
+}
+
+func closureEdgeKey(e types.DependencyGraphEdge) string {
+	ref := func(r *types.Ref) string {
+		if r == nil {
+			return ""
+		}
+		return r.RepoUID + ":" + r.RelativePath()
+	}
+	return ref(e.Consumer) + "\x00" + ref(e.Provider) + "\x00" + ref(e.RefSpec) + "\x00" + e.Name + "\x00" + string(e.Type)
 }
 
 func pathDepGraph(repoPath, assetUID string) string {
