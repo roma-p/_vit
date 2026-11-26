@@ -23,7 +23,6 @@ type Pointer struct {
 type PointerJSON = fsutil.JSONHandler[Pointer]
 
 func writePointer(
-	ctx context.Context,
 	pool *fsutil.JSONHandlerPool,
 	repoPath, wsPath string,
 	ref *types.Ref,
@@ -33,15 +32,9 @@ func writePointer(
 		return newErrWorkspaceInternal(err, "pointer: workspace path outside repo: "+wsPath)
 	}
 
-	h, err := fsutil.ResolveHandler(ctx, pool, pointerPath(repoPath, rel), true, &Pointer{
-		WorkspacePath: rel,
-		Ref:           *ref,
-	})
-	if err != nil {
-		return newErrWorkspaceInternal(err, "pointer: could not open handler for "+rel)
-	}
-
-	h.Data = &Pointer{WorkspacePath: rel, Ref: *ref}
+	path := pointerPath(repoPath, rel)
+	pool.Release(path)
+	h := fsutil.NewJSONHandlerFromPath(path, &Pointer{WorkspacePath: rel, Ref: *ref})
 	if err := h.Write(); err != nil {
 		return newErrWorkspaceInternal(err, "pointer: write failed for "+rel)
 	}

@@ -39,7 +39,7 @@ func PresentBranch(
 	if err := presentFromBlobDir(ctx, wsPath, blobAbs, false, p); err != nil {
 		return "", newErrWorkspaceInternal(err, fmt.Sprintf("failed to present branch to workspace: %s", ref.RelativePath()))
 	}
-	if err := writePointer(ctx, pool, repoPath, wsPath, ref); err != nil {
+	if err := writePointer(pool, repoPath, wsPath, ref); err != nil {
 		return "", err
 	}
 	return wsPath, nil
@@ -86,7 +86,7 @@ func PresentCommit(
 			fmt.Sprintf("failed to seal commit presentation: %s", ref.AssetPath),
 		)
 	}
-	if err := writePointer(ctx, pool, ref.RepoPath, ret, ref); err != nil {
+	if err := writePointer(pool, ref.RepoPath, ret, ref); err != nil {
 		return "", err
 	}
 	return ret, nil
@@ -131,7 +131,7 @@ func PresentTag(
 			fmt.Sprintf("failed to seal tag presentation: %s", ref.RelativePath()),
 		)
 	}
-	if err := writePointer(ctx, pool, repoPath, ret, ref); err != nil {
+	if err := writePointer(pool, repoPath, ret, ref); err != nil {
 		return "", err
 	}
 	return ret, nil

@@ -96,12 +96,6 @@ func copyOneRequest(
 ) error {
 	dstRoot = PathOS(dstRoot)
 
-	stop, err := AcquireExclusiveLockWithKeepalive(ctx, dstRoot)
-	if err != nil {
-		return err
-	}
-	defer stop()
-
 	dstParent := DirOS(dstRoot)
 	if err := os.MkdirAll(dstParent, 0o755); err != nil {
 		return err
