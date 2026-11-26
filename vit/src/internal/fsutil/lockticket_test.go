@@ -188,3 +188,52 @@ func TestLockOfAStoppedHolderIsTakenOverWithinSeconds(t *testing.T) {
 		}
 	}
 }
+
+func staleFile(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mtime := time.Now().Add(-age)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStaleLockRemovalSparesTheLockAFasterWaiterTook(t *testing.T) {
+	lock := lockDirPath(filepath.Join(t.TempDir(), "node.json"))
+	staleFile(t, lock, time.Hour)
+	judgedAt := time.Now()
+
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	staleFile(t, lock, 0)
+	removeStaleLock(lock, judgedAt)
+
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("the faster waiter's lock was removed: %v", err)
+	}
+}
+
+func TestStaleLockRemovalWaitsForTheOtherBreaker(t *testing.T) {
+	lock := lockDirPath(filepath.Join(t.TempDir(), "node.json"))
+	staleFile(t, lock, time.Hour)
+	staleFile(t, lock+".break", 0)
+
+	removeStaleLock(lock, time.Now())
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("stale lock removed while another breaker holds the breaker: %v", err)
+	}
+
+	staleFile(t, lock+".break", time.Hour)
+	removeStaleLock(lock, time.Now())
+	removeStaleLock(lock, time.Now())
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatalf("stale lock kept once the dead breaker is gone: %v", err)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(lock))
+	if len(entries) != 0 {
+		t.Fatalf("left: %v", names(entries))
+	}
+}

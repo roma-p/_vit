@@ -105,10 +105,9 @@ func WaitForLockRelease(ctx context.Context, lockPath string) error {
 			return fmt.Errorf("failed to stat lock: %w", err)
 		}
 
-		// Orphaned lock — clean it and we're done.
 		if stale {
-			_ = os.Remove(lockDir)
-			return nil
+			removeStaleLock(lockDir, now)
+			continue
 		}
 
 		select {
@@ -134,7 +133,7 @@ func cleanOrphanedLock(lockDir string) {
 	if stale, _ := IsStaleAt(lockDir, now, LockStaleAfter); !stale {
 		return
 	}
-	_ = os.Remove(lockDir)
+	removeStaleLock(lockDir, now)
 	entries, _ := os.ReadDir(DirOS(lockDir))
 	for _, e := range entries {
 		t := PathOS(DirOS(lockDir), e.Name())
@@ -186,6 +185,29 @@ func acquireLock(ctx context.Context, lockPath string) (string, os.FileInfo, err
 		case <-time.After(jitter(backoff)):
 			backoff = min(backoff*2, maxBackoff)
 		}
+	}
+}
+
+func removeStaleLock(lockDir string, now time.Time) {
+	breaker := lockDir + ".break"
+	ticket, err := createTicket(breaker + "." + GenerateUID(8))
+	if err != nil {
+		return
+	}
+	defer os.Remove(ticket.path)
+	if err := linkFn(ticket.path, breaker); err != nil && !ownsLock(breaker, ticket) {
+		if stale, _ := IsStaleAt(breaker, now, LockStaleAfter); stale {
+			_ = os.Remove(breaker)
+		}
+		return
+	}
+	defer func() {
+		if ownsLock(breaker, ticket) {
+			_ = os.Remove(breaker)
+		}
+	}()
+	if stale, _ := IsStaleAt(lockDir, now, LockStaleAfter); stale {
+		_ = os.Remove(lockDir)
 	}
 }
 
