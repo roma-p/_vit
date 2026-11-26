@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -87,5 +88,33 @@ func TestIsStaleAt(t *testing.T) {
 	}
 	if _, err := IsStaleAt(path+"-missing", now, time.Minute); !os.IsNotExist(err) {
 		t.Fatalf("want not-exist, got %v", err)
+	}
+}
+
+func TestNowAtProbesOncePerDirectory(t *testing.T) {
+	serverOffsets.Clear()
+	t.Cleanup(serverOffsets.Clear)
+	probes := map[string]int{}
+	failing := ""
+	probeServerTime = func(dir string) (time.Time, error) {
+		probes[dir]++
+		if dir == failing {
+			return time.Time{}, errors.New("read-only")
+		}
+		return time.Now().Add(10 * time.Second), nil
+	}
+	t.Cleanup(func() { probeServerTime = probeServerTimeDefault })
+
+	for range 3 {
+		if skew := time.Until(NowAt("/a")); skew < 9*time.Second || skew > 11*time.Second {
+			t.Fatalf("server clock off by %s, want ~10s", skew)
+		}
+	}
+	NowAt("/b")
+	failing = "/ro"
+	NowAt("/ro")
+	NowAt("/ro")
+	if probes["/a"] != 1 || probes["/b"] != 1 || probes["/ro"] != 2 {
+		t.Fatalf("probes = %v", probes)
 	}
 }

@@ -138,14 +138,18 @@ func WaitForLockRelease(ctx context.Context, lockPath string) error {
 	defer func() { recordLockWait(lockPath, "", start, attempts) }()
 	for {
 		attempts++
-		_, err := os.Stat(lockDir)
+		info, err := os.Stat(lockDir)
 		if IsNotExist(err) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("failed to stat lock: %w", err)
 		}
-		stale, err := IsStaleAt(lockDir, NowAt(DirOS(lockDir)), LockAcquireTimeout)
+		now := NowAt(DirOS(lockDir))
+		stale := false
+		if now.Sub(info.ModTime()) > LockAcquireTimeout {
+			stale, err = IsStaleAt(lockDir, now, LockAcquireTimeout)
+		}
 		if IsNotExist(err) {
 			return nil
 		}
@@ -171,10 +175,14 @@ func WaitForLockRelease(ctx context.Context, lockPath string) error {
 // -- FILE LOCAL -------------------------------------------------------------
 
 func cleanOrphanedLock(lockDir string) {
-	if _, err := os.Stat(lockDir); err != nil {
+	info, err := os.Stat(lockDir)
+	if err != nil {
 		return
 	}
 	now := NowAt(DirOS(lockDir))
+	if now.Sub(info.ModTime()) <= LockAcquireTimeout {
+		return
+	}
 	if stale, _ := IsStaleAt(lockDir, now, LockAcquireTimeout); !stale {
 		return
 	}

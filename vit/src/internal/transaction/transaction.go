@@ -425,6 +425,9 @@ func cleanOrphanedTransactions(transactionDir string) {
 		if entry.IsDir() {
 			continue
 		}
+		if info, err := entry.Info(); err != nil || now.Sub(info.ModTime()) <= fsutil.LockAcquireTimeout {
+			continue
+		}
 		path := fsutil.PathOS(transactionDir, entry.Name())
 		if stale, _ := fsutil.IsStaleAt(path, now, fsutil.LockAcquireTimeout); stale {
 			_ = os.Remove(path)
