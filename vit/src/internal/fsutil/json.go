@@ -133,7 +133,6 @@ func isDecodeError(err error) bool {
 func jsonWrite[T any](filename string, data *T) error {
 	return WriteFileAtomic(filename, 0o644, func(f *os.File) error {
 		encoder := json.NewEncoder(f)
-		encoder.SetIndent("", "  ")
 		encoder.SetEscapeHTML(false)
 		return encoder.Encode(data)
 	})
