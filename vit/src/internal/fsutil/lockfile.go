@@ -51,6 +51,14 @@ func ReleaseExclusiveLock(lockDir string) {
 	}
 }
 
+// HoldsExclusiveLock reports whether this process still holds the lock it acquired at lockDir.
+func HoldsExclusiveLock(lockDir string) bool {
+	heldTickets.Lock()
+	ticket, ok := heldTickets.byLock[lockDir]
+	heldTickets.Unlock()
+	return ok && ownsLock(lockDir, ticket)
+}
+
 // WithExclusiveLock is a wrapper on AcquireExclusiveLock / ReleaseExclusiveLock.
 // Acquires the lock, runs the operation, and releases the lock.
 func WithExclusiveLock(ctx context.Context, lockPath string, operation func() error) error {

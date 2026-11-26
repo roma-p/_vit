@@ -583,3 +583,36 @@ func TestDocLocksAreReleasedBeforeFinish(t *testing.T) {
 		t.Fatal("Finish skipped")
 	}
 }
+
+func TestScanLockLostBeforeStakingEndsFailsTheTransaction(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "asset.json")
+	writeDoc(t, doc, "before")
+	lock := filepath.Join(repo, ".vit", ".transaction.lock.lock")
+	scanFn = func(tids []TransactionID) error {
+		err := scanForConflicts(tids)
+		if rerr := os.Remove(lock); rerr != nil {
+			t.Fatal(rerr)
+		}
+		if werr := os.WriteFile(lock, nil, 0o644); werr != nil {
+			t.Fatal(werr)
+		}
+		return err
+	}
+	t.Cleanup(func() { scanFn = scanForConflicts })
+
+	err := runDoc(t, repo, &docOperation{path: doc, value: "after"})
+
+	if !isVitError(err, types.ErrTransactionLost) {
+		t.Fatalf("want %s, got %v", types.ErrTransactionLost, err)
+	}
+	if got := readDoc(t, doc); got != "before" {
+		t.Fatalf("doc written after the scan lock was lost: %q", got)
+	}
+	if files := tidFiles(t, repo); len(files) != 0 {
+		t.Fatalf("tids left: %v", files)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("the new holder's lock was removed: %v", err)
+	}
+}

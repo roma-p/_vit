@@ -276,14 +276,14 @@ func withTransaction(
 	//    below — never during operation().
 	//    ! For that short window, each involved repo is read-only. This is the only
 	//      place that happens.
-	release, err := acquireScanLocks(ctx, repos)
+	scanLocks, release, err := acquireScanLocks(ctx, repos)
 	if err != nil {
 		return err
 	}
 
 	var transactionFiles []string
 	err = func() error {
-		if cerr := scanForConflicts(tids); cerr != nil {
+		if cerr := scanFn(tids); cerr != nil {
 			return cerr
 		}
 
@@ -299,6 +299,11 @@ func withTransaction(
 				return werr
 			}
 			transactionFiles = append(transactionFiles, f)
+		}
+		for _, lock := range scanLocks {
+			if !fsutil.HoldsExclusiveLock(lock) {
+				return newErrTransactionLost(fsutil.ErrLockLost)
+			}
 		}
 		return nil
 	}()
@@ -351,23 +356,24 @@ func listRepoPathsFromTids(tids []TransactionID) []string {
 	return repos
 }
 
-func acquireScanLocks(ctx context.Context, repos []string) (func(), error) {
-	var stops []func()
+var scanFn = scanForConflicts
+
+func acquireScanLocks(ctx context.Context, repos []string) ([]string, func(), error) {
+	var held []string
 	release := func() {
-		for _, stop := range stops {
-			stop()
+		for _, lock := range held {
+			fsutil.ReleaseExclusiveLock(lock)
 		}
 	}
 	for _, repo := range repos {
-		lockPath := fsutil.PathOS(repo, ".vit", "transaction.lock")
-		stop, err := fsutil.AcquireExclusiveLockWithKeepalive(ctx, lockPath)
+		lock, err := fsutil.AcquireExclusiveLock(ctx, fsutil.PathOS(repo, ".vit", "transaction.lock"))
 		if err != nil {
 			release()
-			return nil, err
+			return nil, nil, err
 		}
-		stops = append(stops, stop)
+		held = append(held, lock)
 	}
-	return release, nil
+	return held, release, nil
 }
 
 func writeTransactionFile(path string, payload *transactionPayload) error {
