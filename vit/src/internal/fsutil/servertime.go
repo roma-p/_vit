@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var serverOffsets sync.Map // dir -> time.Duration, server clock minus local clock
+var serverOffsets sync.Map // dir or device -> time.Duration, server clock minus local clock
 
 var probeServerTime = probeServerTimeDefault
 
@@ -26,7 +26,19 @@ func probeServerTimeDefault(dir string) (time.Time, error) {
 // NowAt returns the clock of the server holding dir: probed once per process and directory, then the
 // local clock plus that offset.
 func NowAt(dir string) time.Time {
-	if off, ok := serverOffsets.Load(dir); ok {
+	return nowKeyed(dir, dir)
+}
+
+// NowOn is NowAt probed once per filesystem: on is any entry of dir.
+func NowOn(dir string, on os.FileInfo) time.Time {
+	if dev, ok := deviceOf(on); ok {
+		return nowKeyed(dir, dev)
+	}
+	return NowAt(dir)
+}
+
+func nowKeyed(dir string, key any) time.Time {
+	if off, ok := serverOffsets.Load(key); ok {
 		return time.Now().Add(off.(time.Duration))
 	}
 	local := time.Now()
@@ -34,7 +46,7 @@ func NowAt(dir string) time.Time {
 	if err != nil {
 		return local
 	}
-	serverOffsets.Store(dir, server.Sub(local))
+	serverOffsets.Store(key, server.Sub(local))
 	return server
 }
 

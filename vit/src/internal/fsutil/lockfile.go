@@ -106,7 +106,7 @@ func WaitForLockRelease(ctx context.Context, lockPath string) error {
 		if err != nil {
 			return fmt.Errorf("failed to stat lock: %w", err)
 		}
-		now := NowAt(DirOS(lockDir))
+		now := NowOn(DirOS(lockDir), info)
 		stale := false
 		if now.Sub(info.ModTime()) > LockAcquireTimeout {
 			stale, err = IsStaleAt(lockDir, now, LockAcquireTimeout)
@@ -140,7 +140,7 @@ func cleanOrphanedLock(lockDir string) {
 	if err != nil {
 		return
 	}
-	now := NowAt(DirOS(lockDir))
+	now := NowOn(DirOS(lockDir), info)
 	if now.Sub(info.ModTime()) <= LockAcquireTimeout {
 		return
 	}

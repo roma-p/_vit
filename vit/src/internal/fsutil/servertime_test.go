@@ -118,3 +118,40 @@ func TestNowAtProbesOncePerDirectory(t *testing.T) {
 		t.Fatalf("probes = %v", probes)
 	}
 }
+
+func TestNowOnProbesOncePerFilesystem(t *testing.T) {
+	serverOffsets.Clear()
+	t.Cleanup(serverOffsets.Clear)
+	probes := 0
+	probeServerTime = func(string) (time.Time, error) {
+		probes++
+		return time.Now().Add(10 * time.Second), nil
+	}
+	t.Cleanup(func() { probeServerTime = probeServerTimeDefault })
+
+	root := t.TempDir()
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"a", "b", "c"} {
+		dir := filepath.Join(root, sub)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if skew := time.Until(NowOn(dir, info)); skew < 9*time.Second || skew > 11*time.Second {
+			t.Fatalf("server clock off by %s, want ~10s", skew)
+		}
+	}
+	want := 3
+	if _, ok := deviceOf(rootInfo); ok {
+		want = 1
+	}
+	if probes != want {
+		t.Fatalf("probes = %d, want %d", probes, want)
+	}
+}

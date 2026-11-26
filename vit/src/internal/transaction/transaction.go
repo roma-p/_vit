@@ -420,12 +420,19 @@ func cleanOrphanedTransactions(transactionDir string) {
 	if err != nil {
 		return
 	}
-	now := fsutil.NowAt(transactionDir)
+	var now time.Time
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
-		if info, err := entry.Info(); err != nil || now.Sub(info.ModTime()) <= fsutil.LockAcquireTimeout {
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if now.IsZero() {
+			now = fsutil.NowOn(transactionDir, info)
+		}
+		if now.Sub(info.ModTime()) <= fsutil.LockAcquireTimeout {
 			continue
 		}
 		path := fsutil.PathOS(transactionDir, entry.Name())
