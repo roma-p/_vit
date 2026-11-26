@@ -83,33 +83,11 @@ func CacheDependencies(
 	dbClient *Client,
 	ref *types.Ref,
 ) (*types.DepGraph, error) {
-	g, err := buildDependencies(ctx, opctx, dbClient, ref)
+	graphs, err := cacheDependencies(ctx, opctx, dbClient, ref)
 	if err != nil {
 		return nil, err
 	}
-
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
-	if err != nil {
-		return nil, err
-	}
-	cachePath := pathDepGraph(ref.RepoPath, asset.Data.AssetUID)
-
-	cache, err := readGraphCache(cachePath)
-	if err != nil {
-		return nil, err
-	}
-	if cache == nil {
-		cache = newGraphCache()
-	}
-	if cache.Forward == nil {
-		cache.Forward = make(map[string]*types.DepGraph)
-	}
-	cache.Forward[ref.ObjectPath()] = g
-
-	if err := fsutil.NewJSONHandlerFromPath(cachePath, cache).Write(); err != nil {
-		return nil, newErrDBInternal(err, "could not write dep graph cache")
-	}
-	return g, nil
+	return graphs[0], nil
 }
 
 // -- OPERATION API : update the dep graph after a operation -----------------
@@ -124,10 +102,7 @@ func UpdateDepGraphForCommit(
 	dbClient *Client,
 	commitRef, branchRef *types.Ref,
 ) error {
-	if _, err := CacheDependencies(ctx, opctx, dbClient, commitRef); err != nil {
-		return err
-	}
-	if _, err := CacheDependencies(ctx, opctx, dbClient, branchRef); err != nil {
+	if _, err := cacheDependencies(ctx, opctx, dbClient, commitRef, branchRef); err != nil {
 		return err
 	}
 	return recordProducerEdges(ctx, opctx, dbClient, commitRef)
@@ -338,6 +313,48 @@ func dependenciesForRef(
 		}, nil
 	}
 	return nil, types.DepGraphNode{}, nil
+}
+
+// cacheDependencies builds the closures of refs, objects of one asset, and writes them in one go.
+func cacheDependencies(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	refs ...*types.Ref,
+) ([]*types.DepGraph, error) {
+	graphs := make([]*types.DepGraph, len(refs))
+	for i, ref := range refs {
+		g, err := buildDependencies(ctx, opctx, dbClient, ref)
+		if err != nil {
+			return nil, err
+		}
+		graphs[i] = g
+	}
+
+	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, refs[0], false)
+	if err != nil {
+		return nil, err
+	}
+	cachePath := pathDepGraph(refs[0].RepoPath, asset.Data.AssetUID)
+
+	cache, err := readGraphCache(cachePath)
+	if err != nil {
+		return nil, err
+	}
+	if cache == nil {
+		cache = newGraphCache()
+	}
+	if cache.Forward == nil {
+		cache.Forward = make(map[string]*types.DepGraph)
+	}
+	for i, ref := range refs {
+		cache.Forward[ref.ObjectPath()] = graphs[i]
+	}
+
+	if err := fsutil.NewJSONHandlerFromPath(cachePath, cache).Write(); err != nil {
+		return nil, newErrDBInternal(err, "could not write dep graph cache")
+	}
+	return graphs, nil
 }
 
 func readGraphCache(path string) (*GraphCache, error) {
