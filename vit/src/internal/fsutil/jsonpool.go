@@ -58,13 +58,13 @@ func ResolveHandler[T any](
 		}
 
 		if forWrite && !existing.forWrite {
-			lockDir, lockID, err := acquireOwnedLock(ctx, path)
+			lockDir, lockID, err := acquireLock(ctx, path)
 			if err != nil {
 				return nil, err
 			}
 			fresh, err := jsonRead[T](path)
 			if err != nil {
-				releaseOwnedLock(lockDir, lockID)
+				ReleaseExclusiveLock(lockDir)
 				return nil, fmt.Errorf("re-read on escalation failed for %s: %w", path, err)
 			}
 			jsonhandler.Data = fresh
@@ -120,7 +120,7 @@ func (p *JSONHandlerPool) ReleaseWriteLocks() {
 		if !ok || !entry.forWrite {
 			continue
 		}
-		releaseOwnedLock(entry.lockDir, entry.lockID)
+		ReleaseExclusiveLock(entry.lockDir)
 		entry.forWrite, entry.lockDir, entry.lockID = false, "", nil
 	}
 	p.order = nil
@@ -133,7 +133,7 @@ func (p *JSONHandlerPool) Release(path string) {
 		return
 	}
 	if entry.lockDir != "" {
-		releaseOwnedLock(entry.lockDir, entry.lockID)
+		ReleaseExclusiveLock(entry.lockDir)
 	}
 	delete(p.data, path)
 }
@@ -151,7 +151,7 @@ func (p *JSONHandlerPool) DropReadCache() {
 func (p *JSONHandlerPool) ReleaseAll() {
 	for _, entry := range p.data {
 		if entry.lockDir != "" {
-			releaseOwnedLock(entry.lockDir, entry.lockID)
+			ReleaseExclusiveLock(entry.lockDir)
 		}
 	}
 	p.data = make(map[string]*poolEntry)
@@ -179,7 +179,7 @@ func addHandler[T any](
 	entry := poolEntry{forWrite: forWrite}
 
 	if forWrite {
-		lockDir, lockID, err := acquireOwnedLock(ctx, path)
+		lockDir, lockID, err := acquireLock(ctx, path)
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +191,7 @@ func addHandler[T any](
 	if err != nil {
 		if initData == nil {
 			if entry.lockDir != "" {
-				releaseOwnedLock(entry.lockDir, entry.lockID)
+				ReleaseExclusiveLock(entry.lockDir)
 			}
 			return nil, err
 		}

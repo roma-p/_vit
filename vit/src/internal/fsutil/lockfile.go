@@ -24,47 +24,8 @@ const (
 // A link replayed by an NFS client after a lost reply fails although it happened: the lock is ours when
 // it is the ticket's inode. Returns the lock path for later release via ReleaseExclusiveLock.
 func AcquireExclusiveLock(ctx context.Context, lockPath string) (string, error) {
-	lockPath = PathOS(lockPath)
-	lock := lockDirPath(lockPath)
-
-	ctx, cancel := context.WithTimeout(ctx, LockAcquireTimeout)
-	defer cancel()
-
-	cleanOrphanedLock(lock)
-	ticket := lock + "." + GenerateUID(8)
-	if err := createTicket(ticket); err != nil {
-		return "", fmt.Errorf("failed to create lock ticket: %w", err)
-	}
-
-	backoff := initialBackoff
-	attempts := 0
-	start := time.Now()
-	touched := start
-	acquired := ""
-	defer func() { recordLockWait(lockPath, acquired, start, attempts) }()
-
-	for {
-		attempts++
-		if time.Since(touched) > KeepaliveInterval {
-			_ = TouchNow(ticket)
-			touched = time.Now()
-		}
-		if err := linkFn(ticket, lock); err == nil || ownsLock(lock, ticket) {
-			registerTicket(lock, ticket)
-			acquired = lock
-			return lock, nil
-		}
-
-		cleanOrphanedLock(lock)
-
-		select {
-		case <-ctx.Done():
-			_ = os.Remove(ticket)
-			return "", newErrLockAcquireTimeout(ctx, lockPath, attempts)
-		case <-time.After(jitter(backoff)):
-			backoff = min(backoff*2, maxBackoff)
-		}
-	}
+	lock, _, err := acquireLock(ctx, lockPath)
+	return lock, err
 }
 
 // AcquireExclusiveLockWithKeepalive is like AcquireExclusiveLock but spawns a
@@ -102,12 +63,12 @@ func AcquireExclusiveLockWithKeepalive(ctx context.Context, lockPath string) (st
 // ReleaseExclusiveLock releases a lock acquired by AcquireExclusiveLock, unless another process holds it now.
 func ReleaseExclusiveLock(lockDir string) {
 	recordLockRelease(lockDir)
-	ticket := takeTicket(lockDir)
-	if ticket == "" || ownsLock(lockDir, ticket) {
+	ticket, ok := takeTicket(lockDir)
+	if !ok || ownsLock(lockDir, ticket) {
 		_ = os.Remove(lockDir)
 	}
-	if ticket != "" {
-		_ = os.Remove(ticket)
+	if ok {
+		_ = os.Remove(ticket.path)
 	}
 }
 
@@ -199,51 +160,98 @@ func cleanOrphanedLock(lockDir string) {
 	}
 }
 
+func acquireLock(ctx context.Context, lockPath string) (string, os.FileInfo, error) {
+	lockPath = PathOS(lockPath)
+	lock := lockDirPath(lockPath)
+
+	ctx, cancel := context.WithTimeout(ctx, LockAcquireTimeout)
+	defer cancel()
+
+	ticket, err := createTicket(lock + "." + GenerateUID(8))
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to create lock ticket: %w", err)
+	}
+
+	backoff := initialBackoff
+	attempts := 0
+	start := time.Now()
+	touched := start
+	acquired := ""
+	defer func() { recordLockWait(lockPath, acquired, start, attempts) }()
+
+	for {
+		attempts++
+		if time.Since(touched) > KeepaliveInterval {
+			_ = TouchNow(ticket.path)
+			touched = time.Now()
+		}
+		if err := linkFn(ticket.path, lock); err == nil || ownsLock(lock, ticket) {
+			registerTicket(lock, ticket)
+			acquired = lock
+			return lock, ticket.id, nil
+		}
+
+		cleanOrphanedLock(lock)
+
+		select {
+		case <-ctx.Done():
+			_ = os.Remove(ticket.path)
+			return "", nil, newErrLockAcquireTimeout(ctx, lockPath, attempts)
+		case <-time.After(jitter(backoff)):
+			backoff = min(backoff*2, maxBackoff)
+		}
+	}
+}
+
 var linkFn = os.Link
 
 var heldTickets = struct {
 	sync.Mutex
-	byLock map[string]string
-}{byLock: map[string]string{}}
+	byLock map[string]lockTicket
+}{byLock: map[string]lockTicket{}}
 
-func registerTicket(lock, ticket string) {
+type lockTicket struct {
+	path string
+	id   os.FileInfo
+}
+
+func registerTicket(lock string, ticket lockTicket) {
 	heldTickets.Lock()
 	defer heldTickets.Unlock()
 	heldTickets.byLock[lock] = ticket
 }
 
-func takeTicket(lock string) string {
+func takeTicket(lock string) (lockTicket, bool) {
 	heldTickets.Lock()
 	defer heldTickets.Unlock()
-	ticket := heldTickets.byLock[lock]
+	ticket, ok := heldTickets.byLock[lock]
 	delete(heldTickets.byLock, lock)
-	return ticket
+	return ticket, ok
 }
 
-func createTicket(ticket string) error {
-	f, err := os.OpenFile(ticket, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+func createTicket(path string) (lockTicket, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
 	if IsNotExist(err) {
-		if mkErr := os.MkdirAll(DirOS(ticket), 0o755); mkErr != nil {
-			return mkErr
+		if mkErr := os.MkdirAll(DirOS(path), 0o755); mkErr != nil {
+			return lockTicket{}, mkErr
 		}
-		f, err = os.OpenFile(ticket, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	}
-	if os.IsExist(err) {
-		return nil
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
 	}
 	if err != nil {
-		return err
+		return lockTicket{}, err
 	}
-	return f.Close()
+	defer f.Close()
+	id, err := f.Stat()
+	if err != nil {
+		os.Remove(path)
+		return lockTicket{}, err
+	}
+	return lockTicket{path: path, id: id}, nil
 }
 
-func ownsLock(lock, ticket string) bool {
+func ownsLock(lock string, ticket lockTicket) bool {
 	l, err := os.Stat(lock)
-	if err != nil {
-		return false
-	}
-	t, err := os.Stat(ticket)
-	return err == nil && os.SameFile(l, t)
+	return err == nil && os.SameFile(l, ticket.id)
 }
 
 var (
@@ -251,28 +259,9 @@ var (
 	ErrConcurrentWrite = errors.New("lock lost during the write")
 )
 
-func acquireOwnedLock(ctx context.Context, path string) (string, os.FileInfo, error) {
-	lockDir, err := AcquireExclusiveLock(ctx, path)
-	if err != nil {
-		return "", nil, err
-	}
-	lockID, err := os.Stat(lockDir)
-	if err != nil {
-		ReleaseExclusiveLock(lockDir)
-		return "", nil, err
-	}
-	return lockDir, lockID, nil
-}
-
 func holdsLock(lockDir string, id os.FileInfo) bool {
 	info, err := os.Stat(lockDir)
 	return err == nil && os.SameFile(info, id)
-}
-
-func releaseOwnedLock(lockDir string, id os.FileInfo) {
-	if holdsLock(lockDir, id) {
-		ReleaseExclusiveLock(lockDir)
-	}
 }
 
 func jitter(d time.Duration) time.Duration {
