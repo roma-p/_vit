@@ -158,3 +158,17 @@ func TestDropAbortedHidesTheEntryAndItsAbort(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestAppendIsRefusedOnceTheLockIsLost(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a")
+	dir := streamDir(repo, "")
+
+	err := appendEntry(dir, types.HistoryEntry{UID: "b"}, func() bool { return false })
+	if err != fsutil.ErrLockLost {
+		t.Fatalf("want ErrLockLost, got %v", err)
+	}
+	if got, _ := readSince(t, repo, nil); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("entries = %v", got)
+	}
+}

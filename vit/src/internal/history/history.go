@@ -43,13 +43,15 @@ func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry)
 		return err
 	}
 
-	lockPath := fsutil.PathOS(repoPath, ".vit", dirName, lockName)
-	return fsutil.WithExclusiveLock(ctx, lockPath, func() error {
-		return appendEntry(dir, e)
-	})
+	lock, err := fsutil.AcquireExclusiveLock(ctx, fsutil.PathOS(repoPath, ".vit", dirName, lockName))
+	if err != nil {
+		return err
+	}
+	defer fsutil.ReleaseExclusiveLock(lock)
+	return appendEntry(dir, e, func() bool { return fsutil.HoldsExclusiveLock(lock) })
 }
 
-func appendEntry(dir string, e types.HistoryEntry) error {
+func appendEntry(dir string, e types.HistoryEntry, held func() bool) error {
 	seg, count, err := findActiveSegment(dir)
 	if err != nil {
 		return err
@@ -61,6 +63,9 @@ func appendEntry(dir string, e types.HistoryEntry) error {
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
+	}
+	if !held() {
+		return fsutil.ErrLockLost
 	}
 	return fsutil.AppendLine(seg, line)
 }
