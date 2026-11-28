@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -257,5 +258,32 @@ func TestASegmentRotatesOnceItReachesItsSize(t *testing.T) {
 	got, _ := readSince(t, repo, nil)
 	if got[0] != "a" || !slices.Equal(got[len(got)-2:], []string{"b", "c"}) {
 		t.Fatalf("got %v...", got[:3])
+	}
+}
+
+func TestALostLockIsTakenAgainAndTheEntryAppended(t *testing.T) {
+	repo := t.TempDir()
+	losses := 1
+	holdsLock = func(l string) bool {
+		if losses > 0 {
+			losses--
+			return false
+		}
+		return fsutil.HoldsExclusiveLock(l)
+	}
+	t.Cleanup(func() { holdsLock = fsutil.HoldsExclusiveLock })
+
+	record(t, repo, "", "a")
+	if got, _ := readSince(t, repo, nil); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("entries = %v", got)
+	}
+
+	losses = maxRecordAttempts
+	err := Record(context.Background(), repo, "", types.HistoryEntry{UID: "b"})
+	if !errors.Is(err, fsutil.ErrLockLost) {
+		t.Fatalf("want ErrLockLost after %d losses, got %v", maxRecordAttempts, err)
+	}
+	if got, _ := readSince(t, repo, nil); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("entries = %v", got)
 	}
 }

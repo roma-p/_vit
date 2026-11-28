@@ -10,6 +10,7 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"net/url"
@@ -47,12 +48,25 @@ func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry)
 		return err
 	}
 
+	for attempt := 1; ; attempt++ {
+		err := appendLocked(ctx, dir, e)
+		if !errors.Is(err, fsutil.ErrLockLost) || attempt == maxRecordAttempts {
+			return err
+		}
+	}
+}
+
+const maxRecordAttempts = 3
+
+var holdsLock = fsutil.HoldsExclusiveLock
+
+func appendLocked(ctx context.Context, dir string, e types.HistoryEntry) error {
 	lock, err := fsutil.AcquireExclusiveLock(ctx, fsutil.PathOS(dir, lockName))
 	if err != nil {
 		return err
 	}
 	defer fsutil.ReleaseExclusiveLock(lock)
-	return appendEntry(dir, e, func() bool { return fsutil.HoldsExclusiveLock(lock) })
+	return appendEntry(dir, e, func() bool { return holdsLock(lock) })
 }
 
 func appendEntry(dir string, e types.HistoryEntry, held func() bool) error {
