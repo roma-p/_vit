@@ -1,15 +1,17 @@
 // Package history records an append-only activity log of every mutating operation
 // on a repo
 //
-// Current layout: one shared append stream per site,
+// Layout: per site, streamCount append streams, an entry going to the stream of its asset path (the
+// entries of an asset keep their order), each stream with its own lock,
 //
-//	.vit/history/<siteKey>/seg-NNNNNN.jsonl
+//	.vit/history/<siteKey>/<NN>/seg-NNNNNN.jsonl
 package history
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"net/url"
 	"os"
 	"slices"
@@ -28,6 +30,8 @@ const (
 	segmentPrefix   = "seg-"
 	segmentSuffix   = ".jsonl"
 	segmentFormat   = "seg-%06d.jsonl"
+	streamCount     = 16
+	streamFormat    = "%02d"
 )
 
 func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry) error {
@@ -38,12 +42,12 @@ func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry)
 		e.Timestamp = time.Now()
 	}
 
-	dir := streamDir(repoPath, siteUID)
+	dir := streamDir(repoPath, siteUID, e.AssetPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 
-	lock, err := fsutil.AcquireExclusiveLock(ctx, fsutil.PathOS(repoPath, ".vit", dirName, lockName))
+	lock, err := fsutil.AcquireExclusiveLock(ctx, fsutil.PathOS(dir, lockName))
 	if err != nil {
 		return err
 	}
@@ -71,41 +75,15 @@ func appendEntry(dir string, e types.HistoryEntry, held func() bool) error {
 }
 
 func ReadAll(repoPath, siteUID string) ([]types.HistoryEntry, error) {
-	all, err := readSiteDir(fsutil.PathOS(repoPath, ".vit", dirName, siteKey(siteUID)))
-	if err != nil {
-		return nil, err
-	}
-	sortDesc(all)
-	return all, nil
+	return readStreams(repoPath, func(site string) bool { return site == siteKey(siteUID) })
 }
 
 func ReadAllSites(repoPath string) ([]types.HistoryEntry, error) {
-	base := fsutil.PathOS(repoPath, ".vit", dirName)
-	sites, err := readDirRetry(base)
-	if fsutil.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var all []types.HistoryEntry
-	for _, s := range sites {
-		if !s.IsDir() {
-			continue
-		}
-		es, err := readSiteDir(fsutil.PathOS(base, s.Name()))
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, es...)
-	}
-	sortDesc(all)
-	return all, nil
+	return readStreams(repoPath, func(string) bool { return true })
 }
 
-// Cursor is a cross site position on a history.
-// <site> : cursor position on the history on that site.
-// (segment id, line number on that segment)
+// Cursor is a position on every stream of every site: <site>/<stream> -> (segment id, line number
+// on that segment).
 type Cursor map[string]Position
 
 type Position struct {
@@ -113,11 +91,12 @@ type Position struct {
 	Line    int    `json:"line"`
 }
 
-// Located is an entry with its site and position: At is the cursor that would read it next.
+// Located is an entry with its stream (a Cursor key) and position: At is the cursor that would read
+// it next.
 type Located struct {
-	Entry types.HistoryEntry
-	Site  string
-	At    Position
+	Entry  types.HistoryEntry
+	Stream string
+	At     Position
 }
 
 func ReadSince(repoPath string, c Cursor) ([]types.HistoryEntry, Cursor, error) {
@@ -133,16 +112,16 @@ func ReadSince(repoPath string, c Cursor) ([]types.HistoryEntry, Cursor, error) 
 }
 
 func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
-	var out []Located
-	next, err := walkStreams(repoPath, c, func(site string, segs []string, siteDir string) (Position, error) {
-		pos := c[site]
-		for _, seg := range segs {
+	return walkStreams(repoPath, c, func(st stream) (Position, []Located, error) {
+		var out []Located
+		pos := c[st.key]
+		for _, seg := range st.segs {
 			if seg < pos.Segment {
 				continue
 			}
-			lines, err := completeLines(fsutil.PathOS(siteDir, seg))
+			lines, err := completeLines(fsutil.PathOS(st.dir, seg))
 			if err != nil {
-				return Position{}, err
+				return Position{}, nil, err
 			}
 			start := 0
 			if seg == pos.Segment {
@@ -150,62 +129,123 @@ func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
 			}
 			for i := start; i < len(lines); i++ {
 				if e, ok := parseLine(lines[i]); ok {
-					out = append(out, Located{Entry: e, Site: site, At: Position{Segment: seg, Line: i}})
+					out = append(out, Located{Entry: e, Stream: st.key, At: Position{Segment: seg, Line: i}})
 				}
 			}
 			pos = Position{Segment: seg, Line: len(lines)}
 		}
-		return pos, nil
+		return pos, out, nil
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return out, next, nil
 }
 
 func Head(repoPath string) (Cursor, error) {
-	return walkStreams(repoPath, nil, func(_ string, segs []string, siteDir string) (Position, error) {
-		last := segs[len(segs)-1]
-		lines, err := completeLines(fsutil.PathOS(siteDir, last))
-		return Position{Segment: last, Line: len(lines)}, err
+	_, c, err := walkStreams(repoPath, nil, func(st stream) (Position, []Located, error) {
+		last := st.segs[len(st.segs)-1]
+		lines, err := completeLines(fsutil.PathOS(st.dir, last))
+		return Position{Segment: last, Line: len(lines)}, nil, err
 	})
+	return c, err
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
 
+type stream struct {
+	key  string
+	dir  string
+	segs []string
+}
+
+// walkStreams visits every stream holding a segment, in parallel, in the order of their keys.
 func walkStreams(
 	repoPath string,
 	c Cursor,
-	visit func(site string, segs []string, siteDir string) (Position, error),
-) (Cursor, error) {
-	base := fsutil.PathOS(repoPath, ".vit", dirName)
-	sites, err := readDirRetry(base)
-	if err != nil && !fsutil.IsNotExist(err) {
-		return nil, err
+	visit func(st stream) (Position, []Located, error),
+) ([]Located, Cursor, error) {
+	streams, err := listStreams(repoPath, func(string) bool { return true })
+	if err != nil {
+		return nil, nil, err
+	}
+	pos := make([]Position, len(streams))
+	found := make([][]Located, len(streams))
+	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(streams)), func(i int) error {
+		var verr error
+		pos[i], found[i], verr = visit(streams[i])
+		return verr
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	next := Cursor{}
-	for site, pos := range c {
-		next[site] = pos
+	for k, p := range c {
+		next[k] = p
 	}
+	for i, st := range streams {
+		next[st.key] = pos[i]
+	}
+	return slices.Concat(found...), next, nil
+}
+
+// listStreams lists the segments of every stream of the sites kept, in parallel.
+func listStreams(repoPath string, keep func(site string) bool) ([]stream, error) {
+	base := fsutil.PathOS(repoPath, ".vit", dirName)
+	sites, err := readDirRetry(base)
+	if fsutil.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var all []stream
 	for _, s := range sites {
-		if !s.IsDir() {
+		if !s.IsDir() || !keep(s.Name()) {
 			continue
 		}
 		siteDir := fsutil.PathOS(base, s.Name())
-		segs, err := listSegments(siteDir)
+		entries, err := readDirRetry(siteDir)
 		if err != nil {
 			return nil, err
 		}
-		if len(segs) == 0 {
-			continue
+		for _, e := range entries {
+			if e.IsDir() {
+				all = append(all, stream{key: s.Name() + "/" + e.Name(), dir: fsutil.PathOS(siteDir, e.Name())})
+			}
 		}
-		pos, err := visit(s.Name(), segs, siteDir)
-		if err != nil {
-			return nil, err
-		}
-		next[s.Name()] = pos
 	}
-	return next, nil
+	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(all)), func(i int) error {
+		var lerr error
+		all[i].segs, lerr = listSegments(all[i].dir)
+		return lerr
+	})
+	if err != nil {
+		return nil, err
+	}
+	all = slices.DeleteFunc(all, func(st stream) bool { return len(st.segs) == 0 })
+	slices.SortFunc(all, func(a, b stream) int { return strings.Compare(a.key, b.key) })
+	return all, nil
+}
+
+func readStreams(repoPath string, keep func(site string) bool) ([]types.HistoryEntry, error) {
+	streams, err := listStreams(repoPath, keep)
+	if err != nil {
+		return nil, err
+	}
+	found := make([][]types.HistoryEntry, len(streams))
+	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(streams)), func(i int) error {
+		for _, seg := range streams[i].segs {
+			es, err := readSegment(fsutil.PathOS(streams[i].dir, seg))
+			if err != nil {
+				return err
+			}
+			found[i] = append(found[i], es...)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	all := slices.Concat(found...)
+	sortDesc(all)
+	return all, nil
 }
 
 func completeLines(path string) ([]string, error) {
@@ -238,8 +278,10 @@ func parseLine(line string) (types.HistoryEntry, bool) {
 	return e, json.Unmarshal([]byte(line), &e) == nil
 }
 
-func streamDir(repoPath, siteUID string) string {
-	return fsutil.PathOS(repoPath, ".vit", dirName, siteKey(siteUID))
+func streamDir(repoPath, siteUID, assetPath string) string {
+	h := fnv.New32a()
+	h.Write([]byte(assetPath))
+	return fsutil.PathOS(repoPath, ".vit", dirName, siteKey(siteUID), fmt.Sprintf(streamFormat, h.Sum32()%streamCount))
 }
 
 func siteKey(siteUID string) string {
@@ -247,22 +289,6 @@ func siteKey(siteUID string) string {
 		return "local"
 	}
 	return url.QueryEscape(siteUID)
-}
-
-func readSiteDir(siteDir string) ([]types.HistoryEntry, error) {
-	segs, err := listSegments(siteDir)
-	if err != nil {
-		return nil, err
-	}
-	var all []types.HistoryEntry
-	for _, s := range segs {
-		es, err := readSegment(fsutil.PathOS(siteDir, s))
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, es...)
-	}
-	return all, nil
 }
 
 func DropAborted(es []types.HistoryEntry) []types.HistoryEntry {

@@ -48,7 +48,7 @@ func TestReadSinceCrossesSegments(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
 	_, c := readSince(t, repo, nil)
-	dir := streamDir(repo, "")
+	dir := streamDir(repo, "", "")
 	if err := os.WriteFile(fsutil.PathOS(dir, nextSegmentName("seg-000001.jsonl")), []byte(`{"uid":"b"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestReadSinceCrossesSegments(t *testing.T) {
 func TestReadSinceSkipsATornLine(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
-	seg := fsutil.PathOS(streamDir(repo, ""), "seg-000001.jsonl")
+	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
 	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestReadSinceSkipsATornLine(t *testing.T) {
 	_ = f.Close()
 
 	got, c := readSince(t, repo, nil)
-	if !slices.Equal(got, []string{"a"}) || c["local"].Line != 1 {
+	if !slices.Equal(got, []string{"a"}) || c["local/"+fsutil.BaseOS(streamDir(repo, "", ""))].Line != 1 {
 		t.Fatalf("got %v, cursor %v", got, c)
 	}
 }
@@ -105,7 +105,7 @@ func TestHeadIsTheEndOfEveryStream(t *testing.T) {
 func TestReadSinceAtLocatesEachEntry(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "paris", "a")
-	seg := fsutil.PathOS(streamDir(repo, "paris"), fmt.Sprintf(segmentFormat, 1))
+	seg := fsutil.PathOS(streamDir(repo, "paris", ""), fmt.Sprintf(segmentFormat, 1))
 	if err := fsutil.AppendLine(seg, []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
@@ -117,13 +117,66 @@ func TestReadSinceAtLocatesEachEntry(t *testing.T) {
 	}
 	var got []string
 	for _, l := range located {
-		got = append(got, fmt.Sprintf("%s@%s:%d", l.Entry.UID, l.Site, l.At.Line))
+		got = append(got, fmt.Sprintf("%s@%s:%d", l.Entry.UID, l.Stream, l.At.Line))
 	}
-	if !slices.Equal(got, []string{"a@paris:0", "b@paris:2", "c@paris:3"}) {
+	key := "paris/" + fsutil.BaseOS(streamDir(repo, "paris", ""))
+	if !slices.Equal(got, []string{"a@" + key + ":0", "b@" + key + ":2", "c@" + key + ":3"}) {
 		t.Fatalf("located = %v", got)
 	}
-	if uids, _ := readSince(t, repo, Cursor{"paris": located[1].At}); !slices.Equal(uids, []string{"b", "c"}) {
+	if uids, _ := readSince(t, repo, Cursor{key: located[1].At}); !slices.Equal(uids, []string{"b", "c"}) {
 		t.Fatalf("from b = %v", uids)
+	}
+}
+
+func TestEntriesSpreadOverStreamsAndAreAllRead(t *testing.T) {
+	repo := t.TempDir()
+	var want []string
+	for i := range 40 {
+		asset := fmt.Sprintf("seq/s%02d/anim", i)
+		for j := range 2 {
+			uid := fmt.Sprintf("%s#%d", asset, j)
+			if err := Record(context.Background(), repo, "", types.HistoryEntry{UID: uid, AssetPath: asset}); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, uid)
+		}
+	}
+	streams, err := listStreams(repo, func(string) bool { return true })
+	if err != nil || len(streams) < 8 {
+		t.Fatalf("%d streams for 40 assets (%v)", len(streams), err)
+	}
+
+	located, c, err := ReadSinceAt(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	streamOf := map[string]string{}
+	for _, l := range located {
+		got = append(got, l.Entry.UID)
+		asset := l.Entry.AssetPath
+		if s, ok := streamOf[asset]; ok && s != l.Stream {
+			t.Fatalf("%s in two streams: %s, %s", asset, s, l.Stream)
+		}
+		streamOf[asset] = l.Stream
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("read %d of %d entries", len(got), len(want))
+	}
+	if all, _ := ReadAll(repo, ""); len(all) != len(want) {
+		t.Fatalf("ReadAll read %d of %d", len(all), len(want))
+	}
+	head, err := Head(repo)
+	if err != nil || !maps.Equal(head, c) {
+		t.Fatalf("head %v, end of read %v (%v)", head, c, err)
+	}
+	if err := Record(context.Background(), repo, "", types.HistoryEntry{UID: "late", AssetPath: "seq/s07/anim"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readSince(t, repo, c); !slices.Equal(got, []string{"late"}) {
+		t.Fatalf("after the end = %v", got)
 	}
 }
 
@@ -163,7 +216,7 @@ func TestDropAbortedHidesTheEntryAndItsAbort(t *testing.T) {
 func TestAppendIsRefusedOnceTheLockIsLost(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
-	dir := streamDir(repo, "")
+	dir := streamDir(repo, "", "")
 
 	err := appendEntry(dir, types.HistoryEntry{UID: "b"}, func() bool { return false })
 	if err != fsutil.ErrLockLost {
@@ -177,7 +230,7 @@ func TestAppendIsRefusedOnceTheLockIsLost(t *testing.T) {
 func TestASegmentRotatesOnceItReachesItsSize(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
-	dir := streamDir(repo, "")
+	dir := streamDir(repo, "", "")
 	segs, err := listSegments(dir)
 	if err != nil || len(segs) != 1 {
 		t.Fatalf("segments %v %v", segs, err)

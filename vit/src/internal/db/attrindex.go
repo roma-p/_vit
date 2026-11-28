@@ -132,9 +132,9 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 	}
 	held := map[string]bool{}
 	for _, l := range located {
-		if l.Entry.Tx != "" && live[l.Entry.Tx] && !held[l.Site] {
-			held[l.Site] = true
-			next[l.Site] = l.At
+		if l.Entry.Tx != "" && live[l.Entry.Tx] && !held[l.Stream] {
+			held[l.Stream] = true
+			next[l.Stream] = l.At
 		}
 	}
 

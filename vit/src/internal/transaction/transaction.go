@@ -210,7 +210,7 @@ func recordAttrEntry(ctx context.Context, r Request, tids []TransactionID, token
 }
 
 func recordAborted(ctx context.Context, r Request, e *types.HistoryEntry) {
-	abort := types.HistoryEntry{Command: e.Command, User: e.User, Aborted: e.UID}
+	abort := types.HistoryEntry{Command: e.Command, AssetPath: e.AssetPath, User: e.User, Aborted: e.UID}
 	if err := history.Record(context.WithoutCancel(ctx), r.RepoPath, r.Opctx.Site(), abort); err != nil {
 		r.Logger.Warn("history: failed to record an aborted entry", "command", r.Command, "err", err)
 	}
