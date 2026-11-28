@@ -1,13 +1,15 @@
 package fsutil
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
-
 	testutils "vit/internal/testhelpers"
+
 	"vit/internal/types"
 )
 
@@ -215,4 +217,51 @@ func TestCopyFiles_MultiRequestSingleProgress(t *testing.T) {
 	testutils.AssertTrue(t, pw.inited)
 	testutils.AssertTrue(t, pw.closed)
 	testutils.AssertTrue(t, pw.success)
+}
+
+type countingProgress struct {
+	mu   sync.Mutex
+	done int
+}
+
+func (c *countingProgress) InitProgress(types.ProgressManifest) {}
+func (c *countingProgress) CloseProgress(types.ProgressFinish)  {}
+func (c *countingProgress) UpdateProgress(item types.ProgressItem) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if item.Done >= item.Size {
+		c.done++
+	}
+}
+
+func TestManyFilesAreCopiedWhole(t *testing.T) {
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "copy")
+	ds := types.NewDirStat(src)
+	for i := range 500 {
+		rel := fmt.Sprintf("d%d/e%d/f%03d", i%5, i%3, i)
+		p := filepath.Join(src, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data := bytes.Repeat([]byte{byte(i)}, i*37)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ds.Data[filepath.ToSlash(rel)] = types.FileStat{Size: int64(len(data))}
+	}
+	progress := &countingProgress{}
+
+	if err := CopyFiles(context.Background(), NewCopyProgress(progress), []types.CopyFilesRequest{{DstRoot: dst, Src: []*types.DirStat{ds}}}); err != nil {
+		t.Fatal(err)
+	}
+	for rel := range ds.Data {
+		want, _ := os.ReadFile(filepath.Join(src, rel))
+		got, err := os.ReadFile(filepath.Join(dst, rel))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s: copy differs (%v)", rel, err)
+		}
+	}
+	if progress.done != 500 {
+		t.Fatalf("progress counted %d files done, want 500", progress.done)
+	}
 }

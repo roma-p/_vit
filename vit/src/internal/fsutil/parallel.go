@@ -2,12 +2,21 @@ package fsutil
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"sync"
 )
 
 // IOWorkers is how many independent file operations run at a time: on a network filesystem each one
-// waits on round trips, so running them together hides the latency.
-const IOWorkers = 16
+// waits on round trips, so running them together hides the latency. VIT_IO_WORKERS overrides it.
+var IOWorkers = ioWorkers(os.Getenv("VIT_IO_WORKERS"))
+
+func ioWorkers(env string) int {
+	if n, err := strconv.Atoi(env); err == nil && n > 0 {
+		return n
+	}
+	return 32
+}
 
 // ForEach runs fn on every item, at most n at a time. It stops starting new ones at the first error or
 // when ctx is done, and returns that error.
