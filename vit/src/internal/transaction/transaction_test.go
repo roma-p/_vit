@@ -383,7 +383,7 @@ func TestTransactionLogsItsPhases(t *testing.T) {
 			_ = json.Unmarshal([]byte(l), &line)
 		}
 	}
-	for _, phase := range []string{"scan_lock", "validate", "blob", "db_update", "history_entry", "flush", "finish"} {
+	for _, phase := range []string{"start", "validate", "blob", "db_update", "history_entry", "flush", "finish"} {
 		if _, ok := line[phase+"_ms"].(float64); !ok {
 			t.Errorf("no %s_ms in %v", phase, line)
 		}
@@ -589,36 +589,62 @@ func TestDocLocksAreReleasedBeforeFinish(t *testing.T) {
 	}
 }
 
-func TestScanLockLostBeforeStakingEndsFailsTheTransaction(t *testing.T) {
+func plantRivalTid(t *testing.T, repo string) string {
+	t.Helper()
+	rival := newTransactionID(TransactionTag, types.NewRefEmpty(repo, "asset"))
+	f := filepath.Join(repo, ".vit", "transaction", rival.fileName("rival"))
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestAStartRacingOursThatBacksOffLetsOursThrough(t *testing.T) {
 	repo := t.TempDir()
 	doc := filepath.Join(repo, "asset.json")
 	writeDoc(t, doc, "before")
-	lock := filepath.Join(repo, ".vit", ".transaction.lock.lock")
-	scanFn = func(tids []TransactionID) error {
-		err := scanForConflicts(tids)
-		if rerr := os.Remove(lock); rerr != nil {
-			t.Fatal(rerr)
+	scans := 0
+	var rival string
+	scanFn = func(tids []TransactionID, token string) error {
+		scans++
+		if scans == 1 {
+			rival = plantRivalTid(t, repo)
 		}
-		if werr := os.WriteFile(lock, nil, 0o644); werr != nil {
-			t.Fatal(werr)
+		err := scanForConflicts(tids, token)
+		if scans == 1 {
+			_ = os.Remove(rival)
 		}
 		return err
 	}
 	t.Cleanup(func() { scanFn = scanForConflicts })
 
+	if err := runDoc(t, repo, &docOperation{path: doc, value: "after"}); err != nil {
+		t.Fatalf("racing start not retried: %v", err)
+	}
+	if scans < 3 || readDoc(t, doc) != "after" {
+		t.Fatalf("scans %d, doc %q", scans, readDoc(t, doc))
+	}
+}
+
+func TestATransactionInProgressMakesOursConflict(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "asset.json")
+	writeDoc(t, doc, "before")
+	rival := plantRivalTid(t, repo)
+
 	err := runDoc(t, repo, &docOperation{path: doc, value: "after"})
 
-	if !isVitError(err, types.ErrTransactionLost) {
-		t.Fatalf("want %s, got %v", types.ErrTransactionLost, err)
+	if !isVitError(err, types.ErrTransactionConflict) {
+		t.Fatalf("want %s, got %v", types.ErrTransactionConflict, err)
 	}
-	if got := readDoc(t, doc); got != "before" {
-		t.Fatalf("doc written after the scan lock was lost: %q", got)
-	}
-	if files := tidFiles(t, repo); len(files) != 0 {
+	if files := tidFiles(t, repo); len(files) != 1 || files[0] != rival {
 		t.Fatalf("tids left: %v", files)
 	}
-	if _, err := os.Stat(lock); err != nil {
-		t.Fatalf("the new holder's lock was removed: %v", err)
+	if got := readDoc(t, doc); got != "before" {
+		t.Fatalf("doc written: %q", got)
 	}
 }
 

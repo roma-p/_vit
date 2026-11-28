@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"sort"
 	"strings"
@@ -68,7 +69,7 @@ func run(
 	defer func() { r.Logger.Debug("transaction phases", append([]any{"command", r.Command}, phases.attrs...)...) }()
 	err := withTransaction(ctx, tids, r.Command, r.User, r.Timestamp,
 		func() error {
-			phases.mark("scan_lock")
+			phases.mark("start")
 			// 0. Our tids are now staked: no conflicting transaction runs or can start. Any DB read
 			//    taken before may be stale, so evict the read cache: Validate must re-parse the
 			//    source of truth, not reuse an earlier parse.
@@ -247,8 +248,9 @@ func newHistoryEntry(r Request, tids []TransactionID) types.HistoryEntry {
 // Vit (for now) has no queue system: either there is no conflicting operation going on
 // Or it fails and user has to wait and retry.
 //
-// It works by declaring all the object that will be modified (using tids TransactionIDs),
-// scanning for conflicting transactions and writing transaction files under a short scan-lock.
+// It works by declaring all the object that will be modified (using tids TransactionIDs): the
+// transaction writes its files first, then scans for conflicting ones and backs off on any. Of two
+// conflicting transactions, the one that scans last sees the other's files: they cannot both go on.
 // The files are kept alive while validate() then operation() run, serving as defacto lockfile
 // seen by the conflict scan of other transactions.
 func withTransaction(
@@ -263,57 +265,20 @@ func withTransaction(
 	repos := listRepoPathsFromTids(tids)
 	token := fsutil.GenerateUID(8)
 
-	// 0. Reap orphaned transaction files before taking any scan-lock: their owners stopped keeping them
-	//    alive long ago, removing them needs no lock, and it keeps the locked window short.
+	// 0. Reap orphaned transaction files: their owners stopped keeping them alive long ago.
 	for _, repo := range repos {
 		cleanOrphanedTransactions(fsutil.PathOS(repo, ".vit", "transaction"))
 	}
 
-	// 1. Lock every involved repo's transaction scan-lock, for a short time, so no
-	//    new transaction is created in any of them while we scan for conflicts and
-	//    stake our tids. They are acquired in a canonical (sorted) order so two
-	//    multi-repo transactions can never deadlock, and held ONLY for the window
-	//    below — never during operation().
-	//    ! For that short window, each involved repo is read-only. This is the only
-	//      place that happens.
-	scanLocks, release, err := acquireScanLocks(ctx, repos)
+	// 1. Stake our tids, then scan for conflicting ones. No lock: of two conflicting transactions,
+	//    the one that scans last sees the other's tids. On a conflict, back off; when the other one
+	//    turns out to have backed off too (a start racing ours), try again.
+	transactionFiles, err := stakeAndScan(ctx, tids, token, &transactionPayload{
+		Command:  command,
+		User:     user,
+		Modified: timestamp,
+	})
 	if err != nil {
-		return err
-	}
-
-	var transactionFiles []string
-	err = func() error {
-		if cerr := scanFn(tids); cerr != nil {
-			return cerr
-		}
-
-		for _, tid := range tids {
-			f := fsutil.PathOS(tid.Ref.RepoPath, ".vit", "transaction", tid.fileName(token))
-			if werr := writeTransactionFile(f, &transactionPayload{
-				AssetPath: tid.Ref.AssetPath,
-				Operation: tid.Operation,
-				Command:   command,
-				User:      user,
-				Modified:  timestamp,
-			}); werr != nil {
-				return werr
-			}
-			transactionFiles = append(transactionFiles, f)
-		}
-		for _, lock := range scanLocks {
-			if !fsutil.HoldsExclusiveLock(lock) {
-				return newErrTransactionLost(fsutil.ErrLockLost)
-			}
-		}
-		return nil
-	}()
-
-	// 2. Release every scan-lock: a repo is read-only only for the window above.
-	release()
-	if err != nil {
-		for _, f := range transactionFiles { // roll back tids we managed to write
-			_ = os.Remove(f)
-		}
 		return err
 	}
 
@@ -326,8 +291,8 @@ func withTransaction(
 	tx := &activeTransaction{files: transactionFiles, stop: func() { close(done) }, token: token}
 	defer tx.finish()
 
-	// 4. Validate, outside the scan-lock: our tids are staked, so a conflicting transaction can no
-	//    longer start, and none was running when we scanned. A failure removes our tids (finish).
+	// 4. Validate: our tids are staked, so a conflicting transaction can no longer start, and none
+	//    was running when we scanned. A failure removes our tids (finish).
 	if err := validate(); err != nil {
 		return err
 	}
@@ -356,24 +321,53 @@ func listRepoPathsFromTids(tids []TransactionID) []string {
 	return repos
 }
 
+const (
+	maxStartAttempts = 3
+	minStartBackoff  = 20 * time.Millisecond
+	maxStartBackoff  = 100 * time.Millisecond
+)
+
 var scanFn = scanForConflicts
 
-func acquireScanLocks(ctx context.Context, repos []string) ([]string, func(), error) {
-	var held []string
-	release := func() {
-		for _, lock := range held {
-			fsutil.ReleaseExclusiveLock(lock)
+func stakeAndScan(ctx context.Context, tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
+	for attempt := 1; ; attempt++ {
+		files, err := stake(tids, token, payload)
+		if err == nil {
+			err = scanFn(tids, token)
+		}
+		if err == nil {
+			return files, nil
+		}
+		for _, f := range files {
+			_ = os.Remove(f)
+		}
+		if !isVitError(err, types.ErrTransactionConflict) || attempt == maxStartAttempts {
+			return nil, err
+		}
+		wait := minStartBackoff + rand.N(maxStartBackoff-minStartBackoff)
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(wait):
+		}
+		if still := scanFn(tids, token); still != nil {
+			return nil, still
 		}
 	}
-	for _, repo := range repos {
-		lock, err := fsutil.AcquireExclusiveLock(ctx, fsutil.PathOS(repo, ".vit", "transaction.lock"))
-		if err != nil {
-			release()
-			return nil, nil, err
+}
+
+func stake(tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
+	var files []string
+	for _, tid := range tids {
+		f := fsutil.PathOS(tid.Ref.RepoPath, ".vit", "transaction", tid.fileName(token))
+		p := *payload
+		p.AssetPath, p.Operation = tid.Ref.AssetPath, tid.Operation
+		if err := writeTransactionFile(f, &p); err != nil {
+			return files, err
 		}
-		held = append(held, lock)
+		files = append(files, f)
 	}
-	return held, release, nil
+	return files, nil
 }
 
 func writeTransactionFile(path string, payload *transactionPayload) error {

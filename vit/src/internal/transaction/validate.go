@@ -16,7 +16,7 @@ import (
 //     with one on a descendant;
 //   - a TreeChanged tid conflicts with ANY other overlapping transaction;
 //   - an edit (Commit/Branch/Tag/Attr) conflicts with another edit on the SAME object.
-func scanForConflicts(tids []TransactionID) error {
+func scanForConflicts(tids []TransactionID, token string) error {
 	byRepo := map[string][]TransactionID{}
 	for i := range tids {
 		p := tids[i].Ref.RepoPath
@@ -24,7 +24,7 @@ func scanForConflicts(tids []TransactionID) error {
 	}
 
 	for repoPath, group := range byRepo {
-		existing, err := scanExistingTransactions(repoPath)
+		existing, err := scanExistingTransactions(repoPath, token)
 		if err != nil {
 			return err
 		}
@@ -58,7 +58,7 @@ func checkConflict(t, e TransactionID) bool {
 	return t.Ref.AssetPath == e.Ref.AssetPath && t.Ref.ObjectPath() == e.Ref.ObjectPath()
 }
 
-func scanExistingTransactions(repoPath string) ([]TransactionID, error) {
+func scanExistingTransactions(repoPath, ownToken string) ([]TransactionID, error) {
 	transactionDir := fsutil.PathOS(repoPath, ".vit", "transaction")
 
 	entries, err := os.ReadDir(transactionDir)
@@ -75,7 +75,7 @@ func scanExistingTransactions(repoPath string) ([]TransactionID, error) {
 
 	var tids []TransactionID
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || types.TransactionFileToken(entry.Name()) == ownToken {
 			continue
 		}
 		tid, err := newTransactionIDFromName(repoPath, entry.Name())
