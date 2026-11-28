@@ -1,8 +1,11 @@
 package fsutil
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	testutils "vit/internal/testhelpers"
 )
@@ -98,4 +101,28 @@ func TestFindVitRepoFromPathNonExistentNoIgnore(t *testing.T) {
 	)
 
 	testutils.AssertError(t, err)
+}
+
+func TestFindVitRepoSeesAPathThatShowsUpAMomentLater(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(PathOS(repo, ".vit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	asset := PathOS(repo, "asset")
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		_ = os.Mkdir(asset, 0o755)
+	}()
+
+	got, rel, err := FindVitRepoFromPath(asset, false)
+	if err != nil || rel != "asset" {
+		t.Fatalf("got %q %q %v", got, rel, err)
+	}
+}
+
+func TestFindVitRepoKeepsTheCause(t *testing.T) {
+	_, _, err := FindVitRepoFromPath(PathOS(t.TempDir(), "missing"), false)
+	if err == nil || !IsNotExist(err) || !strings.Contains(err.Error(), "no vit repo path found") {
+		t.Fatalf("err = %v", err)
+	}
 }

@@ -5,15 +5,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // CheckPathIsVitRepo checks if the given path contains a .vit directory.
 func CheckPathIsVitRepo(p string) bool {
-	info, err := os.Stat(PathOS(p, ".vit"))
-	if err != nil {
-		return false
+	var info os.FileInfo
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(20*attempt*attempt) * time.Millisecond)
+		}
+		if info, err = os.Stat(PathOS(p, ".vit")); err == nil || IsNotExist(err) {
+			break
+		}
 	}
-	return info.IsDir()
+	return err == nil && info.IsDir()
 }
 
 // FindVitRepoFromPath walks up the directory tree from path to find a vit repository.
@@ -21,8 +28,8 @@ func CheckPathIsVitRepo(p string) bool {
 // If ignoreNonExisting is true, it won't check if path exists before walking up.
 func FindVitRepoFromPath(path string, ignoreNonExisting bool) (string, string, error) {
 	if !ignoreNonExisting {
-		if _, err := os.Stat(path); err != nil {
-			return "", "", fmt.Errorf("no vit repo path found from: %s", path)
+		if err := statRetry(path); err != nil {
+			return "", "", fmt.Errorf("no vit repo path found from: %s: %w", path, err)
 		}
 	}
 
@@ -50,4 +57,19 @@ func FindVitRepoFromPath(path string, ignoreNonExisting bool) (string, string, e
 	}
 
 	return "", "", fmt.Errorf("no vit repo path found from: %s", path)
+}
+
+// statRetry stats a path that should exist: on NFS a lookup can fail for a moment (a server
+// hiccup, a stale handle while another client replaces an entry), so any error is retried.
+func statRetry(path string) error {
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(20*attempt*attempt) * time.Millisecond)
+		}
+		if _, err = os.Stat(path); err == nil {
+			return nil
+		}
+	}
+	return err
 }
