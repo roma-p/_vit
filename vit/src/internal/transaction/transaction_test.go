@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -519,7 +520,7 @@ func runDocCtx(t *testing.T, ctx context.Context, repo string, op Operation) err
 
 func tidFiles(t *testing.T, repo string) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(repo, ".vit", "transaction", "*"))
+	files, err := filepath.Glob(filepath.Join(repo, ".vit", "transaction", "*", "*"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +548,7 @@ func TestTransactionReapsOrphanedTransactionFiles(t *testing.T) {
 	repo := t.TempDir()
 	doc := filepath.Join(repo, "asset.json")
 	writeDoc(t, doc, "before")
-	orphan := filepath.Join(repo, ".vit", "transaction", "other---Tag---tx=dead")
+	orphan := filepath.Join(shardDir(repo, "asset"), "asset---Tag---tx=dead")
 	if err := os.MkdirAll(filepath.Dir(orphan), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +593,7 @@ func TestDocLocksAreReleasedBeforeFinish(t *testing.T) {
 func plantRivalTid(t *testing.T, repo string) string {
 	t.Helper()
 	rival := newTransactionID(TransactionTag, types.NewRefEmpty(repo, "asset"))
-	f := filepath.Join(repo, ".vit", "transaction", rival.fileName("rival"))
+	f := filepath.Join(shardDir(repo, "asset"), rival.fileName("rival"))
 	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -668,5 +669,51 @@ func TestHistoryIsRecordedWhenCancelledAfterTheWrite(t *testing.T) {
 	}
 	if entries, _ := history.ReadAll(repo, ""); len(entries) != 1 {
 		t.Fatalf("history after a cancel past the write: %+v", entries)
+	}
+}
+
+func TestConflictingTransactionsNeverRunTogether(t *testing.T) {
+	repo := t.TempDir()
+	paths := []TransactionID{
+		newTransactionID(TransactionTreeChanged, types.NewRefEmpty(repo, "seq")),
+		newTransactionID(TransactionTreeChanged, types.NewRefEmpty(repo, "seq/s10")),
+		newTransactionID(TransactionTreeChanged, types.NewRefEmpty(repo, "seq/s10/sh010")),
+		newTransactionID(TransactionAttr, types.NewRefEmpty(repo, "seq/s10/sh010/anim")),
+		newTransactionID(TransactionAttr, types.NewRefEmpty(repo, "seq/s20/sh010/anim")),
+		newTransactionID(TransactionTag, types.NewRefEmpty(repo, "lib/char/c01")),
+	}
+	var mu sync.Mutex
+	var running []TransactionID
+	ran, overlaps := 0, 0
+	var wg sync.WaitGroup
+	for g := range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 15 {
+				tid := paths[(g+i*7)%len(paths)]
+				_ = withTransaction(context.Background(), []TransactionID{tid}, "test", "u", time.Now(), func() error { return nil },
+					func(context.Context, *activeTransaction) error {
+						mu.Lock()
+						for _, r := range running {
+							if checkConflict(tid, r) {
+								overlaps++
+							}
+						}
+						running = append(running, tid)
+						ran++
+						mu.Unlock()
+						time.Sleep(time.Millisecond)
+						mu.Lock()
+						running = slices.DeleteFunc(running, func(r TransactionID) bool { return r.Ref == tid.Ref && r.Operation == tid.Operation })
+						mu.Unlock()
+						return nil
+					})
+			}
+		}()
+	}
+	wg.Wait()
+	if overlaps != 0 || ran == 0 {
+		t.Fatalf("%d conflicting transactions ran together (%d ran)", overlaps, ran)
 	}
 }

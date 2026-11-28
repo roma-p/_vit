@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -262,13 +261,7 @@ func withTransaction(
 	validate func() error,
 	operation func(ctx context.Context, tx *activeTransaction) error,
 ) error {
-	repos := listRepoPathsFromTids(tids)
 	token := fsutil.GenerateUID(8)
-
-	// 0. Reap orphaned transaction files: their owners stopped keeping them alive long ago.
-	for _, repo := range repos {
-		cleanOrphanedTransactions(fsutil.PathOS(repo, ".vit", "transaction"))
-	}
 
 	// 1. Stake our tids, then scan for conflicting ones. No lock: of two conflicting transactions,
 	//    the one that scans last sees the other's tids. On a conflict, back off; when the other one
@@ -305,20 +298,6 @@ func withTransaction(
 		return err
 	}
 	return nil
-}
-
-func listRepoPathsFromTids(tids []TransactionID) []string {
-	seen := map[string]bool{}
-	var repos []string
-	for i := range tids {
-		p := tids[i].Ref.RepoPath
-		if !seen[p] {
-			seen[p] = true
-			repos = append(repos, p)
-		}
-	}
-	sort.Strings(repos)
-	return repos
 }
 
 const (
@@ -359,7 +338,7 @@ func stakeAndScan(ctx context.Context, tids []TransactionID, token string, paylo
 func stake(tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
 	var files []string
 	for _, tid := range tids {
-		f := fsutil.PathOS(tid.Ref.RepoPath, ".vit", "transaction", tid.fileName(token))
+		f := fsutil.PathOS(shardDir(tid.Ref.RepoPath, types.TransactionShardPrefix(tid.Ref.AssetPath)), tid.fileName(token))
 		p := *payload
 		p.AssetPath, p.Operation = tid.Ref.AssetPath, tid.Operation
 		if err := writeTransactionFile(f, &p); err != nil {
@@ -411,33 +390,6 @@ func touchFilesLoop(
 					return
 				}
 			}
-		}
-	}
-}
-
-func cleanOrphanedTransactions(transactionDir string) {
-	entries, err := os.ReadDir(transactionDir)
-	if err != nil {
-		return
-	}
-	var now time.Time
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		if now.IsZero() {
-			now = fsutil.NowOn(transactionDir, info)
-		}
-		if now.Sub(info.ModTime()) <= fsutil.LockAcquireTimeout {
-			continue
-		}
-		path := fsutil.PathOS(transactionDir, entry.Name())
-		if stale, _ := fsutil.IsStaleAt(path, now, fsutil.LockAcquireTimeout); stale {
-			_ = os.Remove(path)
 		}
 	}
 }

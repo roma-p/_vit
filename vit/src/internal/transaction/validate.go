@@ -1,9 +1,13 @@
 package transaction
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"vit/internal/fsutil"
 	"vit/internal/types"
@@ -24,7 +28,7 @@ func scanForConflicts(tids []TransactionID, token string) error {
 	}
 
 	for repoPath, group := range byRepo {
-		existing, err := scanExistingTransactions(repoPath, token)
+		existing, err := scanExistingTransactions(repoPath, group, token)
 		if err != nil {
 			return err
 		}
@@ -58,25 +62,84 @@ func checkConflict(t, e TransactionID) bool {
 	return t.Ref.AssetPath == e.Ref.AssetPath && t.Ref.ObjectPath() == e.Ref.ObjectPath()
 }
 
-func scanExistingTransactions(repoPath, ownToken string) ([]TransactionID, error) {
-	transactionDir := fsutil.PathOS(repoPath, ".vit", "transaction")
-
-	entries, err := os.ReadDir(transactionDir)
+// scanExistingTransactions reads the shards where a transaction conflicting with tids can be: those
+// of their ancestors (a shard holds one path shallower than the shard depth, or every path under a
+// prefix of that depth), and, for a path shallower than the depth, every shard under it.
+func scanExistingTransactions(repoPath string, tids []TransactionID, ownToken string) ([]TransactionID, error) {
+	shards, err := conflictShards(repoPath, tids)
 	if err != nil {
-		if fsutil.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, types.NewInternalVitError(
-			types.ErrTransactionFailed, err,
-			[]string{"failed to read transaction directory"},
-			nil,
-		)
+		return nil, err
 	}
+	found := make([][]TransactionID, len(shards))
+	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(shards)), func(i int) error {
+		var rerr error
+		found[i], rerr = readShard(repoPath, shardDir(repoPath, shards[i]), ownToken)
+		return rerr
+	})
+	if err != nil {
+		return nil, newErrTransactionScan(err)
+	}
+	return slices.Concat(found...), nil
+}
 
+func conflictShards(repoPath string, tids []TransactionID) ([]string, error) {
+	seen := map[string]bool{}
+	var shallow []string
+	for _, t := range tids {
+		p := t.Ref.AssetPath
+		for n := range min(types.PathDepth(p), types.TransactionShardDepth) + 1 {
+			seen[types.PathPrefix(p, n)] = true
+		}
+		if types.PathDepth(p) < types.TransactionShardDepth {
+			shallow = append(shallow, strings.Trim(p, "/"))
+		}
+	}
+	if len(shallow) > 0 {
+		entries, err := os.ReadDir(transactionRoot(repoPath))
+		if err != nil && !fsutil.IsNotExist(err) {
+			return nil, newErrTransactionScan(err)
+		}
+		for _, e := range entries {
+			prefix, ok := types.TransactionShardOfName(e.Name())
+			if !ok || !e.IsDir() {
+				continue
+			}
+			for _, p := range shallow {
+				if p == "" || isAncestorOrSelf(p, prefix) {
+					seen[prefix] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+// readShard lists the transactions of a shard, reaping those their owner stopped keeping alive.
+func readShard(repoPath, dir, ownToken string) ([]TransactionID, error) {
+	entries, err := os.ReadDir(dir)
+	if fsutil.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	var tids []TransactionID
+	var now time.Time
 	for _, entry := range entries {
 		if entry.IsDir() || types.TransactionFileToken(entry.Name()) == ownToken {
 			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			if now.IsZero() {
+				now = fsutil.NowOn(dir, info)
+			}
+			if now.Sub(info.ModTime()) > fsutil.LockAcquireTimeout {
+				path := fsutil.PathOS(dir, entry.Name())
+				if stale, _ := fsutil.IsStaleAt(path, now, fsutil.LockAcquireTimeout); stale {
+					_ = os.Remove(path)
+					continue
+				}
+			}
 		}
 		tid, err := newTransactionIDFromName(repoPath, entry.Name())
 		if err != nil {
@@ -85,6 +148,22 @@ func scanExistingTransactions(repoPath, ownToken string) ([]TransactionID, error
 		tids = append(tids, *tid)
 	}
 	return tids, nil
+}
+
+func transactionRoot(repoPath string) string {
+	return fsutil.PathOS(repoPath, ".vit", "transaction")
+}
+
+func shardDir(repoPath, prefix string) string {
+	return fsutil.PathOS(transactionRoot(repoPath), types.TransactionShardName(prefix))
+}
+
+func newErrTransactionScan(err error) error {
+	return types.NewInternalVitError(
+		types.ErrTransactionFailed, err,
+		[]string{"failed to read transaction directory"},
+		nil,
+	)
 }
 
 // pathsOverlap returns true if a is a prefix of b, b is a prefix of a,

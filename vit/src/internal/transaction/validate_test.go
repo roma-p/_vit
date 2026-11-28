@@ -1,6 +1,8 @@
 package transaction
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"vit/internal/types"
@@ -33,6 +35,36 @@ func TestCheckConflict(t *testing.T) {
 	}
 }
 
+func TestATransactionIsSeenAcrossShards(t *testing.T) {
+	cases := []struct {
+		running, ours TransactionID
+		want          bool
+	}{
+		{tid(TransactionTreeChanged, "seq"), tid(TransactionAttr, "seq/s10/sh010/anim"), true},
+		{tid(TransactionAttr, "seq/s10/sh010/anim"), tid(TransactionTreeChanged, "seq"), true},
+		{tid(TransactionTreeChanged, "seq/s10/sh010"), tid(TransactionAttr, "seq/s10/sh010/anim"), true},
+		{tid(TransactionAttr, "seq/s10/sh010/anim"), tid(TransactionTreeChanged, "seq/s10/sh010"), true},
+		{tid(TransactionAttr, "seq/s20/sh010/anim"), tid(TransactionTreeChanged, "seq/s10"), false},
+		{tid(TransactionTreeChanged, "lib"), tid(TransactionAttr, "seq/s10/sh010/anim"), false},
+		{tid(TransactionTreeChanged, "seq/s20"), tid(TransactionTreeChanged, "seq"), true},
+		{tid(TransactionTreeChanged, "lib/char"), tid(TransactionAttr, "lib/char/c01"), true},
+		{tid(TransactionAttr, "lib/char/c01"), tid(TransactionTreeChanged, "lib"), true},
+	}
+	for _, c := range cases {
+		repo := t.TempDir()
+		for _, other := range []TransactionID{tid(TransactionAttr, "seq/s30/sh010/lgt"), tid(TransactionAttr, "lib/prop/p01")} {
+			plant(t, repo, other, "bystander")
+		}
+		plant(t, repo, c.running, "running")
+		ours := c.ours
+		ours.Ref = types.NewRefEmpty(repo, ours.Ref.AssetPath)
+		err := scanForConflicts([]TransactionID{ours}, "ours")
+		if got := err != nil; got != c.want {
+			t.Errorf("%s running, %s starting: conflict = %v (%v), want %v", c.running.Encode(), c.ours.Encode(), got, err, c.want)
+		}
+	}
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 const conflictRepo = "/repo"
@@ -43,4 +75,15 @@ func tid(op TransactionOperation, path string) TransactionID {
 
 func branchTid(path, branch string) TransactionID {
 	return newTransactionID(TransactionBranch, types.NewRefBranch(&types.RepoRef{Path: conflictRepo}, path, branch))
+}
+
+func plant(t *testing.T, repo string, tid TransactionID, token string) {
+	t.Helper()
+	f := filepath.Join(shardDir(repo, types.TransactionShardPrefix(tid.Ref.AssetPath)), tid.fileName(token))
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

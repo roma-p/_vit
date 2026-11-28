@@ -1,6 +1,7 @@
 package types
 
 import (
+	"net/url"
 	"strings"
 	"time"
 )
@@ -32,6 +33,47 @@ func TransactionFileToken(name string) string {
 		return name[i+len(TransactionTokenSeparator):]
 	}
 	return ""
+}
+
+// TransactionShardDepth is how many leading levels of an asset path name the directory holding
+// its transaction files: a path shallower than that has its own directory.
+const TransactionShardDepth = 2
+
+const transactionShardPrefix = "s"
+
+func TransactionShardPrefix(assetPath string) string {
+	return PathPrefix(assetPath, TransactionShardDepth)
+}
+
+// PathPrefix is the first n levels of an internal path.
+func PathPrefix(p string, n int) string {
+	p = strings.Trim(p, "/")
+	if p == "" || n <= 0 {
+		return ""
+	}
+	parts := strings.Split(p, "/")
+	return strings.Join(parts[:min(n, len(parts))], "/")
+}
+
+func PathDepth(p string) int {
+	if p = strings.Trim(p, "/"); p == "" {
+		return 0
+	}
+	return strings.Count(p, "/") + 1
+}
+
+// TransactionShardName is the directory name, under the transaction directory, of a shard prefix.
+func TransactionShardName(prefix string) string {
+	return transactionShardPrefix + url.PathEscape(prefix)
+}
+
+func TransactionShardOfName(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, transactionShardPrefix)
+	if !ok {
+		return "", false
+	}
+	prefix, err := url.PathUnescape(rest)
+	return prefix, err == nil
 }
 
 type AttrChange struct {

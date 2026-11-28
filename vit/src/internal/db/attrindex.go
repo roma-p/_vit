@@ -126,7 +126,7 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 	}
 
 	// 2. keep the cursor before an entry whose transaction still runs: its node may not be written yet.
-	live, err := liveTransactionTokens(i.repoPath)
+	live, err := liveTransactionTokens(context.Background(), i.repoPath, located)
 	if err != nil {
 		return err
 	}
@@ -185,16 +185,44 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 	return nil
 }
 
-func liveTransactionTokens(repoPath string) (map[string]bool, error) {
-	entries, err := os.ReadDir(fsutil.PathOS(repoPath, ".vit", "transaction"))
-	if err != nil && !fsutil.IsNotExist(err) {
+// liveTransactionTokens lists the shards of the transactions the entries were recorded by: a token
+// is live while a file of it is kept alive there.
+func liveTransactionTokens(ctx context.Context, repoPath string, located []history.Located) (map[string]bool, error) {
+	shards := map[string]bool{}
+	for _, l := range located {
+		if l.Entry.Tx != "" {
+			shards[types.TransactionShardPrefix(l.Entry.AssetPath)] = true
+		}
+	}
+	dirs := slices.Collect(maps.Keys(shards))
+	tokens := make([][]string, len(dirs))
+	err := fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(dirs)), func(i int) error {
+		dir := fsutil.PathOS(repoPath, ".vit", "transaction", types.TransactionShardName(dirs[i]))
+		entries, err := os.ReadDir(dir)
+		if fsutil.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			token := types.TransactionFileToken(e.Name())
+			if token == "" {
+				continue
+			}
+			if info, err := e.Info(); err == nil && fsutil.NowOn(dir, info).Sub(info.ModTime()) > fsutil.LockAcquireTimeout {
+				continue
+			}
+			tokens[i] = append(tokens[i], token)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, newErrDBInternal(err, "failed to list the transactions")
 	}
 	live := map[string]bool{}
-	for _, e := range entries {
-		if token := types.TransactionFileToken(e.Name()); token != "" {
-			live[token] = true
-		}
+	for _, t := range slices.Concat(tokens...) {
+		live[t] = true
 	}
 	return live, nil
 }

@@ -275,7 +275,7 @@ func TestAttrIndexRefreshWaitsForTheWriteOfALiveTransaction(t *testing.T) {
 	repo := t.TempDir()
 	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
 	mustShards(t, repo, "task")
-	tidFile := fsutil.PathOS(repo, ".vit", "transaction", "u1---Attr"+types.TransactionTokenSeparator+"tok1")
+	tidFile := fsutil.PathOS(repo, ".vit", "transaction", types.TransactionShardName("lib/u1"), "lib%2Fu1---Attr"+types.TransactionTokenSeparator+"tok1")
 	if err := os.MkdirAll(fsutil.DirOS(tidFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestAttrIndexRefreshWaitsForTheWriteOfALiveTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := attrEntry("u1", "task")
-	e.Tx = "tok1"
+	e.AssetPath, e.Tx = "lib/u1", "tok1"
 	if err := history.Record(context.Background(), repo, "", e); err != nil {
 		t.Fatal(err)
 	}
@@ -422,4 +422,40 @@ func attrEntry(uid string, keys ...string) types.HistoryEntry {
 		e.Attrs = append(e.Attrs, types.AttrChange{Key: k})
 	}
 	return e
+}
+
+func TestAttrIndexRefreshIgnoresAnOrphanedTransaction(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
+	mustShards(t, repo, "task")
+	tidFile := fsutil.PathOS(repo, ".vit", "transaction", types.TransactionShardName("lib/u1"), "lib%2Fu1---Attr"+types.TransactionTokenSeparator+"tok1")
+	if err := os.MkdirAll(fsutil.DirOS(tidFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tidFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * fsutil.LockAcquireTimeout)
+	if err := os.Chtimes(tidFile, old, old); err != nil {
+		t.Fatal(err)
+	}
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
+	e := attrEntry("u1", "task")
+	e.AssetPath, e.Tx = "lib/u1", "tok1"
+	if err := history.Record(context.Background(), repo, "", e); err != nil {
+		t.Fatal(err)
+	}
+	mustShards(t, repo, "task")
+
+	shard, err := readAttrShard(repo, "task", 1)
+	if err != nil || shard == nil {
+		t.Fatalf("shard %v %v", shard, err)
+	}
+	head, err := history.Head(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(shard.Cursor, head) {
+		t.Fatalf("an orphan holds the cursor: %v, head %v", shard.Cursor, head)
+	}
 }
