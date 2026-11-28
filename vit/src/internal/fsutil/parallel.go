@@ -1,0 +1,52 @@
+package fsutil
+
+import (
+	"context"
+	"sync"
+)
+
+// IOWorkers is how many independent file operations run at a time: on a network filesystem each one
+// waits on round trips, so running them together hides the latency.
+const IOWorkers = 16
+
+// ForEach runs fn on every item, at most n at a time. It stops starting new ones at the first error or
+// when ctx is done, and returns that error.
+func ForEach[T any](ctx context.Context, n int, items []T, fn func(T) error) error {
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		first error
+	)
+	fail := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if first == nil {
+			first = err
+		}
+	}
+	failed := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return first != nil
+	}
+	slots := make(chan struct{}, max(1, n))
+	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			fail(err)
+			break
+		}
+		if failed() {
+			break
+		}
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			if err := fn(item); err != nil {
+				fail(err)
+			}
+		}()
+	}
+	wg.Wait()
+	return first
+}

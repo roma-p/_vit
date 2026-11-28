@@ -146,35 +146,11 @@ func presentFromContentNode(
 	readOnly bool,
 	p Presenter,
 ) error {
-	if err := p.Present(ctx, "", wsPath, true, readOnly); err != nil {
+	var files []presentedFile
+	if err := presentContentDirs(ctx, node, repoPath, wsPath, readOnly, p, &files); err != nil {
 		return err
 	}
-
-	for _, f := range node.Files {
-		if err := p.Present(
-			ctx,
-			fsutil.PathOS(repoPath, ".vit", "blob", f.BlobTarget),
-			fsutil.PathOS(wsPath, f.Name),
-			false, readOnly,
-		); err != nil {
-			return err
-		}
-	}
-
-	for _, c := range node.Children {
-		if err := presentFromContentNode(
-			ctx,
-			c,
-			repoPath,
-			fsutil.PathOS(wsPath, c.Name),
-			readOnly,
-			p,
-		); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return presentFiles(ctx, files, readOnly, p)
 }
 
 func presentFromBlobDir(
@@ -183,30 +159,74 @@ func presentFromBlobDir(
 	readOnly bool,
 	p Presenter,
 ) error {
+	var files []presentedFile
+	if err := presentBlobDirs(ctx, wsPath, blobPath, readOnly, p, &files); err != nil {
+		return err
+	}
+	return presentFiles(ctx, files, readOnly, p)
+}
+
+type presentedFile struct {
+	blob, workspace string
+}
+
+func presentContentDirs(
+	ctx context.Context,
+	node *types.ContentNode,
+	repoPath, wsPath string,
+	readOnly bool,
+	p Presenter,
+	files *[]presentedFile,
+) error {
 	if err := p.Present(ctx, "", wsPath, true, readOnly); err != nil {
 		return err
 	}
+	for _, f := range node.Files {
+		*files = append(*files, presentedFile{
+			blob:      fsutil.PathOS(repoPath, ".vit", "blob", f.BlobTarget),
+			workspace: fsutil.PathOS(wsPath, f.Name),
+		})
+	}
+	for _, c := range node.Children {
+		if err := presentContentDirs(ctx, c, repoPath, fsutil.PathOS(wsPath, c.Name), readOnly, p, files); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+func presentBlobDirs(
+	ctx context.Context,
+	wsPath, blobPath string,
+	readOnly bool,
+	p Presenter,
+	files *[]presentedFile,
+) error {
+	if err := p.Present(ctx, "", wsPath, true, readOnly); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(blobPath)
 	if err != nil {
 		return err
 	}
-
 	for _, e := range entries {
 		src := fsutil.PathOS(blobPath, e.Name())
 		dst := fsutil.PathOS(wsPath, e.Name())
 		if e.IsDir() {
-			if err := presentFromBlobDir(ctx, dst, src, readOnly, p); err != nil {
+			if err := presentBlobDirs(ctx, dst, src, readOnly, p, files); err != nil {
 				return err
 			}
-		} else {
-			if err := p.Present(ctx, src, dst, false, readOnly); err != nil {
-				return err
-			}
+			continue
 		}
+		*files = append(*files, presentedFile{blob: src, workspace: dst})
 	}
-
 	return nil
+}
+
+func presentFiles(ctx context.Context, files []presentedFile, readOnly bool, p Presenter) error {
+	return fsutil.ForEach(ctx, fsutil.IOWorkers, files, func(f presentedFile) error {
+		return p.Present(ctx, f.blob, f.workspace, false, readOnly)
+	})
 }
 
 func newErrWorkspaceInternal(nested error, msg string) error {
