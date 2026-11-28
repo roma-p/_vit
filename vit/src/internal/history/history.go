@@ -22,12 +22,12 @@ import (
 )
 
 const (
-	maxEntriesPerSegment = 1000
-	dirName              = "history"
-	lockName             = ".lock"
-	segmentPrefix        = "seg-"
-	segmentSuffix        = ".jsonl"
-	segmentFormat        = "seg-%06d.jsonl"
+	maxSegmentBytes = 256 << 10
+	dirName         = "history"
+	lockName        = ".lock"
+	segmentPrefix   = "seg-"
+	segmentSuffix   = ".jsonl"
+	segmentFormat   = "seg-%06d.jsonl"
 )
 
 func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry) error {
@@ -52,11 +52,11 @@ func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry)
 }
 
 func appendEntry(dir string, e types.HistoryEntry, held func() bool) error {
-	seg, count, err := findActiveSegment(dir)
+	seg, size, err := findActiveSegment(dir)
 	if err != nil {
 		return err
 	}
-	if seg == "" || count >= maxEntriesPerSegment {
+	if seg == "" || size >= maxSegmentBytes {
 		seg = fsutil.PathOS(dir, nextSegmentName(seg))
 	}
 
@@ -281,17 +281,20 @@ func sortDesc(es []types.HistoryEntry) {
 	sort.Slice(es, func(i, j int) bool { return es[i].Timestamp.After(es[j].Timestamp) })
 }
 
-func findActiveSegment(dir string) (string, int, error) {
+func findActiveSegment(dir string) (string, int64, error) {
 	segs, err := listSegments(dir)
 	if err != nil || len(segs) == 0 {
 		return "", 0, err
 	}
 	active := fsutil.PathOS(dir, segs[len(segs)-1])
-	count, err := countLines(active)
+	info, err := os.Stat(active)
+	if fsutil.IsNotExist(err) {
+		return active, 0, nil
+	}
 	if err != nil {
 		return "", 0, err
 	}
-	return active, count, nil
+	return active, info.Size(), nil
 }
 
 func listSegments(dir string) ([]string, error) {
@@ -322,23 +325,6 @@ func nextSegmentName(currentPath string) string {
 		fmt.Sscanf(base, "%d", &n)
 	}
 	return fmt.Sprintf(segmentFormat, n+1)
-}
-
-func countLines(path string) (int, error) {
-	data, err := readFileRetry(path)
-	if fsutil.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	count := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) != "" {
-			count++
-		}
-	}
-	return count, nil
 }
 
 func readSegment(path string) ([]types.HistoryEntry, error) {

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"vit/internal/fsutil"
@@ -170,5 +171,38 @@ func TestAppendIsRefusedOnceTheLockIsLost(t *testing.T) {
 	}
 	if got, _ := readSince(t, repo, nil); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("entries = %v", got)
+	}
+}
+
+func TestASegmentRotatesOnceItReachesItsSize(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a")
+	dir := streamDir(repo, "")
+	segs, err := listSegments(dir)
+	if err != nil || len(segs) != 1 {
+		t.Fatalf("segments %v %v", segs, err)
+	}
+	first := fsutil.PathOS(dir, segs[0])
+	pad := strings.Repeat(`{"uid":"pad"}`+"\n", maxSegmentBytes/14+1)
+	f, err := os.OpenFile(first, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(pad); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	record(t, repo, "", "b")
+	if segs, _ := listSegments(dir); len(segs) != 2 {
+		t.Fatalf("no rotation past %d bytes: %v", maxSegmentBytes, segs)
+	}
+	record(t, repo, "", "c")
+	if segs, _ := listSegments(dir); len(segs) != 2 {
+		t.Fatalf("rotated below the size: %v", segs)
+	}
+	got, _ := readSince(t, repo, nil)
+	if got[0] != "a" || !slices.Equal(got[len(got)-2:], []string{"b", "c"}) {
+		t.Fatalf("got %v...", got[:3])
 	}
 }
