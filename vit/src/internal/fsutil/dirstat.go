@@ -3,6 +3,7 @@ package fsutil
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -19,6 +20,7 @@ func NewDirStatFromDir(ctx context.Context, path string, skipRootDirs ...string)
 
 	path = PathOS(path)
 
+	var files []string
 	if err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -33,27 +35,31 @@ func NewDirStatFromDir(ctx context.Context, path string, skipRootDirs ...string)
 			}
 		}
 
-		if d.IsDir() {
-			return nil
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-
-		rel, err := RelInternal(path, p) // path stored in FileStat are always internal!
-		if err != nil {
-			return err
-		}
-
-		ret.Data[rel] = types.FileStat{
-			Size:  info.Size(),
-			MTime: info.ModTime(),
+		if !d.IsDir() {
+			files = append(files, p)
 		}
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+
+	stats := make([]types.FileStat, len(files))
+	if err := ForEach(ctx, IOWorkers, Indices(len(files)), func(i int) error {
+		info, err := os.Lstat(files[i])
+		if err != nil {
+			return err
+		}
+		stats[i] = types.FileStat{Size: info.Size(), MTime: info.ModTime()}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for i, p := range files {
+		rel, err := RelInternal(path, p) // path stored in FileStat are always internal!
+		if err != nil {
+			return nil, err
+		}
+		ret.Data[rel] = stats[i]
 	}
 
 	return ret, nil

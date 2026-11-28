@@ -50,3 +50,12 @@ func ForEach[T any](ctx context.Context, n int, items []T, fn func(T) error) err
 	wg.Wait()
 	return first
 }
+
+// Indices is 0..n-1, to ForEach over positions.
+func Indices(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
