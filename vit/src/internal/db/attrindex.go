@@ -261,20 +261,20 @@ func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, erro
 	if err != nil {
 		return nil, err
 	}
+	nodes, err := readTreeNodes(ctx, nodePaths)
+	if err != nil {
+		return nil, err
+	}
 	shards := map[string]*attrShard{}
-	for _, p := range nodePaths {
-		h, err := fsutil.NewJSONHandlerFromFile[types.TreeNode](p)
-		if err != nil {
-			return nil, newErrDBInternal(err, "failed to read tree node "+p)
-		}
-		if h.Data.Type != types.TreeNodeTypeAsset {
+	for _, n := range nodes {
+		if n.Type != types.TreeNodeTypeAsset {
 			continue
 		}
-		for k, v := range h.Data.LiveAttrs() {
+		for k, v := range n.LiveAttrs() {
 			if shards[k] == nil {
 				shards[k] = &attrShard{Cursor: cursor, Values: map[string][]string{}}
 			}
-			shards[k].Values[v.Value] = append(shards[k].Values[v.Value], h.Data.ID)
+			shards[k].Values[v.Value] = append(shards[k].Values[v.Value], n.ID)
 		}
 	}
 

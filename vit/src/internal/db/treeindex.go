@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -195,17 +194,27 @@ func buildTreeIndexAndCache(
 		return nil, nil, err
 	}
 
-	// 2. Reading all of them and storing them in a map.
+	// 2. Reading all of them and storing them in a map: the ones this command holds through the pool,
+	//    the others straight from disk, in parallel.
 	idToTreeNode := make(idToTreeNode)
+	var onDisk []string
 	for _, path := range treeNodePaths {
+		if !preexistingSet[path] {
+			onDisk = append(onDisk, path)
+			continue
+		}
 		treenode, err := fsutil.ResolveHandler[types.TreeNode](ctx, opctx.JSONPool, path, false, nil)
 		if err != nil {
 			return nil, nil, err
 		}
 		idToTreeNode[treenode.Data.ID] = *treenode.Data
-		if !preexistingSet[path] {
-			opctx.JSONPool.Release(path)
-		}
+	}
+	nodes, err := readTreeNodes(ctx, onDisk)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, n := range nodes {
+		idToTreeNode[n.ID] = *n
 	}
 
 	// 3. Building TreeIndex from idToTreeNode (path resolution)
@@ -328,23 +337,37 @@ func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 		return nil, nil
 	}
 
-	var paths []string
-
-	err := filepath.WalkDir(treeDir, func(path string, d os.DirEntry, err error) error {
-		if fsutil.IsNotExist(err) && path != treeDir {
+	shards, err := os.ReadDir(treeDir)
+	if err != nil {
+		return nil, newErrDBInternal(err, "failed to scan tree directory")
+	}
+	var dirs []string
+	for _, e := range shards {
+		if e.IsDir() {
+			dirs = append(dirs, fsutil.PathOS(treeDir, e.Name()))
+		}
+	}
+	found := make([][]string, len(dirs))
+	if err := fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(dirs)), func(i int) error {
+		entries, err := os.ReadDir(dirs[i])
+		if fsutil.IsNotExist(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || fsutil.ExtOS(path) != ".json" {
-			return nil
+		for _, e := range entries {
+			if !e.IsDir() && fsutil.ExtOS(e.Name()) == ".json" {
+				found[i] = append(found[i], fsutil.PathOS(dirs[i], e.Name()))
+			}
 		}
-		paths = append(paths, path)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, newErrDBInternal(err, "failed to scan tree directory")
+	}
+	var paths []string
+	for _, f := range found {
+		paths = append(paths, f...)
 	}
 
 	return paths, nil
@@ -391,4 +414,19 @@ func pathLegacyTreeStale(repoPath string) string {
 
 func pathTreeRebuild(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "cache", ".tree_rebuild")
+}
+
+// readTreeNodes reads the tree nodes at paths in parallel: each is a small file read, bound by the
+// filesystem's latency.
+func readTreeNodes(ctx context.Context, paths []string) ([]*types.TreeNode, error) {
+	nodes := make([]*types.TreeNode, len(paths))
+	err := fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(paths)), func(i int) error {
+		h, err := fsutil.NewJSONHandlerFromFile[types.TreeNode](paths[i])
+		if err != nil {
+			return newErrDBInternal(err, "failed to read tree node "+paths[i])
+		}
+		nodes[i] = h.Data
+		return nil
+	})
+	return nodes, err
 }
