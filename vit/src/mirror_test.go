@@ -100,7 +100,7 @@ func producerRef(res *types.LsResult, assetPath string, rt types.RefType) *types
 // empty). Returns the origin's base-branch workspace dir.
 func (r *vitEnv) originWithProduct(t *testing.T, origin, seed string) string {
 	t.Helper()
-	must(r.Add(ctx, r.abs(origin), r.fileSrc("src", seed)))
+	must(r.Add(ctx, r.abs(origin), types.AddRequest{Src: r.fileSrc("src", seed)}))
 	must(r.ProductAdd(ctx, r.branchRef(origin), r.abs("render/beauty"), "render", true))
 	return r.baseWs(origin)
 }
@@ -270,7 +270,7 @@ func TestUsedBy_directAndViaProduct(t *testing.T) {
 	must(env.Tag(ctx, env.branchRef("shot/lgt"), "approved", "approve"))
 
 	// comp consumes the approved render.
-	must(env.Add(ctx, env.abs("shot/comp"), env.fileSrc("comp.nk", "c1")))
+	must(env.Add(ctx, env.abs("shot/comp"), types.AddRequest{Src: env.fileSrc("comp.nk", "c1")}))
 	must(env.SourceAdd(ctx, env.branchRef("shot/comp"),
 		env.abs("render/beauty")+"@tag=approved", ".src/render"))
 

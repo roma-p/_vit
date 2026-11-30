@@ -11,8 +11,8 @@ import (
 
 func TestSourceAdd_sourceIsTag(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/mod"), env.fileSrc("model.ma", "geo")))
-	lgt := must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("lgt.ma", "scene"))).String
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("model.ma", "geo")}))
+	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "scene")})).String
 	must(env.Tag(ctx, env.branchRef("assets/mod"), "approved", "v1"))
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.abs("assets/mod")+"@tag=approved", "model"))
@@ -22,11 +22,11 @@ func TestSourceAdd_sourceIsTag(t *testing.T) {
 
 func TestSourceAdd_presentsAtNamePath(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/mod"), env.dirSrc(map[string]string{
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.dirSrc(map[string]string{
 		"model.ma":     "geo",
 		"tex/skin.tex": "diffuse",
-	})))
-	lgt := must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("lgt.ma", "scene"))).String
+	})}))
+	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "scene")})).String
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/mod"), ".src/model"))
 
@@ -40,9 +40,9 @@ func TestSourceAdd_presentsAtNamePath(t *testing.T) {
 
 func TestSourceAdd_transitiveClosureNested(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/rig"), env.fileSrc("rig.ma", "RIG")))
-	animBranch := must(env.Add(ctx, env.abs("assets/anim"), env.fileSrc("anim.ma", "ANIM"))).String
-	lgt := must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("lgt.ma", "LGT"))).String
+	must(env.Add(ctx, env.abs("assets/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "RIG")}))
+	animBranch := must(env.Add(ctx, env.abs("assets/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "ANIM")})).String
+	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "LGT")})).String
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/anim"), env.branchRef("assets/rig"), "rig"))
 	env.editFile(filepath.Join(animBranch, "anim.ma"), "ANIM-v2")
@@ -58,8 +58,8 @@ func TestSourceAdd_transitiveClosureNested(t *testing.T) {
 
 func TestSourceAdd_sourceIsReadOnly(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/mod"), env.fileSrc("model.ma", "geo")))
-	lgt := must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("lgt.ma", "scene"))).String
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("model.ma", "geo")}))
+	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "scene")})).String
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/mod"), "model"))
 
@@ -74,8 +74,8 @@ func TestSourceAdd_sourceIsReadOnly(t *testing.T) {
 
 func TestSourceAdd_cycleRejected(t *testing.T) {
 	env := newVitEnv(t)
-	aBranch := must(env.Add(ctx, env.abs("assets/a"), env.fileSrc("a.ma", "A"))).String
-	must(env.Add(ctx, env.abs("assets/b"), env.fileSrc("b.ma", "B")))
+	aBranch := must(env.Add(ctx, env.abs("assets/a"), types.AddRequest{Src: env.fileSrc("a.ma", "A")})).String
+	must(env.Add(ctx, env.abs("assets/b"), types.AddRequest{Src: env.fileSrc("b.ma", "B")}))
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/a"), env.branchRef("assets/b"), "b"))
 	env.editFile(filepath.Join(aBranch, "a.ma"), "A-v2")
@@ -87,9 +87,9 @@ func TestSourceAdd_cycleRejected(t *testing.T) {
 
 func TestSourceAdd_duplicateNameRejected(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/mod"), env.fileSrc("model.ma", "geo")))
-	must(env.Add(ctx, env.abs("assets/cam"), env.fileSrc("cam.ma", "cam")))
-	must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("lgt.ma", "scene")))
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("model.ma", "geo")}))
+	must(env.Add(ctx, env.abs("assets/cam"), types.AddRequest{Src: env.fileSrc("cam.ma", "cam")}))
+	must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "scene")}))
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/mod"), "input"))
 
@@ -99,7 +99,7 @@ func TestSourceAdd_duplicateNameRejected(t *testing.T) {
 
 func TestSourceAdd_missingTargetRejected(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("lgt.ma", "scene")))
+	must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "scene")}))
 
 	_, err := env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/ghost"), "x")
 	if err == nil {

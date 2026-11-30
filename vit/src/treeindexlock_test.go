@@ -29,7 +29,7 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 		}
 		defer dbClient.Close()
 
-		if _, err := client.Add(ctx, filepath.Join(repoPath, "props", "chair"), src); err != nil {
+		if _, err := client.Add(ctx, filepath.Join(repoPath, "props", "chair"), types.AddRequest{Src: src}); err != nil {
 			t.Fatal(err)
 		}
 

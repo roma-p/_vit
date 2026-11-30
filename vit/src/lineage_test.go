@@ -47,11 +47,11 @@ func (r *vitEnv) produce(origin, product, file, content string) {
 // prerender sources cache. prerender's lineage walks back through both producers.
 func TestLineage_transitiveThroughProducers(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("asset/mod"), env.fileSrc("src", "m1")))
+	must(env.Add(ctx, env.abs("asset/mod"), types.AddRequest{Src: env.fileSrc("src", "m1")}))
 	must(env.ProductAdd(ctx, env.branchRef("asset/mod"), env.abs("asset/geo"), "geo", true))
 	env.produce("asset/mod", "geo", "geo.abc", "g1")
 
-	must(env.Add(ctx, env.abs("shot/anim"), env.fileSrc("src", "a1")))
+	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "a1")}))
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("asset/geo")+"@tag=approved", "geo"))
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("shot/cache"), "cache", true))
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("shot/lowres"), "lowres", true))
@@ -59,7 +59,7 @@ func TestLineage_transitiveThroughProducers(t *testing.T) {
 	env.editFile(filepath.Join(ws, "lowres", "low.abc"), "l1")
 	env.produce("shot/anim", "cache", "cache.abc", "c1")
 
-	must(env.Add(ctx, env.abs("shot/prerender"), env.fileSrc("src", "p1")))
+	must(env.Add(ctx, env.abs("shot/prerender"), types.AddRequest{Src: env.fileSrc("src", "p1")}))
 	must(env.SourceAdd(ctx, env.branchRef("shot/prerender"), env.abs("shot/cache")+"@tag=approved", "cache"))
 
 	res := must(env.Ls(ctx, env.branchRef("shot/prerender")))
@@ -91,7 +91,7 @@ func TestLineage_transitiveThroughProducers(t *testing.T) {
 // anywhere upstream has none.
 func TestLineage_productAndNone(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("shot/anim"), env.fileSrc("src", "a1")))
+	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "a1")}))
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("shot/cache"), "cache", true))
 	env.produce("shot/anim", "cache", "cache.abc", "c1")
 
@@ -108,11 +108,11 @@ func TestLineage_productAndNone(t *testing.T) {
 func TestLineage_crossRepo(t *testing.T) {
 	a := newVitEnv(t)
 	b := a.sibling("repoB")
-	must(a.Add(ctx, a.abs("shot/anim"), a.fileSrc("src", "a1")))
+	must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("src", "a1")}))
 	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("shot/cache"), "cache", true))
 	a.produce("shot/anim", "cache", "cache.abc", "c1")
 
-	must(b.Add(ctx, b.abs("shot/prerender"), b.fileSrc("src", "p1")))
+	must(b.Add(ctx, b.abs("shot/prerender"), types.AddRequest{Src: b.fileSrc("src", "p1")}))
 	must(b.SourceAdd(ctx, b.branchRef("shot/prerender"), b.abs("shot/cache")+"@tag=approved", "cache"))
 
 	res := must(b.Ls(ctx, b.branchRef("shot/prerender")))

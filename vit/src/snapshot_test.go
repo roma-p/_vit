@@ -11,7 +11,7 @@ import (
 
 func TestCommit_roundTripCleansStatus(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	testutils.AssertTrue(t, must(env.Status(ctx, branchPath)).HasChange()) // dirty
@@ -23,7 +23,7 @@ func TestCommit_roundTripCleansStatus(t *testing.T) {
 
 func TestCommit_noChange(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	_, err := env.Snapshot(ctx, branchPath, "nothing")
 	assertErrCode(t, err, types.ErrNoChangeToCommit)
@@ -31,10 +31,10 @@ func TestCommit_noChange(t *testing.T) {
 
 func TestCommit_presentsCommittedContent(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.dirSrc(map[string]string{
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.dirSrc(map[string]string{
 		"a.txt":     "AAA",
 		"sub/b.txt": "BBB",
-	}))).String
+	})})).String
 
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	commitPath := must(env.Snapshot(ctx, branchPath, "edit a")).String
@@ -60,10 +60,10 @@ func depEdges(t *testing.T, g *types.DepGraph) []string {
 // rebuilt from the truth.
 func TestSnapshotCachesTheClosureTheTruthGives(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("lib/surf"), env.fileSrc("surf.ma", "s1")))
+	must(env.Add(ctx, env.abs("lib/surf"), types.AddRequest{Src: env.fileSrc("surf.ma", "s1")}))
 	must(env.Tag(ctx, env.branchRef("lib/surf"), "approved", "ok"))
-	must(env.Add(ctx, env.abs("shot/layout"), env.fileSrc("layout.ma", "l1")))
-	ws := must(env.Add(ctx, env.abs("shot/anim"), env.fileSrc("anim.ma", "a1"))).String
+	must(env.Add(ctx, env.abs("shot/layout"), types.AddRequest{Src: env.fileSrc("layout.ma", "l1")}))
+	ws := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a1")})).String
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("lib/surf")+"@tag=approved", ".src/surf"))
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.branchRef("shot/layout"), ".src/layout"))
 	env.editFile(filepath.Join(ws, "anim.ma"), "anim v2")

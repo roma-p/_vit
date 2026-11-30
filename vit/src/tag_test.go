@@ -10,7 +10,7 @@ import (
 
 func TestTag_branchNoDiffTagsHead(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	tagPath := must(env.Tag(ctx, branchPath, "lookdev", "first")).String
 
@@ -20,7 +20,7 @@ func TestTag_branchNoDiffTagsHead(t *testing.T) {
 
 func TestTag_autoVersionsPerFamily(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	t1 := must(env.Tag(ctx, branchPath, "lookdev", "v1")).String
 	testutils.AssertEqual(t, filepath.Base(t1), "lookdev-001")
@@ -32,7 +32,7 @@ func TestTag_autoVersionsPerFamily(t *testing.T) {
 
 func TestTag_dedupSameCommitSameFamily(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	must(env.Tag(ctx, branchPath, "lookdev", "v1")) // head -> lookdev-001
 
@@ -44,14 +44,12 @@ func TestTag_presentsFullContent(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(
 		env.Add(
-			ctx, env.abs("props/table"),
-			env.dirSrc(
+			ctx, env.abs("props/table"), types.AddRequest{Src: env.dirSrc(
 				map[string]string{
 					"a.txt":     "AAA",
 					"sub/b.txt": "BBB",
 				},
-			),
-		),
+			), Branches: []string{}}),
 	).String
 
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
@@ -63,7 +61,7 @@ func TestTag_presentsFullContent(t *testing.T) {
 
 func TestTag_commitSourceByWorkspacePath(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
 
@@ -74,7 +72,7 @@ func TestTag_commitSourceByWorkspacePath(t *testing.T) {
 
 func TestTag_dirtyBranchCommitsAndCleans(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	must(env.Tag(ctx, branchPath, "lookdev", "v1")) // dirty → commit + tag
@@ -84,7 +82,7 @@ func TestTag_dirtyBranchCommitsAndCleans(t *testing.T) {
 
 func TestTag_tagFromTag(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	srcTag := must(env.Tag(ctx, branchPath, "lookdev", "v1")).String
 
@@ -95,7 +93,7 @@ func TestTag_tagFromTag(t *testing.T) {
 
 func TestTag_emptyFamily(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("props/table"), env.fileSrc("a.txt", "AAA"))).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
 	_, err := env.Tag(ctx, branchPath, "", "no family")
 	assertErrCode(t, err, types.ErrInvalidInut)

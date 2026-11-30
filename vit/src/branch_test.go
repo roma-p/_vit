@@ -11,7 +11,7 @@ import (
 
 func TestBranch_fromCleanBranch(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 
 	wip := must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"})).StringList[0]
 	testutils.AssertExists(t, wip)
@@ -21,7 +21,7 @@ func TestBranch_fromCleanBranch(t *testing.T) {
 
 func TestBranch_fromDirtyBranch_fails(t *testing.T) {
 	env := newVitEnv(t)
-	base := must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"))).String
+	base := must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")})).String
 	env.editFile(filepath.Join(base, "hero.txt"), "dirty")
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"})
@@ -30,7 +30,7 @@ func TestBranch_fromDirtyBranch_fails(t *testing.T) {
 
 func TestBranch_afterSnapshotSucceeds(t *testing.T) {
 	env := newVitEnv(t)
-	base := must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"))).String
+	base := must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")})).String
 	env.editFile(filepath.Join(base, "hero.txt"), "v2")
 	must(env.Snapshot(ctx, env.branchRef("chars/hero"), "v2"))
 
@@ -40,7 +40,7 @@ func TestBranch_afterSnapshotSucceeds(t *testing.T) {
 
 func TestBranch_fromTag(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 	tagWs := must(env.Tag(ctx, env.branchRef("chars/hero"), "approved", "ok")).String
 
 	fromTag := must(env.Branch(ctx, tagWs, []string{"fromtag"})).StringList[0]
@@ -49,7 +49,7 @@ func TestBranch_fromTag(t *testing.T) {
 
 func TestBranch_independentFromSource(t *testing.T) {
 	env := newVitEnv(t)
-	base := must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"))).String
+	base := must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")})).String
 
 	wip := must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"})).StringList[0]
 	env.editFile(filepath.Join(wip, "hero.txt"), "wip-edit")
@@ -60,7 +60,7 @@ func TestBranch_independentFromSource(t *testing.T) {
 
 func TestBranch_duplicateNameFails(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 	must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"}))
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"})
@@ -69,7 +69,7 @@ func TestBranch_duplicateNameFails(t *testing.T) {
 
 func TestBranch_multipleNames(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 
 	ws := must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip", "lookdev"})).StringList
 	if len(ws) != 2 {
@@ -87,7 +87,7 @@ func TestBranch_multipleNames(t *testing.T) {
 
 func TestBranch_duplicateNameDeduped(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 
 	ws := must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip", "wip"})).StringList
 	if len(ws) != 1 {
@@ -98,7 +98,7 @@ func TestBranch_duplicateNameDeduped(t *testing.T) {
 
 func TestBranch_reportsAllExistingNames(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 	must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip", "lookdev"}))
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), []string{"lookdev", "fresh", "wip"})
@@ -115,7 +115,7 @@ func TestBranch_reportsAllExistingNames(t *testing.T) {
 
 func TestBranch_noNameFails(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), nil)
 	assertErrCode(t, err, types.ErrInvalidInut)
@@ -123,7 +123,7 @@ func TestBranch_noNameFails(t *testing.T) {
 
 func TestBranch_onlyEmptyNamesFails(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), []string{"", ""})
 	assertErrCode(t, err, types.ErrInvalidInut)
@@ -131,7 +131,7 @@ func TestBranch_onlyEmptyNamesFails(t *testing.T) {
 
 func TestBranch_oneExistingNameFailsAll(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 	must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"}))
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), []string{"lookdev", "wip"})

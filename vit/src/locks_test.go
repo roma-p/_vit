@@ -172,7 +172,7 @@ func (e *locksEnv) add(assetPath string) {
 	if err := os.WriteFile(src, []byte(assetPath), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
-	added, err := e.client.Add(ctx(), e.abs(assetPath), src)
+	added, err := e.client.Add(ctx(), e.abs(assetPath), types.AddRequest{Src: src})
 	if err != nil {
 		e.t.Fatal(err)
 	}

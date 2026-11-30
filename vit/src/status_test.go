@@ -17,7 +17,7 @@ func TestStatus_newlyAddedAsset(t *testing.T) {
 		"sub/b.txt":   "BBB",
 		"sub/c/d.txt": "DDD",
 	})
-	branchPath := must(env.Add(ctx, env.abs("props/table"), src)).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: src})).String
 
 	sr1 := must(env.Status(ctx, branchPath))
 	testutils.AssertFalse(t, sr1.HasChange())
@@ -33,7 +33,7 @@ func TestStatus_uncommittedChange(t *testing.T) {
 		"sub/b.txt":   "BBB",
 		"sub/c/d.txt": "DDD",
 	})
-	branchPath := must(env.Add(ctx, env.abs("props/table"), src)).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: src})).String
 
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	env.editFile(filepath.Join(branchPath, "sub", "c", "d.txt"), "WWW")

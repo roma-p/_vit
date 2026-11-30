@@ -20,16 +20,17 @@ import (
 
 func (c *Client) Add(
 	ctx context.Context,
-	assetPath, src string,
-	branches ...string,
+	assetPath string,
+	req types.AddRequest,
 ) (*types.StringResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("AddAsset", "assetPath", assetPath, "src", src, "branches", branches)
+	c.logger.Info("AddAsset", "assetPath", assetPath, "src", req.Src, "branches", req.Branches)
 
 	assetPath = fsutil.PathOS(assetPath)
 
+	src := req.Src
 	if src != "" {
 		src = fsutil.PathOS(src)
 		_, err := os.Stat(src)
@@ -57,7 +58,7 @@ func (c *Client) Add(
 		}
 		defer dbClient.Close()
 
-		op := newOperationAdd(opctx.Repo(), assetPath, src, branches)
+		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Branches)
 
 		if err := transaction.Run(
 			ctx,

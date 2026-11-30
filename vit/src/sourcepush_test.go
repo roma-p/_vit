@@ -15,14 +15,14 @@ import (
 func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
 	env := newVitEnv(t)
 
-	rigB := must(env.Add(ctx, env.abs("asset/rig"), env.fileSrc("rig.ma", "rig v1"))).String
+	rigB := must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")})).String
 	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig v1 approved"))
 
 	shots := []string{"shot0010", "shot0020", "shot0030"}
 	animB := map[string]string{}
 	for _, s := range shots {
 		ap := "seq/" + s + "/anim"
-		animB[s] = must(env.Add(ctx, env.abs(ap), env.fileSrc("anim.ma", s))).String
+		animB[s] = must(env.Add(ctx, env.abs(ap), types.AddRequest{Src: env.fileSrc("anim.ma", s)})).String
 		must(env.SourceAdd(ctx, env.branchRef(ap), env.abs("asset/rig")+"@tag=approved", "rig"))
 		testutils.AssertEqual(t, env.read(filepath.Join(animB[s], "rig", "rig.ma")), "rig v1")
 	}
@@ -44,9 +44,9 @@ func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
 
 func TestSourcePush_noopWhenUpToDate(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("asset/rig"), env.fileSrc("rig.ma", "rig v1")))
+	must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")}))
 	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig approved"))
-	must(env.Add(ctx, env.abs("seq/shot0010/anim"), env.fileSrc("anim.ma", "a")))
+	must(env.Add(ctx, env.abs("seq/shot0010/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a")}))
 	must(env.SourceAdd(ctx, env.branchRef("seq/shot0010/anim"), env.abs("asset/rig")+"@tag=approved", "rig"))
 
 	res := must(env.SourcePush(ctx, env.abs("asset/rig")+"@tag=approved", nil))
@@ -74,9 +74,9 @@ func (r *vitEnv) reverseStaleMarkers() []string {
 // rebuilds it AND clears the marker, and later reads still see the consumer.
 func TestSourcePush_clearsReverseStaleMarker(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("asset/rig"), env.fileSrc("rig.ma", "rig v1")))
+	must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")}))
 	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig approved"))
-	must(env.Add(ctx, env.abs("seq/shot0010/anim"), env.fileSrc("anim.ma", "a")))
+	must(env.Add(ctx, env.abs("seq/shot0010/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a")}))
 	must(env.SourceAdd(ctx, env.branchRef("seq/shot0010/anim"), env.abs("asset/rig")+"@tag=approved", "rig"))
 
 	if len(env.reverseStaleMarkers()) == 0 {
@@ -101,7 +101,7 @@ func TestSourceAdd_marksOnlySourceClosureStale(t *testing.T) {
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	must(env.Snapshot(ctx, env.branchRef("shot/lgt"), "lgt + render")) // the pinned commit produced render
-	must(env.Add(ctx, env.abs("shot/comp"), env.fileSrc("comp.nk", "c1")))
+	must(env.Add(ctx, env.abs("shot/comp"), types.AddRequest{Src: env.fileSrc("comp.nk", "c1")}))
 	for _, m := range env.reverseStaleMarkers() {
 		if err := os.Remove(m); err != nil {
 			t.Fatal(err)

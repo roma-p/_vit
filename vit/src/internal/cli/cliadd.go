@@ -15,10 +15,8 @@ func buildAddArgParser() *clicore.CmdParser {
 }
 
 func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParser) (types.Result, error) {
-	return client.Add(
-		ctx,
-		argParser.GetArg("assetPath"),
-		argParser.GetArg("src"),
-		argParser.GetCommaString("branches")...,
-	)
+	return client.Add(ctx, argParser.GetArg("assetPath"), types.AddRequest{
+		Src:      argParser.GetArg("src"),
+		Branches: argParser.GetCommaString("branches"),
+	})
 }

@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	testutils "vit/internal/testhelpers"
+	"vit/internal/types"
 )
 
 func TestSourcePull_updatesPinAfterHeadMoves(t *testing.T) {
 	env := newVitEnv(t)
-	modelB := must(env.Add(ctx, env.abs("assets/model"), env.fileSrc("m.ma", "M1"))).String
-	lgt := must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("l.ma", "L"))).String
+	modelB := must(env.Add(ctx, env.abs("assets/model"), types.AddRequest{Src: env.fileSrc("m.ma", "M1")})).String
+	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("l.ma", "L")})).String
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/model"), "model"))
 	testutils.AssertEqual(t, env.read(filepath.Join(lgt, "model", "m.ma")), "M1")
@@ -31,8 +32,8 @@ func TestSourcePull_updatesPinAfterHeadMoves(t *testing.T) {
 
 func TestSourcePull_noopWhenUpToDate(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("assets/model"), env.fileSrc("m.ma", "M1")))
-	lgt := must(env.Add(ctx, env.abs("assets/lgt"), env.fileSrc("l.ma", "L"))).String
+	must(env.Add(ctx, env.abs("assets/model"), types.AddRequest{Src: env.fileSrc("m.ma", "M1")}))
+	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("l.ma", "L")})).String
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/model"), "model"))
 
 	res := must(env.SourcePull(ctx, env.branchRef("assets/lgt"), nil))

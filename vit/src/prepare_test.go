@@ -79,7 +79,7 @@ func TestSourceAddValidateSkipsTheCycleCheckedAtPrepare(t *testing.T) {
 	if err := os.WriteFile(src, []byte("BBB"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bBranch, err := client.Add(ctx, filepath.Join(repoPath, "props", "chair"), src)
+	bBranch, err := client.Add(ctx, filepath.Join(repoPath, "props", "chair"), types.AddRequest{Src: src})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func newPreparedRepo(t *testing.T) (*Client, string, string) {
 	if _, err := client.InitRepo(ctx, repoPath); err != nil {
 		t.Fatal(err)
 	}
-	added, err := client.Add(ctx, filepath.Join(repoPath, "props", "table"), src)
+	added, err := client.Add(ctx, filepath.Join(repoPath, "props", "table"), types.AddRequest{Src: src})
 	if err != nil {
 		t.Fatal(err)
 	}

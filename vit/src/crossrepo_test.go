@@ -50,7 +50,7 @@ func (r *vitEnv) repoUID(t *testing.T) string { return r.config(t).RepoUID }
 func TestProductAdd_crossRepoCreate(t *testing.T) {
 	a := newVitEnv(t)
 	b := a.sibling("repoB")
-	anim := must(a.Add(ctx, a.abs("shot/anim"), a.fileSrc("anim.ma", "A"))).String
+	anim := must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("anim.ma", "A")})).String
 
 	// Explicit @branch=base qualifier on a target in ANOTHER repo.
 	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty")+"@branch=base", "render", true))
@@ -84,7 +84,7 @@ func TestProductAdd_crossRepoCreate(t *testing.T) {
 func TestProductAdd_crossRepoReadBack(t *testing.T) {
 	a := newVitEnv(t)
 	b := a.sibling("repoB")
-	must(a.Add(ctx, a.abs("shot/anim"), a.fileSrc("anim.ma", "A")))
+	must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("anim.ma", "A")}))
 	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty"), "render", true))
 
 	// Force a forward-graph rebuild in a fresh opctx: drop A's dep-graph cache,
@@ -99,8 +99,8 @@ func TestProductAdd_crossRepoReadBack(t *testing.T) {
 func TestSourceAdd_crossRepo(t *testing.T) {
 	a := newVitEnv(t)
 	b := a.sibling("repoB")
-	must(b.Add(ctx, b.abs("lib/rig"), b.fileSrc("rig.ma", "RIG")))
-	lgt := must(a.Add(ctx, a.abs("shot/lgt"), a.fileSrc("lgt.ma", "LGT"))).String
+	must(b.Add(ctx, b.abs("lib/rig"), types.AddRequest{Src: b.fileSrc("rig.ma", "RIG")}))
+	lgt := must(a.Add(ctx, a.abs("shot/lgt"), types.AddRequest{Src: a.fileSrc("lgt.ma", "LGT")})).String
 
 	// Consumer in A, provider in B.
 	must(a.SourceAdd(ctx, a.branchRef("shot/lgt"), b.abs("lib/rig")+"@branch=base", "rig"))
@@ -122,8 +122,8 @@ func TestSourceAdd_crossRepo(t *testing.T) {
 func TestProductAdd_crossRepoCreateMissingBranch(t *testing.T) {
 	a := newVitEnv(t)
 	b := a.sibling("repoB")
-	anim := must(a.Add(ctx, a.abs("shot/anim"), a.fileSrc("anim.ma", "A"))).String
-	must(b.Add(ctx, b.abs("render/beauty"), b.fileSrc("old.exr", "old")))
+	anim := must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("anim.ma", "A")})).String
+	must(b.Add(ctx, b.abs("render/beauty"), types.AddRequest{Src: b.fileSrc("old.exr", "old")}))
 
 	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty")+"@branch=wip", "render", true))
 
@@ -140,7 +140,7 @@ func TestProductAdd_crossRepoCreateMissingBranch(t *testing.T) {
 // crossOriginWithProduct adds origin `shot/anim` in a and attaches a `render`
 // product created in b. Returns the origin's base-branch workspace dir.
 func crossOriginWithProduct(a, b *vitEnv) string {
-	must(a.Add(ctx, a.abs("shot/anim"), a.fileSrc("src", "v1")))
+	must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("src", "v1")}))
 	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty"), "render", true))
 	return a.baseWs("shot/anim")
 }

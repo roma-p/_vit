@@ -16,7 +16,7 @@ import (
 
 func TestAdd_fromFile(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"))).String
+	branchPath := must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")})).String
 	testutils.AssertExists(t, branchPath)
 	testutils.AssertEqual(t, env.read(filepath.Join(branchPath, "hero.txt")), "v1")
 	assertClean(t, must(env.Status(ctx, env.branchRef("chars/hero"))))
@@ -30,7 +30,7 @@ func TestAdd_fromDirNested(t *testing.T) {
 		"sub/b.txt":   "BBB",
 		"sub/c/d.txt": "DDD",
 	})
-	branchPath := must(env.Add(ctx, env.abs("props/table"), src)).String
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: src})).String
 
 	testutils.AssertEqual(t, env.read(filepath.Join(branchPath, "a.txt")), "AAA")
 	testutils.AssertEqual(t, env.read(filepath.Join(branchPath, "sub", "b.txt")), "BBB")
@@ -40,15 +40,15 @@ func TestAdd_fromDirNested(t *testing.T) {
 
 func TestAdd_withDeepPath(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("a/b/c/hero"), env.fileSrc("hero.txt", "deep"))).String
+	branchPath := must(env.Add(ctx, env.abs("a/b/c/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "deep")})).String
 	testutils.AssertExists(t, branchPath)
 	assertClean(t, must(env.Status(ctx, env.branchRef("a/b/c/hero"))))
 }
 
 func TestAdd_underExistingDirNode(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "h")))
-	if _, err := env.Add(ctx, env.abs("chars/villain"), env.fileSrc("villain.txt", "v")); err != nil {
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "h")}))
+	if _, err := env.Add(ctx, env.abs("chars/villain"), types.AddRequest{Src: env.fileSrc("villain.txt", "v")}); err != nil {
 		t.Fatalf("add sibling under dir node: %v", err)
 	}
 }
@@ -57,28 +57,28 @@ func TestAdd_underExistingDirNode(t *testing.T) {
 
 func TestAdd_missingSrc(t *testing.T) {
 	env := newVitEnv(t)
-	_, err := env.Add(ctx, env.abs("chars/hero"), filepath.Join(env.repoPath, "does-not-exist"))
+	_, err := env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: filepath.Join(env.repoPath, "does-not-exist")})
 	assertErrCode(t, err, types.ErrFileNotFound)
 }
 
 func TestAdd_emptySrc_createsEmptyAsset(t *testing.T) {
 	env := newVitEnv(t)
-	branchPath := must(env.Add(ctx, env.abs("chars/hero"), "")).String
+	branchPath := must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{})).String
 	testutils.AssertExists(t, branchPath)
 	assertClean(t, must(env.Status(ctx, env.branchRef("chars/hero"))))
 }
 
 func TestAdd_pathAlreadyTaken(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
-	_, err := env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v2"))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
+	_, err := env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v2")})
 	assertErrCode(t, err, types.ErrDBTreeNode) // "PathNotAvailable" (in Extra)
 }
 
 func TestAdd_withinExistingAsset(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1")))
-	_, err := env.Add(ctx, env.abs("chars/hero/sub"), env.fileSrc("x.txt", "x"))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
+	_, err := env.Add(ctx, env.abs("chars/hero/sub"), types.AddRequest{Src: env.fileSrc("x.txt", "x")})
 	assertErrCode(t, err, types.ErrDBTreeNode) // "PathNotAvailableWithinAsset" (in Extra)
 }
 
@@ -114,7 +114,7 @@ func (r *vitEnv) branchParents(t *testing.T, assetPath string) map[string]string
 // Extra init branches all root on the SAME root base commit, with its content.
 func TestAdd_withBranches(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"), "wip", "lookdev"))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1"), Branches: []string{"wip", "lookdev"}}))
 
 	parents := env.branchParents(t, "chars/hero")
 	root := parents[types.DefaultBranchName]
@@ -135,7 +135,7 @@ func TestAdd_withBranches(t *testing.T) {
 // base is created by the add itself: naming it as an extra branch is ignored.
 func TestAdd_baseBranchIgnored(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"), types.DefaultBranchName, "wip"))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1"), Branches: []string{types.DefaultBranchName, "wip"}}))
 
 	parents := env.branchParents(t, "chars/hero")
 	if _, ok := parents["wip"]; !ok || len(parents) != 2 { // base + wip
@@ -146,7 +146,7 @@ func TestAdd_baseBranchIgnored(t *testing.T) {
 // An extra branch given twice is created once.
 func TestAdd_duplicateBranchesDeduped(t *testing.T) {
 	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("chars/hero"), env.fileSrc("hero.txt", "v1"), "wip", "wip"))
+	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1"), Branches: []string{"wip", "wip"}}))
 
 	parents := env.branchParents(t, "chars/hero")
 	if len(parents) != 2 { // base + wip
