@@ -10,14 +10,13 @@ import (
 	"vit/internal/types"
 )
 
-// genContentPath: absolute path to content node
-func genContentPath(repoPath, assetPath string) string {
-	return fsutil.PathOS(repoPath, ".vit", "content", assetPath)
+func contentNodePath(repoPath, hash string) string {
+	return fsutil.StorePath(repoPath, types.StoreKindContent, hash, "")
 }
 
 // writeContentNodesRecc: write all content nodes to disk from a root node.
-func writeContentNodesRecc(contentRootPath string, node *types.ContentNode) error {
-	nodePath := fsutil.PathOS(contentRootPath, node.ContentHash[:2], node.ContentHash[2:])
+func writeContentNodesRecc(repoPath string, node *types.ContentNode) error {
+	nodePath := contentNodePath(repoPath, node.ContentHash)
 
 	if _, err := os.Stat(nodePath); err == nil {
 		// since we using content hash, if file exist at nodePath its content
@@ -33,7 +32,7 @@ func writeContentNodesRecc(contentRootPath string, node *types.ContentNode) erro
 	}
 
 	for _, c := range node.Children {
-		if err := writeContentNodesRecc(contentRootPath, c); err != nil {
+		if err := writeContentNodesRecc(repoPath, c); err != nil {
 			return err
 		}
 	}
@@ -42,11 +41,11 @@ func writeContentNodesRecc(contentRootPath string, node *types.ContentNode) erro
 }
 
 func LoadContentTree(repoPath, assetPath, rootHash string) (*types.ContentNode, error) {
-	return loadContentTree(genContentPath(repoPath, assetPath), rootHash)
+	return loadContentTree(repoPath, rootHash)
 }
 
-func loadContentTree(contentRootPath, hash string) (*types.ContentNode, error) {
-	nodePath := fsutil.PathOS(contentRootPath, hash[:2], hash[2:])
+func loadContentTree(repoPath, hash string) (*types.ContentNode, error) {
+	nodePath := contentNodePath(repoPath, hash)
 
 	b, err := os.ReadFile(nodePath)
 	if err != nil {
@@ -60,7 +59,7 @@ func loadContentTree(contentRootPath, hash string) (*types.ContentNode, error) {
 	node.ContentHash = hash
 
 	for _, child := range node.Children {
-		sub, err := loadContentTree(contentRootPath, child.ContentHash)
+		sub, err := loadContentTree(repoPath, child.ContentHash)
 		if err != nil {
 			return nil, err
 		}
@@ -106,8 +105,8 @@ func PlanEmptyBranch(
 			Writable: true,
 		}},
 		ContentRoots: []types.ContentRootWrite{{
-			ContentRootPath: genContentPath(repoPath, assetPath),
-			Root:            node,
+			RepoPath: repoPath,
+			Root:     node,
 		}},
 	}, node, nil
 }

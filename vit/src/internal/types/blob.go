@@ -17,8 +17,8 @@ func (p *BlobUpdatePlan) IsEmpty() bool {
 }
 
 type ContentRootWrite struct {
-	ContentRootPath string
-	Root            *ContentNode
+	RepoPath string
+	Root     *ContentNode
 }
 
 type ManifestWrite struct {

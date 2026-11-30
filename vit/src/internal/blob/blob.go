@@ -36,8 +36,8 @@ func PlanCommitBranch(
 		},
 		ContentRoots: []types.ContentRootWrite{
 			{
-				ContentRootPath: genContentPath(r.RepoRef.Path, r.AssetPath),
-				Root:            r.ContentNode,
+				RepoPath: r.RepoRef.Path,
+				Root:     r.ContentNode,
 			},
 		},
 		Manifests: []types.ManifestWrite{
@@ -121,8 +121,8 @@ func PlanInitAsset(
 		CopyRequests: copyRequests,
 		ContentRoots: []types.ContentRootWrite{
 			{
-				ContentRootPath: genContentPath(request.RepoRef.Path, request.AssetPath),
-				Root:            rootContentNode,
+				RepoPath: request.RepoRef.Path,
+				Root:     rootContentNode,
 			},
 		},
 		Manifests: []types.ManifestWrite{
@@ -167,7 +167,7 @@ func UpdateBlob(ctx context.Context, progress types.ProgressWriter, plan *types.
 	}
 
 	for _, cr := range plan.ContentRoots {
-		if err := writeContentNodesRecc(cr.ContentRootPath, cr.Root); err != nil {
+		if err := writeContentNodesRecc(cr.RepoPath, cr.Root); err != nil {
 			return err
 		}
 	}
