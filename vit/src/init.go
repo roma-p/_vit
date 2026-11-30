@@ -54,7 +54,6 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 	dirs := []string{
 		fsutil.PathOS(path, ".vit", "cache"),
 		fsutil.PathOS(path, ".vit", "blob"),
-		fsutil.PathOS(path, ".vit", "workspace"),
 		fsutil.PathOS(path, ".vit", "transaction"),
 	}
 	dirs = append(dirs, fsutil.StoreShardDirs(path)...)

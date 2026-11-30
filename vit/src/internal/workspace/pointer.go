@@ -193,11 +193,11 @@ func tryResolveRef(
 }
 
 func pointerPath(repoPath, rel string) string {
-	return fsutil.PathOS(repoPath, ".vit", "workspace", "pointers", rel+".json")
+	return fsutil.StorePath(repoPath, types.StoreKindPointer, fsutil.StoreID(rel), ".json")
 }
 
 func refPointersPath(repoPath, assetPath string) string {
-	return fsutil.PathOS(repoPath, ".vit", "workspace", "refs", assetPath+".json")
+	return fsutil.StorePath(repoPath, types.StoreKindRefs, fsutil.StoreID(assetPath), ".json")
 }
 
 func editRefPointers(ctx context.Context, repoPath, assetPath string, edit func(map[string]string)) error {
