@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"vit/internal/fsutil"
 	testutils "vit/internal/testhelpers"
+	"vit/internal/types"
 )
 
 func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
@@ -60,7 +62,7 @@ func TestSourcePush_noopWhenUpToDate(t *testing.T) {
 func (r *vitEnv) reverseStaleMarkers() []string {
 	var out []string
 	_ = filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".reverse_stale") {
+		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindDepGraph)) && strings.HasSuffix(path, ".stale") {
 			out = append(out, path)
 		}
 		return nil

@@ -90,9 +90,7 @@ func TestProductAdd_crossRepoReadBack(t *testing.T) {
 	// Force a forward-graph rebuild in a fresh opctx: drop A's dep-graph cache,
 	// then ls the origin. The rebuild walks the product edge and must read the
 	// target asset out of repo B (resolving B's path from the registry).
-	if err := os.RemoveAll(a.depGraphDir()); err != nil {
-		t.Fatalf("drop cache: %v", err)
-	}
+	a.dropDepGraphCache(t)
 	if _, err := a.Ls(ctx, a.branchRef("shot/anim")); err != nil {
 		t.Fatalf("ls after cold cache failed to resolve cross-repo product: %v", err)
 	}

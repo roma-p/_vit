@@ -1,7 +1,6 @@
 package vit_test
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -78,9 +77,7 @@ func TestSnapshotCachesTheClosureTheTruthGives(t *testing.T) {
 			t.Fatalf("%s: cached edges %v", v, cached[i])
 		}
 	}
-	if err := os.RemoveAll(env.depGraphDir()); err != nil {
-		t.Fatal(err)
-	}
+	env.dropDepGraphCache(t)
 	for i, v := range views {
 		if rebuilt := depEdges(t, must(env.Ls(ctx, v)).Object.Dependencies); !slices.Equal(rebuilt, cached[i]) {
 			t.Fatalf("%s: cached %v, rebuilt from the truth %v", v, cached[i], rebuilt)

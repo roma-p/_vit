@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"vit/internal/fsutil"
 	testutils "vit/internal/testhelpers"
 	"vit/internal/types"
 )
@@ -17,7 +18,24 @@ func (r *vitEnv) targetBranchWs(assetPath string) string {
 }
 
 func (r *vitEnv) depGraphDir() string {
-	return filepath.Join(r.repoPath, ".vit", "cache", "depgraph")
+	return fsutil.StoreDir(r.repoPath)
+}
+
+// dropDepGraphCache removes the dependency graph cache, forward and reverse.
+func (r *vitEnv) dropDepGraphCache(t *testing.T) {
+	t.Helper()
+	err := filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindDepGraph)) || strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindReverseEdge)) {
+			return os.Remove(path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // forwardHasProductEdge reports whether any forward dep-graph cache file carries a
@@ -34,10 +52,7 @@ func (r *vitEnv) forwardHasProductEdge(t *testing.T) bool {
 	}
 	found := false
 	_ = filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".json") {
-			return nil
-		}
-		if strings.Contains(path, ".rdeps") || strings.Contains(path, ".reverse_stale") {
+		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindDepGraph)) || !strings.HasSuffix(path, ".json") {
 			return nil
 		}
 		b, rerr := os.ReadFile(path)
@@ -72,7 +87,7 @@ func (r *vitEnv) readProducedBy(t *testing.T) []producedByEntry {
 	t.Helper()
 	var out []producedByEntry
 	_ = filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.Contains(path, ".rdeps") {
+		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindReverseEdge)) {
 			return nil
 		}
 		b, rerr := os.ReadFile(path)

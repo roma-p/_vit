@@ -576,9 +576,5 @@ func closureEdgeKey(e types.DependencyGraphEdge) string {
 }
 
 func pathDepGraph(repoPath, assetUID string) string {
-	return fsutil.PathOS(
-		repoPath,
-		".vit", "cache", "depgraph",
-		assetUID[:2], assetUID[2:]+".json",
-	)
+	return fsutil.StorePath(repoPath, types.StoreKindDepGraph, assetUID, ".json")
 }

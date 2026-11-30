@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strings"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -29,8 +30,7 @@ func AddReverseEdge(
 	e ReverseEntry,
 ) error {
 	write := func(objPath string) error {
-		dir := pathReverseDir(repoPath, targetAssetUID, objPath)
-		file := fsutil.PathOS(dir, reverseEdgeFileName(e.Type, e.Peer))
+		file := pathReverseEdge(repoPath, targetAssetUID, objPath, reverseEdgeFileName(e.Type, e.Peer))
 		if err := fsutil.NewJSONHandlerFromPath(file, &e).Write(); err != nil {
 			return newErrDBInternal(err, "could not write reverse-dep entry")
 		}
@@ -61,8 +61,7 @@ func RemoveReverseEdge(
 	t types.AssetDependencyType,
 	peer *types.Ref,
 ) error {
-	dir := pathReverseDir(repoPath, targetAssetUID, targetObjectPath)
-	file := fsutil.PathOS(dir, reverseEdgeFileName(t, peer))
+	file := pathReverseEdge(repoPath, targetAssetUID, targetObjectPath, reverseEdgeFileName(t, peer))
 	if err := os.Remove(file); err != nil && !fsutil.IsNotExist(err) {
 		return newErrDBInternal(err, "could not remove reverse-dep entry")
 	}
@@ -94,8 +93,8 @@ func ListReverseEdges(
 	filter types.AssetDependencyType,
 ) ([]ReverseEntry, error) {
 	var ret []ReverseEntry
-	if err := readReverseDir(
-		opctx, pathReverseDir(repoPath, targetAssetUID, targetObjectPath), filter, &ret,
+	if err := readReverseEdges(
+		opctx, repoPath, targetAssetUID, reverseObjectPrefix(targetAssetUID, targetObjectPath), filter, &ret,
 	); err != nil {
 		return nil, err
 	}
@@ -235,22 +234,9 @@ func listAllReverseEdges(
 	opctx *opcontext.OperationContext,
 	repoPath, assetUID string,
 ) ([]ReverseEntry, error) {
-	base := pathReverseBase(repoPath, assetUID)
-	objDirs, err := os.ReadDir(base)
-	if err != nil {
-		if fsutil.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, newErrDBInternal(err, "could not read reverse-dep base dir")
-	}
 	var ret []ReverseEntry
-	for _, od := range objDirs {
-		if !od.IsDir() {
-			continue
-		}
-		if err := readReverseDir(opctx, fsutil.PathOS(base, od.Name()), "", &ret); err != nil {
-			return nil, err
-		}
+	if err := readReverseEdges(opctx, repoPath, assetUID, reverseAssetPrefix(assetUID), "", &ret); err != nil {
+		return nil, err
 	}
 	return ret, nil
 }
@@ -461,39 +447,34 @@ func clearMarkerIfUnchanged(path string, seen os.FileInfo) error {
 }
 
 func pathReverseStale(repoPath, assetUID string) string {
-	return fsutil.PathOS(
-		repoPath,
-		".vit", "cache", "depgraph",
-		assetUID[:2], assetUID[2:]+".reverse_stale",
-	)
+	return fsutil.StorePath(repoPath, types.StoreKindDepGraph, assetUID, ".stale")
 }
 
-// pathReverseBase is the per-asset reverse-index root (.rdeps); each object's edges
-// live in a QueryEscape(objectPath) subdir under it.
-func pathReverseBase(repoPath, assetUID string) string {
-	return fsutil.PathOS(
-		repoPath,
-		".vit", "cache", "depgraph",
-		assetUID[:2], assetUID[2:]+".rdeps",
-	)
+// A reverse edge is one file, named by its target asset, object and edge, in the target asset's
+// shard of the rdeps group: listing one shard finds every edge of an asset.
+func pathReverseEdge(repoPath, targetAssetUID, targetObjectPath, edgeName string) string {
+	return fsutil.PathOS(fsutil.StoreShardDir(repoPath, types.StoreKindReverseEdge, targetAssetUID),
+		reverseObjectPrefix(targetAssetUID, targetObjectPath)+fsutil.StoreID(edgeName)+".json")
 }
 
-func pathReverseDir(repoPath, targetAssetUID, targetObjectPath string) string {
-	return fsutil.PathOS(
-		pathReverseBase(repoPath, targetAssetUID),
-		url.QueryEscape(targetObjectPath),
-	)
+func reverseAssetPrefix(targetAssetUID string) string {
+	return fsutil.StorePrefix(types.StoreKindReverseEdge) + targetAssetUID + ","
 }
 
-// readReverseDir appends every ReverseEntry in one object's reverse dir to out,
-// keeping only those of type `filter` ("" = all). A missing dir is not an error.
-// Each entry's Ref RepoPath (json:"-") is rehydrated from its RepoUID.
-func readReverseDir(
+func reverseObjectPrefix(targetAssetUID, targetObjectPath string) string {
+	return reverseAssetPrefix(targetAssetUID) + fsutil.StoreID(targetObjectPath) + ","
+}
+
+// readReverseEdges appends every ReverseEntry whose file starts with prefix in the target asset's
+// shard to out, keeping only those of type `filter` ("" = all). Each entry's Ref RepoPath
+// (json:"-") is rehydrated from its RepoUID.
+func readReverseEdges(
 	opctx *opcontext.OperationContext,
-	dir string,
+	repoPath, targetAssetUID, prefix string,
 	filter types.AssetDependencyType,
 	out *[]ReverseEntry,
 ) error {
+	dir := fsutil.StoreShardDir(repoPath, types.StoreKindReverseEdge, targetAssetUID)
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		if fsutil.IsNotExist(err) {
@@ -507,7 +488,7 @@ func readReverseDir(
 		}
 	}
 	for _, f := range files {
-		if f.IsDir() {
+		if f.IsDir() || !strings.HasPrefix(f.Name(), prefix) || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
 		h := fsutil.NewJSONHandlerFromPath(fsutil.PathOS(dir, f.Name()), &ReverseEntry{})
