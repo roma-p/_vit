@@ -114,7 +114,7 @@ func benchRepo(b *testing.B) (*Client, string) {
 		b.Fatal(err)
 	}
 	write := func(n types.TreeNode) {
-		path := filepath.Join(repo, ".vit", "tree", n.ID[:2], n.ID[2:]+".json")
+		path := fsutil.StorePath(repo, types.StoreKindTreeNode, n.ID, ".json")
 		data, err := json.Marshal(n)
 		if err == nil {
 			err = os.MkdirAll(filepath.Dir(path), 0o755)

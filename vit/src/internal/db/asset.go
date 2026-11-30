@@ -512,7 +512,7 @@ func getTagFamilyPerSite(
 }
 
 func pathJSONAsset(repoPath, assetUID string) string {
-	return fsutil.PathOS(repoPath, ".vit", "assets", assetUID[:2], assetUID[2:]+".json")
+	return fsutil.StorePath(repoPath, types.StoreKindAsset, assetUID, ".json")
 }
 
 func deepCopyDependencies(src *types.AssetDependencies) *types.AssetDependencies {

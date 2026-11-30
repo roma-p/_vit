@@ -331,20 +331,18 @@ func writeTreeIndex(repoPath string, t *TreeIndex) error {
 }
 
 func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
-	treeDir := fsutil.PathOS(repoPath, ".vit", "tree")
-
-	if _, err := os.Stat(treeDir); fsutil.IsNotExist(err) {
+	groupDir := fsutil.StoreGroupDir(repoPath, types.StoreKindTreeNode)
+	shards, err := os.ReadDir(groupDir)
+	if fsutil.IsNotExist(err) {
 		return nil, nil
 	}
-
-	shards, err := os.ReadDir(treeDir)
 	if err != nil {
-		return nil, newErrDBInternal(err, "failed to scan tree directory")
+		return nil, newErrDBInternal(err, "failed to scan the tree nodes")
 	}
 	var dirs []string
 	for _, e := range shards {
 		if e.IsDir() {
-			dirs = append(dirs, fsutil.PathOS(treeDir, e.Name()))
+			dirs = append(dirs, fsutil.PathOS(groupDir, e.Name()))
 		}
 	}
 	found := make([][]string, len(dirs))
@@ -357,20 +355,15 @@ func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 			return err
 		}
 		for _, e := range entries {
-			if !e.IsDir() && fsutil.ExtOS(e.Name()) == ".json" {
+			if _, ok := fsutil.StoreIDOf(types.StoreKindTreeNode, e.Name(), ".json"); ok && !e.IsDir() {
 				found[i] = append(found[i], fsutil.PathOS(dirs[i], e.Name()))
 			}
 		}
 		return nil
 	}); err != nil {
-		return nil, newErrDBInternal(err, "failed to scan tree directory")
+		return nil, newErrDBInternal(err, "failed to scan the tree nodes")
 	}
-	var paths []string
-	for _, f := range found {
-		paths = append(paths, f...)
-	}
-
-	return paths, nil
+	return slices.Concat(found...), nil
 }
 
 func pathTreeIndex(repoPath string) string {

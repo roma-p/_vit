@@ -52,15 +52,13 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 	}
 
 	dirs := []string{
-		fsutil.PathOS(path, ".vit", "tree"),
 		fsutil.PathOS(path, ".vit", "cache"),
-		fsutil.PathOS(path, ".vit", "assets"),
 		fsutil.PathOS(path, ".vit", "blob"),
 		fsutil.PathOS(path, ".vit", "content"),
 		fsutil.PathOS(path, ".vit", "workspace"),
-		fsutil.PathOS(path, ".vit", "attrs"),
 		fsutil.PathOS(path, ".vit", "transaction"),
 	}
+	dirs = append(dirs, fsutil.StoreShardDirs(path)...)
 
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -78,7 +78,7 @@ func TestTreeScanSurvivesLocksComingAndGoing(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		lock := fsutil.PathOS(repo, ".vit", "tree", "u1", ".abcdef.json.lock")
+		lock := fsutil.PathOS(fsutil.StoreShardDir(repo, types.StoreKindTreeNode, "u1abcdef"), "."+fsutil.BaseOS(fsutil.StorePath(repo, types.StoreKindTreeNode, "u1abcdef", ".json"))+".lock")
 		for {
 			select {
 			case <-stop:

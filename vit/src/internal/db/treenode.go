@@ -127,7 +127,7 @@ func (c *Client) getTreeNode(
 }
 
 func treeNodeJSONPath(repoPath, uid string) string {
-	return fsutil.PathOS(repoPath, ".vit", "tree", uid[:2], uid[2:]+".json")
+	return fsutil.StorePath(repoPath, types.StoreKindTreeNode, uid, ".json")
 }
 
 func newTreeNodeNotFoundError(repoPath, treePath, expectedPath string) error {
