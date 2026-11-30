@@ -11,12 +11,18 @@ import (
 func buildAddArgParser() *clicore.CmdParser {
 	ret := clicore.NewArgParser("add", []string{"assetPath"}, []string{"src"})
 	ret.AddArgCommaString("branches", "comma-separated extra branches to create at init, besides base")
+	ret.AddArgCommaString("attr", "comma-separated attributes to set at init, as key=value")
 	return ret
 }
 
 func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParser) (types.Result, error) {
+	attrs, err := parseAttrValues(argParser.GetCommaString("attr"))
+	if err != nil {
+		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
+	}
 	return client.Add(ctx, argParser.GetArg("assetPath"), types.AddRequest{
 		Src:      argParser.GetArg("src"),
 		Branches: argParser.GetCommaString("branches"),
+		Attrs:    attrs,
 	})
 }

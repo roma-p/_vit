@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,23 +71,24 @@ type AddAssetToTreeRequest struct {
 	BlobBranch        string
 	ContentRootHash   string
 	BaselineTimeStamp time.Time
+	Attrs             map[string]string
 }
 
 func (c *Client) AddAssetToTree(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	request AddAssetToTreeRequest,
-) (*JSONAsset, error) {
+) (*JSONAsset, *JSONTreeNode, error) {
 	treePath := fsutil.PathInternal(request.TreePath)
 	closestPath, err := c.IsAssetPathAvailable(ctx, opctx, request.RepoRef.Path, request.TreePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// TODO(db): look for orphan node tree (and then authorize rewrite for them)
 	asset, err := createNewJSONAsset(ctx, opctx, request.RepoRef, request.TreePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := initAsset(
@@ -96,19 +98,28 @@ func (c *Client) AddAssetToTree(
 		request.ContentRootHash,
 		request.BaselineTimeStamp,
 	); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	if _, err := c.createAssetTreeNode(
+	node, err := c.createAssetTreeNode(
 		ctx, opctx,
 		request.RepoRef,
 		treePath,
 		closestPath,
-		asset.Data.AssetUID); err != nil {
-		return nil, err
+		asset.Data.AssetUID)
+	if err != nil {
+		return nil, nil, err
+	}
+	keys := make([]string, 0, len(request.Attrs))
+	for k := range request.Attrs {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		node.Data.SetAttr(k, request.Attrs[k], opctx.User, opctx.TimeStamp)
 	}
 
-	return asset, nil
+	return asset, node, nil
 }
 
 func (c *Client) IsAssetPathAvailable(

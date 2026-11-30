@@ -131,7 +131,7 @@ func (o *operationProductAdd) Prepare(
 			branches = []string{o.RefTarget.BranchName}
 		}
 		o.addOp = newOperationAdd(
-			opctx.RepoRefFor(o.RefTarget.RepoUID), o.RefTarget.AssetPath, "", branches,
+			opctx.RepoRefFor(o.RefTarget.RepoUID), o.RefTarget.AssetPath, "", nil, branches,
 		)
 	case assetExists && !branchExists:
 		o.createBranch = true

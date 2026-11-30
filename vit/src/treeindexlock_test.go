@@ -36,7 +36,7 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 		return transaction.Run(ctx, transaction.Request{
 			Opctx:     opctx,
 			DBClient:  dbClient,
-			Operation: newOperationAdd(opctx.Repo(), assetPath, src, nil),
+			Operation: newOperationAdd(opctx.Repo(), assetPath, src, nil, nil),
 			Logger:    client.logger,
 			Command:   types.CommandAdd,
 			User:      opctx.User,

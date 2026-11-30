@@ -26,7 +26,7 @@ func (c *Client) Add(
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("AddAsset", "assetPath", assetPath, "src", req.Src, "branches", req.Branches)
+	c.logger.Info("AddAsset", "assetPath", assetPath, "src", req.Src, "attrs", req.Attrs, "branches", req.Branches)
 
 	assetPath = fsutil.PathOS(assetPath)
 
@@ -58,7 +58,7 @@ func (c *Client) Add(
 		}
 		defer dbClient.Close()
 
-		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Branches)
+		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 
 		if err := transaction.Run(
 			ctx,
@@ -95,6 +95,7 @@ type operationAdd struct {
 	RepoRef   *types.RepoRef
 	AssetPath string
 	Src       string
+	Attrs     map[string]string
 	Branches  []string
 
 	// filled at Validate
@@ -107,16 +108,18 @@ type operationAdd struct {
 
 	// filled at DBUpdate
 	firstCommitID string
+	nodeID        string
 
 	// filled at Finish
 	WorkspaceBranchPath string
 }
 
-func newOperationAdd(repoRef *types.RepoRef, assetPath, src string, branches []string) *operationAdd {
+func newOperationAdd(repoRef *types.RepoRef, assetPath, src string, attrs map[string]string, branches []string) *operationAdd {
 	return &operationAdd{
 		RepoRef:   repoRef,
 		AssetPath: assetPath,
 		Src:       src,
+		Attrs:     attrs,
 		Branches:  branches,
 	}
 }
@@ -130,6 +133,11 @@ func (o *operationAdd) Validate(
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 ) error {
+	for k := range o.Attrs {
+		if err := types.CheckAttrKey(k); err != nil {
+			return err
+		}
+	}
 	var err error
 	o.Branches, err = checkNewBranchNames(nil, o.AssetPath, o.Branches)
 	if err != nil {
@@ -193,7 +201,7 @@ func (o *operationAdd) DBUpdate(
 ) error {
 	o.baselineTimeStamp = time.Now()
 
-	asset, err := dbClient.AddAssetToTree(
+	asset, node, err := dbClient.AddAssetToTree(
 		ctx,
 		opctx,
 		db.AddAssetToTreeRequest{
@@ -202,11 +210,13 @@ func (o *operationAdd) DBUpdate(
 			BlobBranch:        o.blobPathBranch,
 			ContentRootHash:   o.contentNode.ContentHash,
 			BaselineTimeStamp: o.baselineTimeStamp,
+			Attrs:             o.Attrs,
 		},
 	)
 	if err != nil {
 		return err
 	}
+	o.nodeID = node.Data.ID
 
 	branch, err := db.GetBranchCommit(asset.Data, types.DefaultBranchName)
 	if err != nil {
@@ -280,4 +290,12 @@ func newSourceNotFoundErr(assetPath, src string) error {
 		[]string{fmt.Sprintf("can't create asset '%s': source not found: '%s'", assetPath, src)},
 		[]any{"assetPath", assetPath, "src", src},
 	)
+}
+
+func (o *operationAdd) HistoryAttrs() (string, []types.AttrChange) {
+	changes := make([]types.AttrChange, 0, len(o.Attrs))
+	for _, k := range sortedKeys(o.Attrs) {
+		changes = append(changes, types.AttrChange{Key: k, Value: o.Attrs[k]})
+	}
+	return o.nodeID, changes
 }

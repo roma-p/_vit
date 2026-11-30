@@ -199,9 +199,13 @@ func recordAttrEntry(ctx context.Context, r Request, tids []TransactionID, token
 	if !ok {
 		return nil, nil
 	}
+	nodeID, changes := a.HistoryAttrs()
+	if len(changes) == 0 {
+		return nil, nil
+	}
 	e := newHistoryEntry(r, tids)
 	e.UID = fsutil.GenerateUID(8)
-	e.NodeID, e.Attrs = a.HistoryAttrs()
+	e.NodeID, e.Attrs = nodeID, changes
 	e.Tx = token
 	if err := history.Record(ctx, r.RepoPath, r.Opctx.Site(), e); err != nil {
 		return nil, newErrHistoryRecord(err)

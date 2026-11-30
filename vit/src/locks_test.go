@@ -39,7 +39,7 @@ func TestOperationLocks(t *testing.T) {
 			name: "add",
 			path: env.branch("shot/anim"),
 			op: func(opctx *opcontext.OperationContext, _ *db.Client, _ *types.Ref) transaction.Operation {
-				return newOperationAdd(opctx.Repo(), "props/new", "", nil)
+				return newOperationAdd(opctx.Repo(), "props/new", "", nil, nil)
 			},
 			want: []string{"TreeChanged props/new"},
 		},

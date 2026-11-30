@@ -20,3 +20,17 @@ func TestParseAttrValues(t *testing.T) {
 		}
 	}
 }
+
+func TestAddParsesItsAttributes(t *testing.T) {
+	p := buildAddArgParser()
+	if err := p.Parse([]string{"seq/sh010/anim", "--attr", "task=anim,seq=10"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseAttrValues(p.GetCommaString("attr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"task": "anim", "seq": "10"}; !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

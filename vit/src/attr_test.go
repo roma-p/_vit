@@ -253,3 +253,71 @@ func rawAttrEntries(t *testing.T, env *locksEnv) []types.HistoryEntry {
 }
 
 func second[T any](_ T, err error) error { return err }
+
+func TestAddSetsTheAttributesOfTheNewAsset(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq10/sh010")
+	env.must(env.client.AttrSet(ctx(), env.abs("seq10/sh010"), map[string]string{"task": "lay"}))
+	if _, err := env.client.Query(ctx(), env.repoPath, types.QueryRequest{Eq: map[string]string{"task": "lay"}, Asset: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	src := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(src, []byte("anim"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.must(env.client.Add(ctx(), env.abs("seq20/sh010"), types.AddRequest{Src: src, Attrs: map[string]string{"task": "anim", "seq": "20"}}))
+
+	if got := attrPairs(t, env, env.abs("seq20/sh010")); !slices.Equal(got, []string{"seq=20", "task=anim"}) {
+		t.Fatalf("attrs = %v", got)
+	}
+	res, err := env.client.Query(ctx(), env.repoPath, types.QueryRequest{Eq: map[string]string{"task": "anim"}, Asset: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 1 || res.Rows[0].Asset != "seq20/sh010" {
+		t.Fatalf("the index misses the attributes of the add: %+v", res.Rows)
+	}
+	var adds []types.HistoryEntry
+	entries, err := history.ReadAllSites(env.repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Command == types.CommandAdd && e.AssetPath == "seq20/sh010" {
+			adds = append(adds, e)
+		}
+	}
+	if len(adds) != 1 || adds[0].NodeID == "" || len(adds[0].Attrs) != 2 {
+		t.Fatalf("add entries = %+v", adds)
+	}
+}
+
+func TestAddWithoutAttributesRecordsAPlainEntry(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq20/sh010")
+
+	entries, err := history.ReadAllSites(env.repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Command != types.CommandAdd || entries[0].Tx != "" || len(entries[0].Attrs) != 0 {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+func TestAddRefusesAnInvalidAttributeKey(t *testing.T) {
+	env := newLocksEnv(t)
+	src := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := env.client.Add(ctx(), env.abs("seq20/sh010"), types.AddRequest{Src: src, Attrs: map[string]string{"Ta sk": "anim"}})
+	if !types.IsErrCode(err, types.ErrAttr) {
+		t.Fatalf("want %s, got %v", types.ErrAttr, err)
+	}
+	if _, err := env.client.AttrLs(ctx(), env.abs("seq20/sh010")); err == nil {
+		t.Fatal("the asset was created")
+	}
+}
