@@ -48,6 +48,7 @@ const (
 	ErrHardlinkNotSupported = "HardlinkNotSupported"
 
 	ErrAttr = "Attr"
+	ErrMeta = "Meta"
 
 	ErrQuery = "Query"
 )

@@ -46,6 +46,10 @@ type AssetCommit struct {
 	//	- the `add` baseline (first snapshot)
 	//  - every `vit snapshot`.
 	IsSnapshot bool `json:"is_snapshot,omitempty"`
+
+	// Meta are held here while small; MetaFile says they live in their own store document.
+	Meta     Meta `json:"meta,omitempty"`
+	MetaFile bool `json:"meta_file,omitempty"`
 }
 
 const snapshotIDLen = 4
@@ -88,6 +92,9 @@ type AssetTag struct {
 	// dependencies it is pointing on.
 	// it is used to override products dependencies.
 	Dependencies AssetDependencies `json:"dependencies,omitempty"`
+
+	Meta     Meta `json:"meta,omitempty"`
+	MetaFile bool `json:"meta_file,omitempty"`
 }
 
 func (a *Asset) SetTag(family, site, name string, tag *AssetTag) {
