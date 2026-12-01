@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ func (c *Client) Branch(
 		return nil, types.NewCancelledError(err)
 	}
 	c.logger.Info("Branch", "path", path, "names", req.Names)
+	if err := checkMetaValues(req.Meta); err != nil {
+		return nil, err
+	}
 
 	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
 	if err != nil {
@@ -49,7 +53,7 @@ func (c *Client) Branch(
 		}
 		defer dbClient.Close()
 
-		op := &operationBranch{InputRef: ref, BranchNames: req.Names}
+		op := &operationBranch{InputRef: ref, BranchNames: req.Names, Meta: req.Meta}
 
 		if err := transaction.Run(
 			ctx,
@@ -83,6 +87,7 @@ type operationBranch struct {
 	// input
 	InputRef       *types.Ref
 	BranchNames    []string
+	Meta           map[string]json.RawMessage
 	productTargets []originProduct
 	empty          bool
 
@@ -351,8 +356,16 @@ func (o *operationBranch) DBUpdate(
 			dep.Commit = ""
 		}
 
-		o.outputRefs = append(o.outputRefs,
-			types.NewRefBranch(o.InputRef.RepoRef(), o.InputRef.AssetPath, name))
+		branchRef := types.NewRefBranch(o.InputRef.RepoRef(), o.InputRef.AssetPath, name)
+		if err := db.CopyObjectMeta(o.InputRef.RepoPath, asset.Data, o.InputRef, branchRef); err != nil {
+			return err
+		}
+		if len(o.Meta) > 0 {
+			if err := db.SetObjectMeta(o.InputRef.RepoPath, asset.Data, branchRef, o.Meta, nil, opctx.TimeStamp.UnixMilli()); err != nil {
+				return err
+			}
+		}
+		o.outputRefs = append(o.outputRefs, branchRef)
 	}
 	return nil
 }

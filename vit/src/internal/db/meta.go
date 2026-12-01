@@ -62,9 +62,13 @@ func SetObjectMeta(
 	return putObjectMeta(repoPath, a, ref, cur)
 }
 
-// CopyObjectMeta gives the object to the live meta of the object from, with their dates.
+// CopyObjectMeta gives the object to the live meta of the object from, as read, with their dates.
 func CopyObjectMeta(repoPath string, a *types.Asset, from, to *types.Ref) error {
-	m, err := GetObjectMeta(repoPath, a, from)
+	from, err := ResolveMetaRef(a, from)
+	if err != nil {
+		return err
+	}
+	m, err := GetVisibleMeta(repoPath, a, from)
 	if err != nil {
 		return err
 	}

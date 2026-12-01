@@ -274,6 +274,35 @@ func TestMeta_aTagSetsItsOwnMetaOverItsCommit(t *testing.T) {
 	assertErrCode(t, err, types.ErrMeta)
 }
 
+func TestMeta_aNewBranchCopiesItsSourceMetaThenSetsItsOwn(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `dcc="maya"`)))
+
+	wip := must(env.Branch(ctx, branchPath, types.BranchRequest{Names: []string{"wip"}, Meta: metaValues(`fps=25`)})).StringList[0]
+	must(env.MetaSet(ctx, branchPath, metaValues(`dcc="houdini"`)))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, wip))), `dcc="maya" fps=25`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, branchPath))), `dcc="houdini" fps=24`)
+
+	_, err := env.Branch(ctx, branchPath, types.BranchRequest{Names: []string{"bad"}, Meta: metaValues(`fps={`)})
+	assertErrCode(t, err, types.ErrMeta)
+}
+
+func TestMeta_aBranchFromATagCopiesTheMetaTheTagShows(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit", Meta: metaValues(`fps=24`, `frames=120`)})).String
+	tagPath := must(env.Tag(ctx, commitPath, types.TagRequest{Family: "review", Meta: metaValues(`fps=25`)})).String
+
+	fix := must(env.Branch(ctx, tagPath, types.BranchRequest{Names: []string{"fix"}})).StringList[0]
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, fix))), `fps=25 frames=120`)
+	latest := must(env.Branch(ctx, env.abs("props/table")+"@tag=review", types.BranchRequest{Names: []string{"latest"}})).StringList[0]
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, latest))), `fps=25 frames=120`)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {
