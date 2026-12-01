@@ -94,3 +94,14 @@ func TestTagParsesItsMeta(t *testing.T) {
 		t.Fatalf("got %v (%v)", got, err)
 	}
 }
+
+func TestBranchAddParsesItsMeta(t *testing.T) {
+	p := buildBranchAddArgParser()
+	if err := p.Parse([]string{"seq/sh010/anim@branch=base", "wip", "lookdev", "--meta", "fps=25"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := metaFlags(p)
+	if err != nil || len(got) != 1 || string(got["fps"]) != `25` || len(p.GetVariadic("names")) != 2 {
+		t.Fatalf("got %v (%v), names %v", got, err, p.GetVariadic("names"))
+	}
+}

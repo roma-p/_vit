@@ -11,6 +11,7 @@ import (
 func buildBranchAddArgParser() *clicore.CmdParser {
 	ret := clicore.NewArgParser("branch add", []string{"path"}, []string{})
 	ret.AddVariadic("names", "names of the branches to create")
+	addMetaFlags(ret, "of every new branch, over the source's")
 	return ret
 }
 
@@ -19,5 +20,13 @@ func runBranchAdd(
 	client *vit.Client,
 	argParser *clicore.CmdParser,
 ) (types.Result, error) {
-	return client.Branch(ctx, argParser.GetArg("path"), types.BranchRequest{Names: argParser.GetVariadic("names")})
+	meta, err := metaFlags(argParser)
+	if err != nil {
+		return nil, err
+	}
+	return client.Branch(
+		ctx,
+		argParser.GetArg("path"),
+		types.BranchRequest{Names: argParser.GetVariadic("names"), Meta: meta},
+	)
 }
