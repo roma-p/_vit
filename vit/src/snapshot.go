@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +21,9 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 		return nil, types.NewCancelledError(err)
 	}
 	c.logger.Info("Snapshot", "path", path, "message", req.Message)
+	if err := checkMetaValues(req.Meta); err != nil {
+		return nil, err
+	}
 
 	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
 	if err != nil {
@@ -49,6 +53,7 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 		op := &operationCommit{
 			Ref:        ref,
 			Message:    req.Message,
+			Meta:       req.Meta,
 			IsSnapshot: true, // explicit `vit snapshot` → a user snapshot
 		}
 
@@ -86,7 +91,8 @@ type operationCommit struct {
 	// input given at init
 	Ref            *types.Ref
 	Message        string
-	IsSnapshot     bool // true via Client.Snapshot; false when reused by Tag
+	Meta           map[string]json.RawMessage // set on the new commit, over its branch's
+	IsSnapshot     bool                       // true via Client.Snapshot; false when reused by Tag
 	productCommits []*operationCommit
 	ProductName    string
 
@@ -261,9 +267,14 @@ func (o *operationCommit) DBUpdate(
 	if err != nil {
 		return err
 	}
-	return db.CopyObjectMeta(
-		o.Ref.RepoPath, asset.Data, o.Ref, types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID),
-	)
+	commitRef := types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID)
+	if err := db.CopyObjectMeta(o.Ref.RepoPath, asset.Data, o.Ref, commitRef); err != nil {
+		return err
+	}
+	if len(o.Meta) == 0 {
+		return nil
+	}
+	return db.SetObjectMeta(o.Ref.RepoPath, asset.Data, commitRef, o.Meta, nil, opctx.TimeStamp.UnixMilli())
 }
 
 func (o *operationCommit) Finish(

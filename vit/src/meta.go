@@ -23,13 +23,8 @@ func (c *Client) MetaSet(ctx context.Context, path string, values map[string]jso
 	if len(values) == 0 {
 		return nil, newMetaErr("no meta to set", nil)
 	}
-	for k, v := range values {
-		if k == "" {
-			return nil, newMetaErr("a meta key can't be empty", nil)
-		}
-		if !json.Valid(v) {
-			return nil, newMetaErr(fmt.Sprintf("meta %q is not JSON", k), []any{"key", k})
-		}
+	if err := checkMetaValues(values); err != nil {
+		return nil, err
 	}
 	return c.runMeta(ctx, path, types.CommandMetaSet, values, nil)
 }
@@ -255,6 +250,18 @@ func resolveMetaInputRef(ctx context.Context, opctx *opcontext.OperationContext,
 		ref.Site = opctx.Site()
 	}
 	return ref, nil
+}
+
+func checkMetaValues(values map[string]json.RawMessage) error {
+	for k, v := range values {
+		if k == "" {
+			return newMetaErr("a meta key can't be empty", nil)
+		}
+		if !json.Valid(v) {
+			return newMetaErr(fmt.Sprintf("meta %q is not JSON", k), []any{"key", k})
+		}
+	}
+	return nil
 }
 
 func newMetaErr(message string, extra []any) error {

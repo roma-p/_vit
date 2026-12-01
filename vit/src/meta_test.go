@@ -241,6 +241,24 @@ func TestMeta_bigBranchMetaAreCopiedToTheirOwnDocument(t *testing.T) {
 	testutils.AssertEqual(t, len(docs), 2)
 }
 
+func TestMeta_aSnapshotSetsItsOwnMetaOverItsBranchCopy(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `dcc="maya"`)))
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{
+		Message: "edit", Meta: metaValues(`fps=25`, `frames_rendered=240`),
+	})).String
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath))), `dcc="maya" fps=25 frames_rendered=240`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, branchPath))), `dcc="maya" fps=24`)
+
+	env.editFile(filepath.Join(branchPath, "a.txt"), "XXX")
+	_, err := env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "bad", Meta: metaValues(`fps={`)})
+	assertErrCode(t, err, types.ErrMeta)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {
