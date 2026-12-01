@@ -83,3 +83,14 @@ func TestSnapshotParsesItsMeta(t *testing.T) {
 		t.Fatalf("no meta given: got %v (%v)", got, err)
 	}
 }
+
+func TestTagParsesItsMeta(t *testing.T) {
+	p := buildTagArgParser()
+	if err := p.Parse([]string{"seq/sh010/anim@branch=base", "review", "r1", "--meta", `note="ok",fps=25`}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := metaFlags(p)
+	if err != nil || len(got) != 2 || string(got["note"]) != `"ok"` {
+		t.Fatalf("got %v (%v)", got, err)
+	}
+}
