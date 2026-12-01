@@ -119,7 +119,7 @@ func (o *operationBranch) Prepare(
 		return nil
 	}
 	var err error
-	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef, true)
+	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef, false)
 	if err != nil {
 		return err
 	}
@@ -339,6 +339,12 @@ func (o *operationBranch) DBUpdate(
 			asset.Data, o.targetCommit, name, opctx.User, content, time.Now(),
 		); err != nil {
 			return err
+		}
+
+		if o.InputRef.RefType == types.RefTypeBranch {
+			if err := db.CopyBranchDependencies(asset.Data, o.InputRef.BranchName, name); err != nil {
+				return err
+			}
 		}
 
 		// rewire each product dep onto the product's branch of the same name.

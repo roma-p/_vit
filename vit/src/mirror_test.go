@@ -242,6 +242,34 @@ func TestTagView_productResolvesToTag(t *testing.T) {
 
 // -- BRANCH mirror ----------------------------------------------------------
 
+// A branch made before any snapshot still follows the products its source
+// declares: the product gets the branch, and the variant workspace its alias.
+func TestBranchMirror_followsAProductNeverCaptured(t *testing.T) {
+	env := newVitEnv(t)
+	env.originWithProduct(t, "shot/anim", "v1")
+
+	wip := must(env.Branch(ctx, env.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}})).StringList[0]
+
+	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=wip"))
+	if _, err := os.Stat(filepath.Join(wip, "render")); err != nil {
+		t.Fatalf("variant workspace has no product alias: %v", err)
+	}
+}
+
+// Same for a source the branch declares and did not snapshot yet.
+func TestBranchMirror_inheritsASourceNotSnapshotted(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("m.txt", "M")}))
+	must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("l.txt", "L")}))
+	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/mod"), "model"))
+
+	wip := must(env.Branch(ctx, env.branchRef("assets/lgt"), types.BranchRequest{Names: []string{"wip"}})).StringList[0]
+
+	if _, err := os.Stat(filepath.Join(wip, "model", "m.txt")); err != nil {
+		t.Fatalf("variant workspace has no source: %v", err)
+	}
+}
+
 // Branching an origin re-points its product edge to the product's same-named
 // branch (created from base), and rendering through the new branch is isolated.
 func TestBranchMirror_repointsAndIsolates(t *testing.T) {

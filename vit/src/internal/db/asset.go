@@ -467,6 +467,21 @@ func AddBranch(
 	return nil
 }
 
+// CopyBranchDependencies gives branch to the dependencies of branch from, declared since its last commit
+// included (a product or a source added and not snapshotted yet).
+func CopyBranchDependencies(a *types.Asset, from, to string) error {
+	src, err := GetBranchCommit(a, from)
+	if err != nil {
+		return err
+	}
+	dst, err := GetBranchCommit(a, to)
+	if err != nil {
+		return err
+	}
+	dst.Dependencies = *deepCopyDependencies(&src.Dependencies)
+	return nil
+}
+
 func addTag(a *types.Asset, tag *types.AssetTag, tagFamily, siteUID string) (string, error) {
 	version := 1
 	if highest, _, err := findHighestVersionnedTag(a, tagFamily, siteUID); err == nil {
