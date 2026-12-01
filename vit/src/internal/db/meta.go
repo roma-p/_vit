@@ -44,10 +44,6 @@ func SetObjectMeta(
 	rm []string,
 	t int64,
 ) error {
-	meta, inFile, err := objectMeta(a, ref)
-	if err != nil {
-		return err
-	}
 	cur, err := GetObjectMeta(repoPath, a, ref)
 	if err != nil {
 		return err
@@ -62,6 +58,32 @@ func SetObjectMeta(
 	}
 	for _, k := range rm {
 		cur.Remove(k, t)
+	}
+	return putObjectMeta(repoPath, a, ref, cur)
+}
+
+// CopyObjectMeta gives the object to the live meta of the object from, with their dates.
+func CopyObjectMeta(repoPath string, a *types.Asset, from, to *types.Ref) error {
+	m, err := GetObjectMeta(repoPath, a, from)
+	if err != nil {
+		return err
+	}
+	live := types.Meta{}
+	for k, v := range m {
+		if !v.Rm {
+			live[k] = v
+		}
+	}
+	if len(live) == 0 {
+		return nil
+	}
+	return putObjectMeta(repoPath, a, to, live)
+}
+
+func putObjectMeta(repoPath string, a *types.Asset, ref *types.Ref, cur types.Meta) error {
+	meta, inFile, err := objectMeta(a, ref)
+	if err != nil {
+		return err
 	}
 	b, err := json.Marshal(cur)
 	if err != nil {

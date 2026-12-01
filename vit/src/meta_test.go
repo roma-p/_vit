@@ -200,6 +200,47 @@ func TestMeta_lsReadsIntoANestedValue(t *testing.T) {
 	testutils.AssertEqual(t, metaPairs(res), `/fileDescription/settings/aov=["beauty","diffuse"] /fileDescription/settings/aov/0="beauty" version.major=2`)
 }
 
+func TestMeta_aSnapshotKeepsACopyOfItsBranchMeta(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `dcc="maya"`)))
+	must(env.MetaRm(ctx, branchPath, []string{"dcc"}))
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=25`)))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath))), `fps=24`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, branchPath))), `fps=25`)
+}
+
+func TestMeta_aTagOfADirtyBranchShowsTheBranchMeta(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`)))
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+
+	tagPath := must(env.Tag(ctx, branchPath, "review", "r1")).String
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, tagPath))), `fps=24`)
+}
+
+func TestMeta_bigBranchMetaAreCopiedToTheirOwnDocument(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	aovs := make([]string, 200)
+	for i := range aovs {
+		aovs[i] = `"aov_` + strings.Repeat("x", 8) + `"`
+	}
+	must(env.MetaSet(ctx, branchPath, metaValues(`aovs=[`+strings.Join(aovs, ",")+`]`)))
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+
+	testutils.AssertTrue(t, len(must(env.MetaLs(ctx, commitPath)).Meta["aovs"]) > 2000)
+	docs := must(filepath.Glob(filepath.Join(env.repoPath, ".vit", "store", "docs", "*", "meta_*.json")))
+	testutils.AssertEqual(t, len(docs), 2)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {

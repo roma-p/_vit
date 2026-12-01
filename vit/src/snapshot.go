@@ -258,7 +258,12 @@ func (o *operationCommit) DBUpdate(
 			ProducedProducts:   produced, // pins product deps' RefResolved
 		},
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return db.CopyObjectMeta(
+		o.Ref.RepoPath, asset.Data, o.Ref, types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID),
+	)
 }
 
 func (o *operationCommit) Finish(
