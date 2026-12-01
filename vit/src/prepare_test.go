@@ -35,7 +35,7 @@ func TestCommitValidateRecomputesWhenTheBranchHeadMoved(t *testing.T) {
 	client, branchPath := dirtyRepo(t)
 	op := prepareCommit(t, client, branchPath)
 
-	if _, err := client.Snapshot(context.Background(), branchPath, "other"); err != nil {
+	if _, err := client.Snapshot(context.Background(), branchPath, types.SnapshotRequest{Message: "other"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,7 +89,7 @@ func TestSourceAddValidateSkipsTheCycleCheckedAtPrepare(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(aBranch, "a.txt"), []byte("WWW"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Snapshot(ctx, aBranch, "publish"); err != nil {
+	if _, err := client.Snapshot(ctx, aBranch, types.SnapshotRequest{Message: "publish"}); err != nil {
 		t.Fatal(err)
 	}
 

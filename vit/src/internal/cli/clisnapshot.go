@@ -18,5 +18,5 @@ func runSnapshot(
 	client *vit.Client,
 	argParser *clicore.CmdParser,
 ) (types.Result, error) {
-	return client.Snapshot(ctx, argParser.GetArg("branchPath"), argParser.GetArg("message"))
+	return client.Snapshot(ctx, argParser.GetArg("branchPath"), types.SnapshotRequest{Message: argParser.GetArg("message")})
 }

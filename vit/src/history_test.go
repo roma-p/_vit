@@ -14,7 +14,7 @@ func TestHistory_recordsMutatingOps(t *testing.T) {
 
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	must(env.Snapshot(ctx, branchPath, "edit a"))
+	must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit a"}))
 	must(env.Tag(ctx, branchPath, "approved", "looks good"))
 
 	entries := must(history.ReadAllSites(env.repoPath))

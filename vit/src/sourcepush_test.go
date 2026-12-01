@@ -28,7 +28,7 @@ func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
 	}
 
 	env.editFile(filepath.Join(rigB, "rig.ma"), "rig v2")
-	must(env.Snapshot(ctx, env.branchRef("asset/rig"), "rig v2"))
+	must(env.Snapshot(ctx, env.branchRef("asset/rig"), types.SnapshotRequest{Message: "rig v2"}))
 	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig v2 approved"))
 
 	testutils.AssertEqual(t, env.read(filepath.Join(animB["shot0010"], "rig", "rig.ma")), "rig v1")
@@ -100,7 +100,7 @@ func TestSourceAdd_marksOnlySourceClosureStale(t *testing.T) {
 	ws := env.originWithProduct(t, "shot/lgt", "v1")
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	env.editFile(filepath.Join(ws, "src"), "v2")
-	must(env.Snapshot(ctx, env.branchRef("shot/lgt"), "lgt + render")) // the pinned commit produced render
+	must(env.Snapshot(ctx, env.branchRef("shot/lgt"), types.SnapshotRequest{Message: "lgt + render"})) // the pinned commit produced render
 	must(env.Add(ctx, env.abs("shot/comp"), types.AddRequest{Src: env.fileSrc("comp.nk", "c1")}))
 	for _, m := range env.reverseStaleMarkers() {
 		if err := os.Remove(m); err != nil {

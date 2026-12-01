@@ -16,7 +16,7 @@ func TestCommit_roundTripCleansStatus(t *testing.T) {
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	testutils.AssertTrue(t, must(env.Status(ctx, branchPath)).HasChange()) // dirty
 
-	must(env.Snapshot(ctx, branchPath, "edit a"))
+	must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit a"}))
 
 	assertClean(t, must(env.Status(ctx, branchPath))) // clean again
 }
@@ -25,7 +25,7 @@ func TestCommit_noChange(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 
-	_, err := env.Snapshot(ctx, branchPath, "nothing")
+	_, err := env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "nothing"})
 	assertErrCode(t, err, types.ErrNoChangeToCommit)
 }
 
@@ -37,7 +37,7 @@ func TestCommit_presentsCommittedContent(t *testing.T) {
 	})})).String
 
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit a")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit a"})).String
 
 	testutils.AssertEqual(t, env.read(filepath.Join(commitPath, "a.txt")), "WWW")        // edited → captured
 	testutils.AssertEqual(t, env.read(filepath.Join(commitPath, "sub", "b.txt")), "BBB") // unchanged → inherited & present
@@ -67,7 +67,7 @@ func TestSnapshotCachesTheClosureTheTruthGives(t *testing.T) {
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("lib/surf")+"@tag=approved", ".src/surf"))
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.branchRef("shot/layout"), ".src/layout"))
 	env.editFile(filepath.Join(ws, "anim.ma"), "anim v2")
-	snapshot := must(env.Snapshot(ctx, env.branchRef("shot/anim"), "v2")).String
+	snapshot := must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2"})).String
 
 	views := []string{env.branchRef("shot/anim"), snapshot}
 	cached := make([][]string, len(views))

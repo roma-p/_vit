@@ -37,7 +37,7 @@ func TestMeta_aSnapshotRefNamesItsCommit(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	snapshotRef := env.abs("props/table") + "@snapshot=" + strings.TrimPrefix(filepath.Base(commitPath), "snapshot-base-")
 
 	must(env.MetaSet(ctx, snapshotRef, metaValues(`frames=120`)))
@@ -51,7 +51,7 @@ func TestMeta_aTagOverridesAndHidesTheMetaOfItsCommit(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
 	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
 
@@ -126,7 +126,7 @@ func TestMeta_lsOfASnapshotIsItsCommitNotItsBranch(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	snapshotRef := env.abs("props/table") + "@snapshot=" + strings.TrimPrefix(filepath.Base(commitPath), "snapshot-base-")
 	must(env.MetaSet(ctx, commitPath, metaValues(`frames=120`)))
 
@@ -141,7 +141,7 @@ func TestMeta_lsOfATagShowsItsCommitMetaUnderItsOwn(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
 	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
 	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
@@ -180,7 +180,7 @@ func TestMeta_lsKeepsOnlyTheKeysAsked(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
 	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
 	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
@@ -206,7 +206,7 @@ func TestMeta_aSnapshotKeepsACopyOfItsBranchMeta(t *testing.T) {
 	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `dcc="maya"`)))
 	must(env.MetaRm(ctx, branchPath, []string{"dcc"}))
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 
 	must(env.MetaSet(ctx, branchPath, metaValues(`fps=25`)))
 
@@ -234,7 +234,7 @@ func TestMeta_bigBranchMetaAreCopiedToTheirOwnDocument(t *testing.T) {
 	}
 	must(env.MetaSet(ctx, branchPath, metaValues(`aovs=[`+strings.Join(aovs, ",")+`]`)))
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 
 	testutils.AssertTrue(t, len(must(env.MetaLs(ctx, commitPath)).Meta["aovs"]) > 2000)
 	docs := must(filepath.Glob(filepath.Join(env.repoPath, ".vit", "store", "docs", "*", "meta_*.json")))

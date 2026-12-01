@@ -153,7 +153,7 @@ func TestSnapshotCascade_crossRepo(t *testing.T) {
 	a.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	a.editFile(filepath.Join(ws, "src"), "v2")
 
-	snap := must(a.Snapshot(ctx, a.branchRef("shot/anim"), "v2+render")).String
+	snap := must(a.Snapshot(ctx, a.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})).String
 
 	e := productEdge(must(a.Ls(ctx, snap)), "render")
 	if e == nil || e.Provider == nil || e.Provider.RefType != types.RefTypeCommit {
@@ -190,7 +190,7 @@ func TestBranchMirror_crossRepo(t *testing.T) {
 	ws := crossOriginWithProduct(a, b)
 	a.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	a.editFile(filepath.Join(ws, "src"), "v2")
-	must(a.Snapshot(ctx, a.branchRef("shot/anim"), "v2+render")) // origin clean
+	must(a.Snapshot(ctx, a.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})) // origin clean
 
 	must(a.Branch(ctx, a.branchRef("shot/anim"), []string{"wip"}))
 

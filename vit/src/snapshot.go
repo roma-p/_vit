@@ -15,11 +15,11 @@ import (
 	"vit/internal/workspace"
 )
 
-func (c *Client) Snapshot(ctx context.Context, path, message string) (*types.StringResult, error) {
+func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRequest) (*types.StringResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("Snapshot", "path", path, "message", message) // maybe user?
+	c.logger.Info("Snapshot", "path", path, "message", req.Message)
 
 	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
 	if err != nil {
@@ -48,7 +48,7 @@ func (c *Client) Snapshot(ctx context.Context, path, message string) (*types.Str
 
 		op := &operationCommit{
 			Ref:        ref,
-			Message:    message,
+			Message:    req.Message,
 			IsSnapshot: true, // explicit `vit snapshot` → a user snapshot
 		}
 
@@ -65,7 +65,7 @@ func (c *Client) Snapshot(ctx context.Context, path, message string) (*types.Str
 				User:      opctx.User,
 				RepoPath:  opctx.RepoPath(),
 				Timestamp: opctx.TimeStamp,
-				Message:   message,
+				Message:   req.Message,
 				Ref:       ref, // history subject = the origin
 			},
 		); err != nil {

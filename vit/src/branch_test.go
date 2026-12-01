@@ -32,7 +32,7 @@ func TestBranch_afterSnapshotSucceeds(t *testing.T) {
 	env := newVitEnv(t)
 	base := must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")})).String
 	env.editFile(filepath.Join(base, "hero.txt"), "v2")
-	must(env.Snapshot(ctx, env.branchRef("chars/hero"), "v2"))
+	must(env.Snapshot(ctx, env.branchRef("chars/hero"), types.SnapshotRequest{Message: "v2"}))
 
 	wip := must(env.Branch(ctx, env.branchRef("chars/hero"), []string{"wip"})).StringList[0]
 	testutils.AssertEqual(t, env.read(filepath.Join(wip, "hero.txt")), "v2")
