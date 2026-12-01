@@ -19,5 +19,5 @@ func runBranchAdd(
 	client *vit.Client,
 	argParser *clicore.CmdParser,
 ) (types.Result, error) {
-	return client.Branch(ctx, argParser.GetArg("path"), argParser.GetVariadic("names"))
+	return client.Branch(ctx, argParser.GetArg("path"), types.BranchRequest{Names: argParser.GetVariadic("names")})
 }

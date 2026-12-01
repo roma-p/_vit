@@ -17,16 +17,16 @@ import (
 // Branch creates one new branch per name, all rooted at the object referenced by
 // path (a clean branch, a commit, a tag). Branching from a DIRTY branch is not
 // allowed. New branch files are presented with inherited dependencies. Returns one
-// workspace path per created branch, in the order of names.
+// workspace path per created branch, in the order of req.Names.
 func (c *Client) Branch(
 	ctx context.Context,
 	path string,
-	names []string,
+	req types.BranchRequest,
 ) (*types.StringListResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("Branch", "path", path, "names", names)
+	c.logger.Info("Branch", "path", path, "names", req.Names)
 
 	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
 	if err != nil {
@@ -49,7 +49,7 @@ func (c *Client) Branch(
 		}
 		defer dbClient.Close()
 
-		op := &operationBranch{InputRef: ref, BranchNames: names}
+		op := &operationBranch{InputRef: ref, BranchNames: req.Names}
 
 		if err := transaction.Run(
 			ctx,

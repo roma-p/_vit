@@ -192,7 +192,7 @@ func TestBranchMirror_crossRepo(t *testing.T) {
 	a.editFile(filepath.Join(ws, "src"), "v2")
 	must(a.Snapshot(ctx, a.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})) // origin clean
 
-	must(a.Branch(ctx, a.branchRef("shot/anim"), []string{"wip"}))
+	must(a.Branch(ctx, a.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}}))
 
 	if !hasBranch(must(b.Ls(ctx, b.abs("render/beauty"))), "wip") {
 		t.Fatal("repo B render has no 'wip' branch")

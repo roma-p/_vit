@@ -209,7 +209,7 @@ func TestBranchMirror_repointsAndIsolates(t *testing.T) {
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})) // origin clean
 
-	must(env.Branch(ctx, env.branchRef("shot/anim"), []string{"wip"}))
+	must(env.Branch(ctx, env.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}}))
 
 	// origin@wip product edge re-pointed to render/beauty@branch=wip.
 	owip := must(env.Ls(ctx, env.abs("shot/anim")+"@branch=wip"))
@@ -322,7 +322,7 @@ func TestBranchMirror_multipleNames(t *testing.T) {
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2"})) // product now on the commit
 
-	must(env.Branch(ctx, env.branchRef("shot/anim"), []string{"wip", "lookdev"}))
+	must(env.Branch(ctx, env.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip", "lookdev"}}))
 
 	render := must(env.Ls(ctx, env.abs("render/beauty")))
 	for _, name := range []string{"wip", "lookdev"} {
