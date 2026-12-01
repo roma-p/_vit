@@ -67,8 +67,10 @@ func run(
 	phases := newPhaseTimer()
 	defer func() { r.Logger.Debug("transaction phases", append([]any{"command", r.Command}, phases.attrs...)...) }()
 	err := withTransaction(ctx, tids, r.Command, r.User, r.Timestamp,
-		func() error {
+		func(now time.Time) error {
 			phases.mark("start")
+			// 0. The operation is dated by the server clock, every workstation then dates the same way.
+			r.Timestamp, r.Opctx.TimeStamp = now, now
 			// 0. Our tids are now staked: no conflicting transaction runs or can start. Any DB read
 			//    taken before may be stale, so evict the read cache: Validate must re-parse the
 			//    source of truth, not reuse an earlier parse.
@@ -262,7 +264,7 @@ func withTransaction(
 	command types.VitCommand,
 	user string,
 	timestamp time.Time,
-	validate func() error,
+	validate func(now time.Time) error,
 	operation func(ctx context.Context, tx *activeTransaction) error,
 ) error {
 	token := fsutil.GenerateUID(8)
@@ -290,7 +292,7 @@ func withTransaction(
 
 	// 4. Validate: our tids are staked, so a conflicting transaction can no longer start, and none
 	//    was running when we scanned. A failure removes our tids (finish).
-	if err := validate(); err != nil {
+	if err := validate(serverNow(transactionFiles[0])); err != nil {
 		return err
 	}
 
@@ -351,6 +353,15 @@ func stake(tids []TransactionID, token string, payload *transactionPayload) ([]s
 		files = append(files, f)
 	}
 	return files, nil
+}
+
+// serverNow is the time the server gave our transaction file when we staked it.
+func serverNow(tidFile string) time.Time {
+	info, err := os.Stat(tidFile)
+	if err != nil {
+		return time.Now()
+	}
+	return fsutil.ServerTimeOf(info)
 }
 
 func writeTransactionFile(path string, payload *transactionPayload) error {

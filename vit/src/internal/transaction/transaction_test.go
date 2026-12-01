@@ -358,6 +358,46 @@ func TestAttrEntryIsAbortedWhenTheWriteFails(t *testing.T) {
 	}
 }
 
+func TestAnOperationIsDatedByTheServerClockOfItsTransactionFile(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "asset.json")
+	writeDoc(t, doc, "before")
+	opctx := &opcontext.OperationContext{
+		User:      "tester",
+		TimeStamp: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+		JSONPool:  fsutil.NewJSONHandlerPool(),
+	}
+	t.Cleanup(opctx.Close)
+	var staked, seen time.Time
+	op := &docOperation{path: doc, value: "after", duringValidate: func() {
+		info, err := os.Stat(tidFiles(t, repo)[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		staked, seen = info.ModTime(), opctx.TimeStamp
+	}}
+
+	err := Run(context.Background(), Request{
+		Opctx:     opctx,
+		Operation: op,
+		Logger:    slog.New(slog.DiscardHandler),
+		Command:   types.CommandTag,
+		User:      opctx.User,
+		RepoPath:  repo,
+		Timestamp: opctx.TimeStamp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seen.Equal(staked) {
+		t.Fatalf("the operation is dated %v, its transaction file %v", seen, staked)
+	}
+	entries, err := history.ReadAllSites(repo)
+	if err != nil || len(entries) != 1 || !entries[0].Timestamp.Equal(staked) {
+		t.Fatalf("history dated %v, want %v (%v)", entries, staked, err)
+	}
+}
+
 func TestTransactionLogsItsPhases(t *testing.T) {
 	repo := t.TempDir()
 	doc := filepath.Join(repo, "asset.json")
@@ -692,7 +732,7 @@ func TestConflictingTransactionsNeverRunTogether(t *testing.T) {
 			defer wg.Done()
 			for i := range 15 {
 				tid := paths[(g+i*7)%len(paths)]
-				_ = withTransaction(context.Background(), []TransactionID{tid}, "test", "u", time.Now(), func() error { return nil },
+				_ = withTransaction(context.Background(), []TransactionID{tid}, "test", "u", time.Now(), func(time.Time) error { return nil },
 					func(context.Context, *activeTransaction) error {
 						mu.Lock()
 						for _, r := range running {

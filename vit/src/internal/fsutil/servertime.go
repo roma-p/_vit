@@ -29,6 +29,16 @@ func NowAt(dir string) time.Time {
 	return nowKeyed(dir, dir)
 }
 
+// ServerTimeOf returns the modification time the server gave a file just written, and keeps the offset
+// of its clock for NowOn on that filesystem.
+func ServerTimeOf(info os.FileInfo) time.Time {
+	t := info.ModTime()
+	if dev, ok := deviceOf(info); ok {
+		serverOffsets.Store(dev, t.Sub(time.Now()))
+	}
+	return t
+}
+
 // NowOn is NowAt probed once per filesystem: on is any entry of dir.
 func NowOn(dir string, on os.FileInfo) time.Time {
 	if dev, ok := deviceOf(on); ok {
