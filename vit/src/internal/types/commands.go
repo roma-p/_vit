@@ -14,4 +14,5 @@ const (
 	CommandProductAdd VitCommand = "product-add"
 	CommandAttrSet    VitCommand = "attr-set"
 	CommandAttrRm     VitCommand = "attr-rm"
+	CommandMetaSet    VitCommand = "meta-set"
 )

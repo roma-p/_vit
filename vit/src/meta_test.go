@@ -1,0 +1,111 @@
+package vit_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"vit/internal/history"
+	testutils "vit/internal/testhelpers"
+	"vit/internal/types"
+)
+
+func TestMeta_setReplacesTheValueOfAKey(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `range={"in":1001,"out":1100}`)))
+	res := must(env.MetaSet(ctx, branchPath, metaValues(`range={"in":1001,"out":1120}`)))
+
+	testutils.AssertEqual(t, metaPairs(res), `fps=24 range={"in":1001,"out":1120}`)
+}
+
+func TestMeta_aSnapshotRefNamesItsCommit(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	snapshotRef := env.abs("props/table") + "@snapshot=" + strings.TrimPrefix(filepath.Base(commitPath), "snapshot-base-")
+
+	must(env.MetaSet(ctx, snapshotRef, metaValues(`frames=120`)))
+	res := must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`)))
+
+	testutils.AssertTrue(t, strings.Contains(res.Ref, "@commit="))
+	testutils.AssertEqual(t, metaPairs(res), `fps=24 frames=120`)
+}
+
+func TestMeta_aTagOverridesTheMetaOfItsCommit(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
+	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
+
+	res := must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
+
+	testutils.AssertEqual(t, metaPairs(res), `dcc="maya" fps=25 frames=120`)
+}
+
+func TestMeta_aFloatingTagIsNotWritten(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.Tag(ctx, branchPath, "review", "r1"))
+
+	_, err := env.MetaSet(ctx, env.abs("props/table")+"@tag=review", metaValues(`fps=24`))
+	assertErrCode(t, err, types.ErrMeta)
+}
+
+func TestMeta_bigMetaGoToTheirDocument(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	aovs := make([]string, 200)
+	for i := range aovs {
+		aovs[i] = `"aov_` + strings.Repeat("x", 8) + `"`
+	}
+
+	res := must(env.MetaSet(ctx, branchPath, metaValues(`aovs=[`+strings.Join(aovs, ",")+`]`, `fps=24`)))
+
+	testutils.AssertEqual(t, string(res.Meta["fps"]), `24`)
+	testutils.AssertTrue(t, len(res.Meta["aovs"]) > 2000)
+	docs := must(filepath.Glob(filepath.Join(env.repoPath, ".vit", "store", "docs", "*", "meta_*.json")))
+	testutils.AssertEqual(t, len(docs), 1)
+}
+
+func TestMeta_refusesNoKeyAndAValueThatIsNotJSON(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+
+	_, err := env.MetaSet(ctx, branchPath, nil)
+	assertErrCode(t, err, types.ErrMeta)
+	_, err = env.MetaSet(ctx, branchPath, map[string]json.RawMessage{"fps": json.RawMessage(`{`)})
+	assertErrCode(t, err, types.ErrMeta)
+}
+
+func TestMeta_isRecordedInTheHistory(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`)))
+
+	var details []string
+	for _, e := range must(history.ReadAllSites(env.repoPath)) {
+		if e.Command == types.CommandMetaSet {
+			details = append(details, string(e.Command)+" "+e.Details)
+		}
+	}
+	testutils.AssertEqual(t, strings.Join(details, ", "), "meta-set fps=24")
+}
+
+func metaValues(pairs ...string) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(pairs))
+	for _, p := range pairs {
+		k, v, _ := strings.Cut(p, "=")
+		out[k] = json.RawMessage(v)
+	}
+	return out
+}
+
+func metaPairs(r *types.MetaResult) string {
+	return strings.Join(r.ToStringSlice(), " ")
+}

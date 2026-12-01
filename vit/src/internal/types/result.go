@@ -1,7 +1,9 @@
 package types
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -83,6 +85,24 @@ func (r *AttrResult) ToStringSlice() []string {
 	out := make([]string, 0, len(r.Attrs))
 	for _, a := range r.Attrs {
 		out = append(out, fmt.Sprintf("%s=%s  %s  %s", a.Key, a.Value, a.User, a.TS.Local().Format("2006-01-02 15:04")))
+	}
+	return out
+}
+
+type MetaResult struct {
+	Ref  string                     `json:"ref"`
+	Meta map[string]json.RawMessage `json:"meta"`
+}
+
+func (r *MetaResult) ToStringSlice() []string {
+	keys := make([]string, 0, len(r.Meta))
+	for k := range r.Meta {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+string(r.Meta[k]))
 	}
 	return out
 }
