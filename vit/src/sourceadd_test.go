@@ -106,3 +106,15 @@ func TestSourceAdd_missingTargetRejected(t *testing.T) {
 		t.Fatal("expected error sourcing a non-existent asset, got nil")
 	}
 }
+
+// A relative provider is read from the current directory, like the consumer.
+func TestSourceAdd_aRelativeProviderIsReadFromTheCurrentDirectory(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("m.txt", "M")}))
+	must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("l.txt", "L")}))
+	t.Chdir(env.abs("assets"))
+
+	must(env.SourceAdd(ctx, "lgt@branch=base", "mod@branch=base", "model"))
+
+	testutils.AssertEqual(t, env.read(filepath.Join(env.baseWs("assets/lgt"), "model", "m.txt")), "M")
+}

@@ -23,6 +23,24 @@ func CheckPathIsVitRepo(p string) bool {
 	return err == nil && info.IsDir()
 }
 
+// ResolveUserPath makes a path a user gave absolute: from the current directory, or, starting with ":/",
+// from the root of the repo holding it.
+func ResolveUserPath(p string) (string, error) {
+	if len(p) < 2 || p[0] != ':' || (p[1] != '/' && p[1] != '\\') {
+		return AbsOS(p)
+	}
+	rest := p[2:]
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	repo, _, err := FindVitRepoFromPath(cwd, false)
+	if err != nil {
+		return "", err
+	}
+	return PathOS(repo, rest), nil
+}
+
 // FindVitRepoFromPath walks up the directory tree from path to find a vit repository.
 // Returns (repoPath, relativePath, error).
 // If ignoreNonExisting is true, it won't check if path exists before walking up.

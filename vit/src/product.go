@@ -26,6 +26,10 @@ func (c *Client) ProductAdd(
 	if err := validateDependencyName(productName); err != nil {
 		return nil, err
 	}
+	pathTarget, err := resolveUserPath(pathTarget)
+	if err != nil {
+		return nil, err
+	}
 
 	c.logger.Info(
 		"ProductAdd",

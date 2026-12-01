@@ -126,3 +126,38 @@ func TestFindVitRepoKeepsTheCause(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestResolveUserPathReadsFromTheCwdOrTheRepoRoot(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(PathOS(repo, ".vit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shot := PathOS(repo, "shot")
+	if err := os.MkdirAll(shot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(shot)
+	root, err := AbsOS(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"render/beauty":        PathOS(here, "render", "beauty"),
+		":/render/beauty":      PathOS(root, "render", "beauty"),
+		":/lib@branch=base":    PathOS(root, "lib@branch=base"),
+		PathOS(root, "x", "y"): PathOS(root, "x", "y"),
+	}
+	if os.PathSeparator == '\\' {
+		cases[`:\render\beauty`] = PathOS(root, "render", "beauty")
+	}
+	for in, want := range cases {
+		got, err := ResolveUserPath(in)
+		if err != nil || PathInternal(got) != PathInternal(want) {
+			t.Errorf("%s = %s (%v), want %s", in, got, err, want)
+		}
+	}
+}

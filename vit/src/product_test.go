@@ -272,3 +272,30 @@ func TestProductAdd_createNewTargetWithBranch(t *testing.T) {
 	wipWs := filepath.Join(env.abs("render/beauty"), "branches", "branch-wip")
 	testutils.AssertEqual(t, env.read(filepath.Join(wipWs, "out.exr")), "frame1")
 }
+
+// A relative target is read from the current directory, like the origin: from
+// shot/, "render/beauty" is shot/render/beauty, not render/beauty at the repo root.
+func TestProductAdd_aRelativeTargetIsReadFromTheCurrentDirectory(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "v1")}))
+	t.Chdir(env.abs("shot"))
+
+	must(env.ProductAdd(ctx, "anim@branch=base", "render/beauty", "render", true))
+
+	must(env.Ls(ctx, env.abs("shot/render/beauty")+"@branch=base"))
+	if _, err := env.Ls(ctx, env.abs("render/beauty")+"@branch=base"); err == nil {
+		t.Fatal("the target was made at the repo root")
+	}
+}
+
+// ":/" reads a path from the repo root wherever the command runs: the target and
+// the origin alike.
+func TestProductAdd_aPathStartingWithColonSlashIsReadFromTheRepoRoot(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "v1")}))
+	t.Chdir(env.abs("shot"))
+
+	must(env.ProductAdd(ctx, ":/shot/anim@branch=base", ":/render/beauty", "render", true))
+
+	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base"))
+}
