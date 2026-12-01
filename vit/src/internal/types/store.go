@@ -10,6 +10,7 @@ const (
 	StoreKindRefs        StoreKind = "refs"
 	StoreKindDepGraph    StoreKind = "depgraph"
 	StoreKindReverseEdge StoreKind = "rdeps"
+	StoreKindMeta        StoreKind = "meta"
 )
 
 // StoreGroup is the 2 digit hexa named directory that store data.
