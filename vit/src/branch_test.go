@@ -41,7 +41,7 @@ func TestBranch_afterSnapshotSucceeds(t *testing.T) {
 func TestBranch_fromTag(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
-	tagWs := must(env.Tag(ctx, env.branchRef("chars/hero"), "approved", "ok")).String
+	tagWs := must(env.Tag(ctx, env.branchRef("chars/hero"), types.TagRequest{Family: "approved", Message: "ok"})).String
 
 	fromTag := must(env.Branch(ctx, tagWs, []string{"fromtag"})).StringList[0]
 	testutils.AssertEqual(t, env.read(filepath.Join(fromTag, "hero.txt")), "v1")

@@ -13,7 +13,7 @@ func TestSourceAdd_sourceIsTag(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("model.ma", "geo")}))
 	lgt := must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("lgt.ma", "scene")})).String
-	must(env.Tag(ctx, env.branchRef("assets/mod"), "approved", "v1"))
+	must(env.Tag(ctx, env.branchRef("assets/mod"), types.TagRequest{Family: "approved", Message: "v1"}))
 
 	must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.abs("assets/mod")+"@tag=approved", "model"))
 

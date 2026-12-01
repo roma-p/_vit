@@ -16,7 +16,7 @@ func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
 	env := newVitEnv(t)
 
 	rigB := must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")})).String
-	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig v1 approved"))
+	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig v1 approved"}))
 
 	shots := []string{"shot0010", "shot0020", "shot0030"}
 	animB := map[string]string{}
@@ -29,7 +29,7 @@ func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
 
 	env.editFile(filepath.Join(rigB, "rig.ma"), "rig v2")
 	must(env.Snapshot(ctx, env.branchRef("asset/rig"), types.SnapshotRequest{Message: "rig v2"}))
-	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig v2 approved"))
+	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig v2 approved"}))
 
 	testutils.AssertEqual(t, env.read(filepath.Join(animB["shot0010"], "rig", "rig.ma")), "rig v1")
 	res := must(env.SourcePush(ctx, env.abs("asset/rig")+"@tag=approved", nil))
@@ -45,7 +45,7 @@ func TestSourcePush_updatesAllLiveConsumers(t *testing.T) {
 func TestSourcePush_noopWhenUpToDate(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")}))
-	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig approved"))
+	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig approved"}))
 	must(env.Add(ctx, env.abs("seq/shot0010/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a")}))
 	must(env.SourceAdd(ctx, env.branchRef("seq/shot0010/anim"), env.abs("asset/rig")+"@tag=approved", "rig"))
 
@@ -75,7 +75,7 @@ func (r *vitEnv) reverseStaleMarkers() []string {
 func TestSourcePush_clearsReverseStaleMarker(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")}))
-	must(env.Tag(ctx, env.branchRef("asset/rig"), "approved", "rig approved"))
+	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig approved"}))
 	must(env.Add(ctx, env.abs("seq/shot0010/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a")}))
 	must(env.SourceAdd(ctx, env.branchRef("seq/shot0010/anim"), env.abs("asset/rig")+"@tag=approved", "rig"))
 

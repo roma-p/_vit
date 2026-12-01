@@ -40,7 +40,7 @@ func (r *vitEnv) produce(origin, product, file, content string) {
 	r.editFile(filepath.Join(ws, product, file), content)
 	r.editFile(filepath.Join(ws, "src"), content)
 	must(r.Snapshot(ctx, r.branchRef(origin), types.SnapshotRequest{Message: origin + " produced " + content}))
-	must(r.Tag(ctx, r.branchRef(origin), "approved", origin+" approved"))
+	must(r.Tag(ctx, r.branchRef(origin), types.TagRequest{Family: "approved", Message: origin + " approved"}))
 }
 
 // mod —product→ geo; anim sources geo, —product→ cache (and a sibling lowres);

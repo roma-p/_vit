@@ -151,7 +151,7 @@ func TestTagCascade_mirrorsProducedProductElseUntouched(t *testing.T) {
 	env.editFile(filepath.Join(ws, "src"), "v2")
 
 	// tag the dirty origin branch → commits (captures render) + tags both.
-	must(env.Tag(ctx, env.branchRef("shot/anim"), "approved", "approve v2"))
+	must(env.Tag(ctx, env.branchRef("shot/anim"), types.TagRequest{Family: "approved", Message: "approve v2"}))
 
 	renderLatest := tagLatest(must(env.Ls(ctx, env.abs("render/beauty"))), "approved")
 	if renderLatest == "" {
@@ -166,7 +166,7 @@ func TestTagCascade_mirrorsProducedProductElseUntouched(t *testing.T) {
 	// while the origin's approved DOES advance (confirms the second tag happened).
 	env.editFile(filepath.Join(ws, "src"), "v3")
 	must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v3 no render"}))
-	must(env.Tag(ctx, env.branchRef("shot/anim"), "approved", "approve v3"))
+	must(env.Tag(ctx, env.branchRef("shot/anim"), types.TagRequest{Family: "approved", Message: "approve v3"}))
 
 	if got := tagLatest(must(env.Ls(ctx, env.abs("render/beauty"))), "approved"); got != renderLatest {
 		t.Fatalf("render 'approved' moved on a no-render tag: %q -> %q", renderLatest, got)
@@ -184,7 +184,7 @@ func TestTagView_productResolvesToTag(t *testing.T) {
 	ws := env.originWithProduct(t, "shot/lgt", "v1")
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	env.editFile(filepath.Join(ws, "src"), "v2")
-	must(env.Tag(ctx, env.branchRef("shot/lgt"), "approved", "approve")) // dirty-branch: capture + tag
+	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "approved", Message: "approve"})) // dirty-branch: capture + tag
 
 	e := productEdge(must(env.Ls(ctx, env.abs("shot/lgt")+"@tag=approved")), "render")
 	if e == nil || e.Provider == nil {
@@ -267,7 +267,7 @@ func TestUsedBy_directAndViaProduct(t *testing.T) {
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	must(env.Snapshot(ctx, env.branchRef("shot/lgt"), types.SnapshotRequest{Message: "v2+render"}))
-	must(env.Tag(ctx, env.branchRef("shot/lgt"), "approved", "approve"))
+	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "approved", Message: "approve"}))
 
 	// comp consumes the approved render.
 	must(env.Add(ctx, env.abs("shot/comp"), types.AddRequest{Src: env.fileSrc("comp.nk", "c1")}))
@@ -294,7 +294,7 @@ func TestProducedBy_showsOrigin(t *testing.T) {
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	must(env.Snapshot(ctx, env.branchRef("shot/lgt"), types.SnapshotRequest{Message: "v2+render"}))
-	must(env.Tag(ctx, env.branchRef("shot/lgt"), "approved", "approve"))
+	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "approved", Message: "approve"}))
 
 	// branch view: the LIVE producer targeting that branch (shot/lgt@branch=base).
 	if producerRef(must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base")),

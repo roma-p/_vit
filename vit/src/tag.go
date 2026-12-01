@@ -12,11 +12,11 @@ import (
 	"vit/internal/workspace"
 )
 
-func (c *Client) Tag(ctx context.Context, path, tagfamily, message string) (*types.StringResult, error) {
+func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*types.StringResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("Tag", "path", path, "message", message)
+	c.logger.Info("Tag", "path", path, "family", req.Family, "message", req.Message)
 
 	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
 	if err != nil {
@@ -47,8 +47,8 @@ func (c *Client) Tag(ctx context.Context, path, tagfamily, message string) (*typ
 
 		op := &operationTag{
 			InputRef:  ref,
-			TagFamily: tagfamily,
-			Message:   message,
+			TagFamily: req.Family,
+			Message:   req.Message,
 		}
 
 		if err := transaction.Run(
@@ -64,7 +64,7 @@ func (c *Client) Tag(ctx context.Context, path, tagfamily, message string) (*typ
 				User:      opctx.User,
 				RepoPath:  opctx.RepoPath(),
 				Timestamp: opctx.TimeStamp,
-				Message:   message,
+				Message:   req.Message,
 				Ref:       ref,
 			},
 		); err != nil {

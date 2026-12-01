@@ -23,7 +23,7 @@ func TestOperationLocks(t *testing.T) {
 	env.edit("shot/anim")
 	env.must(env.client.Snapshot(ctx(), env.branch("shot/anim"), types.SnapshotRequest{Message: "with render"}))
 	env.add("asset/rig")
-	env.must(env.client.Tag(ctx(), env.branch("asset/rig"), "approved", "v1"))
+	env.must(env.client.Tag(ctx(), env.branch("asset/rig"), types.TagRequest{Family: "approved", Message: "v1"}))
 	for _, consumer := range []string{"seq/a/anim", "seq/b/anim"} {
 		env.add(consumer)
 		env.must(env.client.SourceAdd(ctx(), env.branch(consumer), env.abs("asset/rig")+"@tag=approved", "rig"))

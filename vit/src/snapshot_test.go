@@ -61,7 +61,7 @@ func depEdges(t *testing.T, g *types.DepGraph) []string {
 func TestSnapshotCachesTheClosureTheTruthGives(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("lib/surf"), types.AddRequest{Src: env.fileSrc("surf.ma", "s1")}))
-	must(env.Tag(ctx, env.branchRef("lib/surf"), "approved", "ok"))
+	must(env.Tag(ctx, env.branchRef("lib/surf"), types.TagRequest{Family: "approved", Message: "ok"}))
 	must(env.Add(ctx, env.abs("shot/layout"), types.AddRequest{Src: env.fileSrc("layout.ma", "l1")}))
 	ws := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a1")})).String
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("lib/surf")+"@tag=approved", ".src/surf"))

@@ -172,7 +172,7 @@ func TestTagCascade_crossRepo(t *testing.T) {
 	a.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
 	a.editFile(filepath.Join(ws, "src"), "v2")
 
-	must(a.Tag(ctx, a.branchRef("shot/anim"), "approved", "approve v2"))
+	must(a.Tag(ctx, a.branchRef("shot/anim"), types.TagRequest{Family: "approved", Message: "approve v2"}))
 
 	if tagLatest(must(b.Ls(ctx, b.abs("render/beauty"))), "approved") == "" {
 		t.Fatal("repo B render was not tagged 'approved'")

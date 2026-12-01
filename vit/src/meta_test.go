@@ -53,7 +53,7 @@ func TestMeta_aTagOverridesAndHidesTheMetaOfItsCommit(t *testing.T) {
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
-	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
+	tagPath := must(env.Tag(ctx, commitPath, types.TagRequest{Family: "review", Message: "r1"})).String
 
 	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
 	res := must(env.MetaRm(ctx, tagPath, []string{"dcc"}))
@@ -64,7 +64,7 @@ func TestMeta_aTagOverridesAndHidesTheMetaOfItsCommit(t *testing.T) {
 func TestMeta_aFloatingTagIsNotWritten(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
-	must(env.Tag(ctx, branchPath, "review", "r1"))
+	must(env.Tag(ctx, branchPath, types.TagRequest{Family: "review", Message: "r1"}))
 
 	_, err := env.MetaSet(ctx, env.abs("props/table")+"@tag=review", metaValues(`fps=24`))
 	assertErrCode(t, err, types.ErrMeta)
@@ -143,7 +143,7 @@ func TestMeta_lsOfATagShowsItsCommitMetaUnderItsOwn(t *testing.T) {
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
-	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
+	tagPath := must(env.Tag(ctx, commitPath, types.TagRequest{Family: "review", Message: "r1"})).String
 	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
 	must(env.MetaRm(ctx, tagPath, []string{"dcc"}))
 
@@ -154,9 +154,9 @@ func TestMeta_lsOfATagShowsItsCommitMetaUnderItsOwn(t *testing.T) {
 func TestMeta_lsOfAFloatingTagReadsItsLatestVersion(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
-	must(env.MetaSet(ctx, must(env.Tag(ctx, branchPath, "review", "r1")).String, metaValues(`note="v1"`)))
+	must(env.MetaSet(ctx, must(env.Tag(ctx, branchPath, types.TagRequest{Family: "review", Message: "r1"})).String, metaValues(`note="v1"`)))
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
-	must(env.MetaSet(ctx, must(env.Tag(ctx, branchPath, "review", "r2")).String, metaValues(`note="v2"`)))
+	must(env.MetaSet(ctx, must(env.Tag(ctx, branchPath, types.TagRequest{Family: "review", Message: "r2"})).String, metaValues(`note="v2"`)))
 
 	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, env.abs("props/table")+"@tag=review"))), `note="v2"`)
 }
@@ -182,7 +182,7 @@ func TestMeta_lsKeepsOnlyTheKeysAsked(t *testing.T) {
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit"})).String
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
-	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
+	tagPath := must(env.Tag(ctx, commitPath, types.TagRequest{Family: "review", Message: "r1"})).String
 	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
 
 	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath, "fps", "frames"))), `fps=24 frames=120`)
@@ -220,7 +220,7 @@ func TestMeta_aTagOfADirtyBranchShowsTheBranchMeta(t *testing.T) {
 	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`)))
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
 
-	tagPath := must(env.Tag(ctx, branchPath, "review", "r1")).String
+	tagPath := must(env.Tag(ctx, branchPath, types.TagRequest{Family: "review", Message: "r1"})).String
 
 	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, tagPath))), `fps=24`)
 }
