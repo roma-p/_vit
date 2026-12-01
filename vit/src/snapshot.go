@@ -170,10 +170,6 @@ func (o *operationCommit) Validate(
 		return err
 	}
 
-	if !r.ChangeRecord.HasChange() {
-		return newNothingToCommitErr(o.Ref)
-	}
-
 	o.changeRecord = r.ChangeRecord
 	o.contentNode = r.PrevCommitContentNode
 	o.workspaceDirStat = r.WorkspaceDirStat
@@ -189,6 +185,9 @@ func (o *operationCommit) Validate(
 		kept = append(kept, pc)
 	}
 	o.productCommits = kept
+	if !r.ChangeRecord.HasChange() && len(kept) == 0 {
+		return newNothingToCommitErr(o.Ref)
+	}
 	return nil
 }
 

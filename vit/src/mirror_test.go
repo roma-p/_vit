@@ -107,6 +107,48 @@ func (r *vitEnv) originWithProduct(t *testing.T, origin, seed string) string {
 
 // -- SNAPSHOT cascade -------------------------------------------------------
 
+// A re-render without touching the scene is a change: the snapshot captures the
+// product and makes an origin commit pinning it, same scene content.
+func TestSnapshotCascade_aProductOnlyChangeIsCommitted(t *testing.T) {
+	env := newVitEnv(t)
+	ws := env.originWithProduct(t, "shot/anim", "v1")
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
+	env.editFile(filepath.Join(ws, "src"), "v2")
+	first := must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})).String
+
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1-rerender")
+	snap := must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "re-render"})).String
+
+	e1 := productEdge(must(env.Ls(ctx, first)), "render")
+	e2 := productEdge(must(env.Ls(ctx, snap)), "render")
+	if e2 == nil || e2.Provider == nil || e2.Provider.RefType != types.RefTypeCommit {
+		t.Fatalf("re-render snapshot: expected render produced, got %+v", e2)
+	}
+	if e2.Provider.CommitID == e1.Provider.CommitID {
+		t.Fatalf("re-render snapshot pins the first render %s", e1.Provider.CommitID)
+	}
+	testutils.AssertEqual(t, env.read(filepath.Join(snap, "src")), "v2")
+	assertClean(t, must(env.Status(ctx, env.branchRef("render/beauty"))))
+}
+
+// Same for a tag of the branch: the re-render is committed, captured and tagged.
+func TestTagCascade_aProductOnlyChangeIsCommittedAndTagged(t *testing.T) {
+	env := newVitEnv(t)
+	ws := env.originWithProduct(t, "shot/anim", "v1")
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
+	env.editFile(filepath.Join(ws, "src"), "v2")
+	must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"}))
+
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1-rerender")
+	must(env.Tag(ctx, env.branchRef("shot/anim"), types.TagRequest{Family: "publish"}))
+
+	e := productEdge(must(env.Ls(ctx, env.abs("shot/anim")+"@tag=publish")), "render")
+	if e == nil || e.Provider == nil || e.Provider.RefType != types.RefTypeTag || e.Provider.TagFamily != "publish" {
+		t.Fatalf("re-render tag: expected render tagged publish, got %+v", e)
+	}
+	assertClean(t, must(env.Status(ctx, env.branchRef("render/beauty"))))
+}
+
 // A snapshot captures a CHANGED product and pins it on the origin commit
 // (RefResolved → a product commit); an origin snapshot where the product did NOT
 // change leaves it unproduced (RefResolved nil, still visible).
