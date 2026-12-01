@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,31 @@ func TestMetaSetParsesItsFileAndValues(t *testing.T) {
 	}
 	if p.GetArg("ref") != "seq/sh010/anim@branch=base" || *p.GetFlag("meta-file").(*string) != "scene.json" || len(p.GetVariadic("values")) != 1 {
 		t.Fatalf("ref %q, file %q, values %v", p.GetArg("ref"), *p.GetFlag("meta-file").(*string), p.GetVariadic("values"))
+	}
+}
+
+func TestSplitMetaListKeepsTheCommasOfAJSONValue(t *testing.T) {
+	got := splitMetaList(`range={"in":1,"out":2},fps=24,aovs=["a","b"],note="x,y",quote="a\",b",z=1`)
+	want := []string{`range={"in":1,"out":2}`, `fps=24`, `aovs=["a","b"]`, `note="x,y"`, `quote="a\",b"`, `z=1`}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSnapshotParsesItsMeta(t *testing.T) {
+	p := buildSnapshotArgParser()
+	if err := p.Parse([]string{"seq/sh010/anim@branch=base", "v2", "--meta", `fps=25,range={"in":1,"out":2}`}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := metaFlags(p)
+	if err != nil || len(got) != 2 || string(got["range"]) != `{"in":1,"out":2}` {
+		t.Fatalf("got %v (%v)", got, err)
+	}
+	p = buildSnapshotArgParser()
+	if err := p.Parse([]string{"seq/sh010/anim@branch=base", "v2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := metaFlags(p); err != nil || got != nil {
+		t.Fatalf("no meta given: got %v (%v)", got, err)
 	}
 }

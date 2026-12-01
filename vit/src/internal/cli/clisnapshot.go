@@ -10,6 +10,7 @@ import (
 
 func buildSnapshotArgParser() *clicore.CmdParser {
 	ret := clicore.NewArgParser("snapshot", []string{"branchPath", "message"}, []string{})
+	addMetaFlags(ret, "of the new commit")
 	return ret
 }
 
@@ -18,5 +19,13 @@ func runSnapshot(
 	client *vit.Client,
 	argParser *clicore.CmdParser,
 ) (types.Result, error) {
-	return client.Snapshot(ctx, argParser.GetArg("branchPath"), types.SnapshotRequest{Message: argParser.GetArg("message")})
+	meta, err := metaFlags(argParser)
+	if err != nil {
+		return nil, err
+	}
+	return client.Snapshot(
+		ctx,
+		argParser.GetArg("branchPath"),
+		types.SnapshotRequest{Message: argParser.GetArg("message"), Meta: meta},
+	)
 }

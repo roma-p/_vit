@@ -59,7 +59,50 @@ func runMetaLs(
 	return client.MetaLs(ctx, argParser.GetArg("ref"), argParser.GetVariadic("keys")...)
 }
 
+// addMetaFlags gives a creating command --meta and --meta-file, of what it creates.
+func addMetaFlags(p *clicore.CmdParser, of string) {
+	_ = p.AddArgString("meta", "", "comma-separated meta "+of+", as key=value (JSON or string)")
+	_ = p.AddArgString("meta-file", "", "a JSON object file, each top-level key a meta "+of)
+}
+
+func metaFlags(p *clicore.CmdParser) (map[string]json.RawMessage, error) {
+	values, err := parseMetaValues(splitMetaList(*p.GetFlag("meta").(*string)), *p.GetFlag("meta-file").(*string))
+	if err != nil {
+		return nil, clicore.NewUsageError(p.Name, []string{}, clicore.ErrInvalidCommand, err)
+	}
+	if len(values) == 0 {
+		return nil, nil
+	}
+	return values, nil
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
+
+// splitMetaList splits k=v,k2=v2 on the commas outside a JSON value: range={"in":1,"out":2},fps=24.
+func splitMetaList(s string) []string {
+	var out []string
+	depth, inString, start := 0, false, 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '{' || c == '[':
+			depth++
+		case c == '}' || c == ']':
+			depth--
+		case c == ',' && depth == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
 
 func parseMetaValues(args []string, file string) (map[string]json.RawMessage, error) {
 	values := map[string]json.RawMessage{}
