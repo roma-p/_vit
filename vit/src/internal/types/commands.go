@@ -15,4 +15,5 @@ const (
 	CommandAttrSet    VitCommand = "attr-set"
 	CommandAttrRm     VitCommand = "attr-rm"
 	CommandMetaSet    VitCommand = "meta-set"
+	CommandMetaRm     VitCommand = "meta-rm"
 )

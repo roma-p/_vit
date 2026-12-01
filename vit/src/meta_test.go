@@ -3,6 +3,7 @@ package vit_test
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,17 @@ func TestMeta_setReplacesTheValueOfAKey(t *testing.T) {
 	testutils.AssertEqual(t, metaPairs(res), `fps=24 range={"in":1001,"out":1120}`)
 }
 
+func TestMeta_rmHidesTheKeyAndRefusesAnUnknownOne(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `dcc="maya"`)))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaRm(ctx, branchPath, []string{"dcc"}))), `fps=24`)
+
+	_, err := env.MetaRm(ctx, branchPath, []string{"dcc"})
+	assertErrCode(t, err, types.ErrMeta)
+}
+
 func TestMeta_aSnapshotRefNamesItsCommit(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
@@ -35,7 +47,7 @@ func TestMeta_aSnapshotRefNamesItsCommit(t *testing.T) {
 	testutils.AssertEqual(t, metaPairs(res), `fps=24 frames=120`)
 }
 
-func TestMeta_aTagOverridesTheMetaOfItsCommit(t *testing.T) {
+func TestMeta_aTagOverridesAndHidesTheMetaOfItsCommit(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
@@ -43,9 +55,10 @@ func TestMeta_aTagOverridesTheMetaOfItsCommit(t *testing.T) {
 	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
 	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
 
-	res := must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
+	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
+	res := must(env.MetaRm(ctx, tagPath, []string{"dcc"}))
 
-	testutils.AssertEqual(t, metaPairs(res), `dcc="maya" fps=25 frames=120`)
+	testutils.AssertEqual(t, metaPairs(res), `fps=25 frames=120`)
 }
 
 func TestMeta_aFloatingTagIsNotWritten(t *testing.T) {
@@ -81,20 +94,24 @@ func TestMeta_refusesNoKeyAndAValueThatIsNotJSON(t *testing.T) {
 	assertErrCode(t, err, types.ErrMeta)
 	_, err = env.MetaSet(ctx, branchPath, map[string]json.RawMessage{"fps": json.RawMessage(`{`)})
 	assertErrCode(t, err, types.ErrMeta)
+	_, err = env.MetaRm(ctx, branchPath, nil)
+	assertErrCode(t, err, types.ErrMeta)
 }
 
 func TestMeta_isRecordedInTheHistory(t *testing.T) {
 	env := newVitEnv(t)
 	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
 	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`)))
+	must(env.MetaRm(ctx, branchPath, []string{"fps"}))
 
 	var details []string
 	for _, e := range must(history.ReadAllSites(env.repoPath)) {
-		if e.Command == types.CommandMetaSet {
+		if e.Command == types.CommandMetaSet || e.Command == types.CommandMetaRm {
 			details = append(details, string(e.Command)+" "+e.Details)
 		}
 	}
-	testutils.AssertEqual(t, strings.Join(details, ", "), "meta-set fps=24")
+	slices.Sort(details)
+	testutils.AssertEqual(t, strings.Join(details, ", "), "meta-rm -fps, meta-set fps=24")
 }
 
 func metaValues(pairs ...string) map[string]json.RawMessage {
