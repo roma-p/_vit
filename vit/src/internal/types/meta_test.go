@@ -25,17 +25,34 @@ func TestMetaSetReplacesTheWholeValue(t *testing.T) {
 func TestMetaRemoveLeavesADatedTombstone(t *testing.T) {
 	m := Meta{}
 	_ = m.Set("aovs", json.RawMessage(`["beauty","diffuse"]`), 10)
-	if err := m.Remove("aovs", 30); err != nil {
-		t.Fatal(err)
-	}
+	m.Remove("aovs", 30)
 	if _, ok := m.GetLive()["aovs"]; ok {
 		t.Fatal("a removed meta is still live")
 	}
 	if v := m["aovs"]; !v.Rm || v.T != 30 || v.V != nil {
 		t.Fatalf("tombstone = %+v", v)
 	}
-	if err := m.Remove("aovs", 40); !IsErrCode(err, ErrMeta) {
-		t.Fatalf("removing twice: %v", err)
+	m.Remove("dcc", 40)
+	if v := m["dcc"]; !v.Rm || v.T != 40 {
+		t.Fatalf("a key not held is not hidden: %+v", v)
+	}
+}
+
+func TestMetaOverlayLetsTheTopWinAndHide(t *testing.T) {
+	base := Meta{}
+	_ = base.Set("fps", json.RawMessage(`24`), 10)
+	_ = base.Set("dcc", json.RawMessage(`"maya"`), 10)
+	_ = base.Set("frames", json.RawMessage(`120`), 10)
+	top := Meta{}
+	_ = top.Set("fps", json.RawMessage(`25`), 20)
+	top.Remove("dcc", 20)
+
+	live := base.Overlay(top).GetLive()
+	if len(live) != 2 || string(live["fps"]) != "25" || string(live["frames"]) != "120" {
+		t.Fatalf("overlay = %v", live)
+	}
+	if string(base.GetLive()["dcc"]) != `"maya"` {
+		t.Fatal("the overlay changed its base")
 	}
 }
 
@@ -50,7 +67,7 @@ func TestObjectMetaRoundTripThroughTheAssetStorage(t *testing.T) {
 	a.Commits["c001"].Meta = Meta{}
 	_ = a.Commits["c001"].Meta.Set("scene", json.RawMessage(`{"nodes":[{"name":"cam","type":"camera"}],"fps":24}`), 1700000000000)
 	_ = a.Commits["c001"].Meta.Set("dcc", json.RawMessage(`"maya"`), 1700000000001)
-	_ = a.Commits["c001"].Meta.Remove("dcc", 1700000000002)
+	a.Commits["c001"].Meta.Remove("dcc", 1700000000002)
 	a.Branches["base"].MetaFile = true
 	tag := a.Tags["approved"]["siteA"]["001"]
 	tag.Meta = Meta{}

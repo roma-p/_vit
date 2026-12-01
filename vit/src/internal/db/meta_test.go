@@ -147,3 +147,45 @@ func TestTagsOfTwoSitesHaveTheirOwnMetaDocument(t *testing.T) {
 		t.Fatal("the tag of another site overwrote this one's meta")
 	}
 }
+
+func TestResolveMetaRefNamesTheObject(t *testing.T) {
+	a, repoRef := metaAsset()
+	a.Commits["c1"].IsSnapshot, a.Commits["c1"].Author = true, "bob"
+	a.SetTag("approved", "siteA", "002", &types.AssetTag{Commit: "c1"})
+
+	snap := types.NewRefEmpty(repoRef.Path, a.AssetPath)
+	snap.RefType, snap.SnapshotKey = types.RefTypeCommit, a.Commits["c1"].SnapshotKey("c1")
+	got, err := ResolveMetaRef(a, snap)
+	if err != nil || got.CommitID != "c1" {
+		t.Fatalf("snapshot: %+v (%v)", got, err)
+	}
+	got, err = ResolveMetaRef(a, types.NewRefTagFloating(repoRef, a.AssetPath, "approved", "siteA"))
+	if err != nil || got.TagName != "002" {
+		t.Fatalf("floating tag: %+v (%v)", got, err)
+	}
+}
+
+func TestATagShowsTheMetaOfItsCommitUnderItsOwn(t *testing.T) {
+	repo := t.TempDir()
+	a, repoRef := metaAsset()
+	commit := types.NewRefCommit(repoRef, a.AssetPath, "c1")
+	tag := types.NewRefTag(repoRef, a.AssetPath, "approved", "001", "siteA")
+	set := map[string]json.RawMessage{
+		"fps": json.RawMessage(`24`), "dcc": json.RawMessage(`"maya"`), "frames": json.RawMessage(`120`),
+	}
+	if err := SetObjectMeta(repo, a, commit, set, nil, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetObjectMeta(repo, a, tag, map[string]json.RawMessage{"fps": json.RawMessage(`25`)}, []string{"dcc"}, 20); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := GetVisibleMeta(repo, a, tag)
+	if live := got.GetLive(); err != nil || len(live) != 2 || string(live["fps"]) != "25" || string(live["frames"]) != "120" {
+		t.Fatalf("tag: %v (%v)", live, err)
+	}
+	got, _ = GetVisibleMeta(repo, a, commit)
+	if live := got.GetLive(); len(live) != 3 || string(live["fps"]) != "24" {
+		t.Fatalf("commit: %v", live)
+	}
+}

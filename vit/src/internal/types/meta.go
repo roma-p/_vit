@@ -31,12 +31,21 @@ func (m Meta) Set(key string, value json.RawMessage, t int64) error {
 	return nil
 }
 
-func (m Meta) Remove(key string, t int64) error {
-	if v, ok := m[key]; !ok || v.Rm {
-		return NewVitError(ErrMeta, []string{fmt.Sprintf("no meta %q", key)}, []any{"key", key})
-	}
+// Remove leaves a dated tombstone on key
+func (m Meta) Remove(key string, t int64) {
 	m[key] = MetaValue{T: t, Rm: true}
-	return nil
+}
+
+// Overlay returns m with the keys of top over it, tombstones of top hiding the keys of m.
+func (m Meta) Overlay(top Meta) Meta {
+	ret := make(Meta, len(m)+len(top))
+	for k, v := range m {
+		ret[k] = v
+	}
+	for k, v := range top {
+		ret[k] = v
+	}
+	return ret
 }
 
 func (m Meta) GetLive() map[string]json.RawMessage {

@@ -61,9 +61,7 @@ func SetObjectMeta(
 		}
 	}
 	for _, k := range rm {
-		if err := cur.Remove(k, t); err != nil {
-			return err
-		}
+		cur.Remove(k, t)
 	}
 	b, err := json.Marshal(cur)
 	if err != nil {
@@ -81,6 +79,46 @@ func SetObjectMeta(
 	}
 	*meta, *inFile = nil, true
 	return nil
+}
+
+// ResolveMetaRef returns the object ref names on asset: a snapshot is its commit, a floating tag its
+// latest version.
+func ResolveMetaRef(a *types.Asset, ref *types.Ref) (*types.Ref, error) {
+	switch ref.RefType {
+	case types.RefTypeCommit:
+		if ref.CommitID == "" && ref.SnapshotKey != "" {
+			id, err := resolveSnapshotKey(a, ref.SnapshotKey)
+			if err != nil {
+				return nil, err
+			}
+			return types.NewRefCommit(ref.RepoRef(), ref.AssetPath, id), nil
+		}
+	case types.RefTypeTag:
+		_, name, err := GetTag(a, ref)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewRefTag(ref.RepoRef(), ref.AssetPath, ref.TagFamily, name, ref.Site), nil
+	}
+	return ref, nil
+}
+
+// GetVisibleMeta returns the meta of the object ref names as read: a tag shows the meta of its commit,
+// overlaid by its own.
+func GetVisibleMeta(repoPath string, a *types.Asset, ref *types.Ref) (types.Meta, error) {
+	own, err := GetObjectMeta(repoPath, a, ref)
+	if err != nil || ref.RefType != types.RefTypeTag {
+		return own, err
+	}
+	tag, _, err := GetTag(a, ref)
+	if err != nil {
+		return nil, err
+	}
+	base, err := GetObjectMeta(repoPath, a, types.NewRefCommit(ref.RepoRef(), ref.AssetPath, tag.Commit))
+	if err != nil {
+		return nil, err
+	}
+	return base.Overlay(own), nil
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
