@@ -259,6 +259,21 @@ func TestMeta_aSnapshotSetsItsOwnMetaOverItsBranchCopy(t *testing.T) {
 	assertErrCode(t, err, types.ErrMeta)
 }
 
+func TestMeta_aTagSetsItsOwnMetaOverItsCommit(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, types.SnapshotRequest{Message: "edit", Meta: metaValues(`fps=24`, `frames=120`)})).String
+
+	tagPath := must(env.Tag(ctx, commitPath, types.TagRequest{Family: "review", Message: "r1", Meta: metaValues(`fps=25`, `note="ok"`)})).String
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, tagPath))), `fps=25 frames=120 note="ok"`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath))), `fps=24 frames=120`)
+
+	_, err := env.Tag(ctx, commitPath, types.TagRequest{Family: "final", Meta: metaValues(`fps={`)})
+	assertErrCode(t, err, types.ErrMeta)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {

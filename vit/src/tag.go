@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 
 	"vit/internal/blob"
@@ -17,6 +18,9 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 		return nil, types.NewCancelledError(err)
 	}
 	c.logger.Info("Tag", "path", path, "family", req.Family, "message", req.Message)
+	if err := checkMetaValues(req.Meta); err != nil {
+		return nil, err
+	}
 
 	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
 	if err != nil {
@@ -49,6 +53,7 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 			InputRef:  ref,
 			TagFamily: req.Family,
 			Message:   req.Message,
+			Meta:      req.Meta,
 		}
 
 		if err := transaction.Run(
@@ -89,6 +94,7 @@ type operationTag struct {
 	InputRef       *types.Ref // object to tag.
 	TagFamily      string
 	Message        string
+	Meta           map[string]json.RawMessage
 	productTargets []originProduct
 
 	// filled at validate
@@ -261,7 +267,10 @@ func (o *operationTag) DBUpdate(
 	o.outputRef = types.NewRefTag(
 		o.InputRef.RepoRef(), o.InputRef.AssetPath, o.TagFamily, tagName, o.targetSite,
 	)
-	return nil
+	if len(o.Meta) == 0 {
+		return nil
+	}
+	return db.SetObjectMeta(o.InputRef.RepoPath, asset.Data, o.outputRef, o.Meta, nil, opctx.TimeStamp.UnixMilli())
 }
 
 func (o *operationTag) originTagProductDeps() types.AssetDependencies {
