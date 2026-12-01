@@ -50,16 +50,25 @@ func checkConflict(t, e TransactionID) bool {
 	if !pathsOverlap(t.Ref.AssetPath, e.Ref.AssetPath) {
 		return false
 	}
-	if t.Operation == TransactionAttr && e.Operation == TransactionTreeChanged {
+	if isNodeEdit(t.Operation) && e.Operation == TransactionTreeChanged {
 		return isAncestorOrSelf(e.Ref.AssetPath, t.Ref.AssetPath)
 	}
-	if e.Operation == TransactionAttr && t.Operation == TransactionTreeChanged {
+	if isNodeEdit(e.Operation) && t.Operation == TransactionTreeChanged {
 		return isAncestorOrSelf(t.Ref.AssetPath, e.Ref.AssetPath)
+	}
+	if isNodeEdit(t.Operation) || isNodeEdit(e.Operation) {
+		return t.Operation == e.Operation && t.Ref.AssetPath == e.Ref.AssetPath && t.Ref.ObjectPath() == e.Ref.ObjectPath()
 	}
 	if t.Operation == TransactionTreeChanged || e.Operation == TransactionTreeChanged {
 		return true
 	}
 	return t.Ref.AssetPath == e.Ref.AssetPath && t.Ref.ObjectPath() == e.Ref.ObjectPath()
+}
+
+// isNodeEdit check is an existing asset or object is beeing edited. Meaning: no attr change or meta change.
+// an snapshot / tag / branch is not considered an edit (we create objects, we don't edit them)
+func isNodeEdit(op TransactionOperation) bool {
+	return op == TransactionAttr || op == TransactionMeta
 }
 
 // scanExistingTransactions reads the shards where a transaction conflicting with tids can be: those

@@ -21,6 +21,7 @@ const (
 	TransactionBranch      TransactionOperation = "Branch"
 	TransactionTag         TransactionOperation = "Tag"
 	TransactionAttr        TransactionOperation = "Attr"
+	TransactionMeta        TransactionOperation = "Meta"
 )
 
 func (t *TransactionID) Encode() string {

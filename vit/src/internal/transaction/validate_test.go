@@ -22,6 +22,12 @@ func TestCheckConflict(t *testing.T) {
 		{tid(TransactionAttr, "seq/010"), tid(TransactionTreeChanged, "seq/0100"), false},
 		{tid(TransactionTreeChanged, "seq"), branchTid("seq/010", "base"), true},
 		{tid(TransactionTreeChanged, "seq"), tid(TransactionTreeChanged, "seq/010"), true},
+		{metaTid("seq/010", "base"), metaTid("seq/010", "base"), true},
+		{metaTid("seq/010", "base"), metaTid("seq/010", "wip"), false},
+		{metaTid("seq/010", "base"), branchTid("seq/010", "base"), false},
+		{metaTid("seq/010", "base"), tid(TransactionAttr, "seq/010"), false},
+		{metaTid("seq/010", "base"), tid(TransactionTreeChanged, "seq"), true},
+		{metaTid("seq/010", "base"), tid(TransactionTreeChanged, "seq/0100"), false},
 		{branchTid("x", "base"), branchTid("x", "wip"), false},
 		{branchTid("x", "base"), branchTid("x", "base"), true},
 	}
@@ -86,4 +92,8 @@ func plant(t *testing.T, repo string, tid TransactionID, token string) {
 	if err := os.WriteFile(f, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func metaTid(assetPath, branch string) TransactionID {
+	return newTransactionID(TransactionMeta, types.NewRefBranch(&types.RepoRef{Path: conflictRepo}, assetPath, branch))
 }
