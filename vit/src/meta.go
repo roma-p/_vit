@@ -46,6 +46,45 @@ func (c *Client) MetaRm(ctx context.Context, path string, keys []string) (*types
 	return c.runMeta(ctx, path, types.CommandMetaRm, nil, keys)
 }
 
+func (c *Client) MetaLs(ctx context.Context, path string) (*types.MetaResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, types.NewCancelledError(err)
+	}
+	c.logger.Info("MetaLs", "path", path)
+
+	var out *types.MetaResult
+	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+		ref, err := resolveMetaInputRef(ctx, opctx, p)
+		if err != nil {
+			return err
+		}
+		dbClient, err := db.NewClient(ctx, opctx, c.logger)
+		if err != nil {
+			return err
+		}
+		defer dbClient.Close()
+
+		asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+		if err != nil {
+			return err
+		}
+		ref, err = db.ResolveMetaRef(asset.Data, ref)
+		if err != nil {
+			return err
+		}
+		meta, err := db.GetVisibleMeta(ref.RepoPath, asset.Data, ref)
+		if err != nil {
+			return err
+		}
+		out = &types.MetaResult{Ref: ref.AbsolutePath(), Meta: meta.GetLive()}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 type operationMeta struct {
 	// input given at init
 	Ref *types.Ref

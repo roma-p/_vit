@@ -114,6 +114,68 @@ func TestMeta_isRecordedInTheHistory(t *testing.T) {
 	testutils.AssertEqual(t, strings.Join(details, ", "), "meta-rm -fps, meta-set fps=24")
 }
 
+func TestMeta_lsReadsBackTheMetaOfABranch(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fps=24`, `range={"in":1001,"out":1120}`)))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, branchPath))), `fps=24 range={"in":1001,"out":1120}`)
+}
+
+func TestMeta_lsOfASnapshotIsItsCommitNotItsBranch(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	snapshotRef := env.abs("props/table") + "@snapshot=" + strings.TrimPrefix(filepath.Base(commitPath), "snapshot-base-")
+	must(env.MetaSet(ctx, commitPath, metaValues(`frames=120`)))
+
+	res := must(env.MetaLs(ctx, snapshotRef))
+
+	testutils.AssertTrue(t, strings.Contains(res.Ref, "@commit="))
+	testutils.AssertEqual(t, metaPairs(res), `frames=120`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, branchPath))), ``)
+}
+
+func TestMeta_lsOfATagShowsItsCommitMetaUnderItsOwn(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
+	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
+	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
+	must(env.MetaRm(ctx, tagPath, []string{"dcc"}))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, tagPath))), `fps=25 frames=120`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath))), `dcc="maya" fps=24 frames=120`)
+}
+
+func TestMeta_lsOfAFloatingTagReadsItsLatestVersion(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, must(env.Tag(ctx, branchPath, "review", "r1")).String, metaValues(`note="v1"`)))
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	must(env.MetaSet(ctx, must(env.Tag(ctx, branchPath, "review", "r2")).String, metaValues(`note="v2"`)))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, env.abs("props/table")+"@tag=review"))), `note="v2"`)
+}
+
+func TestMeta_lsReadsBigMetaBackFromTheirDocument(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	aovs := make([]string, 200)
+	for i := range aovs {
+		aovs[i] = `"aov_` + strings.Repeat("x", 8) + `"`
+	}
+	must(env.MetaSet(ctx, branchPath, metaValues(`aovs=[`+strings.Join(aovs, ",")+`]`, `fps=24`)))
+
+	got := must(env.MetaLs(ctx, branchPath))
+
+	testutils.AssertEqual(t, string(got.Meta["fps"]), `24`)
+	testutils.AssertTrue(t, len(got.Meta["aovs"]) > 2000)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {
