@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,6 +28,9 @@ func (c *Client) Add(
 		return nil, types.NewCancelledError(err)
 	}
 	c.logger.Info("AddAsset", "assetPath", assetPath, "src", req.Src, "attrs", req.Attrs, "branches", req.Branches)
+	if err := checkMetaValues(req.Meta); err != nil {
+		return nil, err
+	}
 
 	assetPath = fsutil.PathOS(assetPath)
 
@@ -59,6 +63,7 @@ func (c *Client) Add(
 		defer dbClient.Close()
 
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
+		op.Meta = req.Meta
 
 		if err := transaction.Run(
 			ctx,
@@ -97,6 +102,7 @@ type operationAdd struct {
 	Src       string
 	Attrs     map[string]string
 	Branches  []string
+	Meta      map[string]json.RawMessage
 
 	// filled at Validate
 	closestPathFound string
@@ -229,6 +235,15 @@ func (o *operationAdd) DBUpdate(
 			asset.Data, o.firstCommitID, name, opctx.User,
 			o.contentNode.ContentHash, o.baselineTimeStamp,
 		); err != nil {
+			return err
+		}
+	}
+	if len(o.Meta) == 0 {
+		return nil
+	}
+	for _, name := range append([]string{types.DefaultBranchName}, o.Branches...) {
+		ref := types.NewRefBranch(o.RepoRef, o.AssetPath, name)
+		if err := db.SetObjectMeta(o.RepoRef.Path, asset.Data, ref, o.Meta, nil, opctx.TimeStamp.UnixMilli()); err != nil {
 			return err
 		}
 	}

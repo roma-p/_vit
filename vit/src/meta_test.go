@@ -303,6 +303,19 @@ func TestMeta_aBranchFromATagCopiesTheMetaTheTagShows(t *testing.T) {
 	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, latest))), `fps=25 frames=120`)
 }
 
+func TestMeta_addSetsItsMetaOnEveryBranchItCreates(t *testing.T) {
+	env := newVitEnv(t)
+	base := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{
+		Src: env.fileSrc("a.txt", "AAA"), Branches: []string{"wip"}, Meta: metaValues(`fps=24`),
+	})).String
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, base))), `fps=24`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, env.abs("props/table")+"@branch=wip"))), `fps=24`)
+
+	_, err := env.Add(ctx, env.abs("props/chair"), types.AddRequest{Meta: metaValues(`fps={`)})
+	assertErrCode(t, err, types.ErrMeta)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {

@@ -105,3 +105,14 @@ func TestBranchAddParsesItsMeta(t *testing.T) {
 		t.Fatalf("got %v (%v), names %v", got, err, p.GetVariadic("names"))
 	}
 }
+
+func TestAddParsesItsMeta(t *testing.T) {
+	p := buildAddArgParser()
+	if err := p.Parse([]string{"seq/sh010/anim", "--meta", `range={"in":1,"out":2}`}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := metaFlags(p)
+	if err != nil || len(got) != 1 || string(got["range"]) != `{"in":1,"out":2}` {
+		t.Fatalf("got %v (%v)", got, err)
+	}
+}
