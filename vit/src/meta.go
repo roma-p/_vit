@@ -46,11 +46,12 @@ func (c *Client) MetaRm(ctx context.Context, path string, keys []string) (*types
 	return c.runMeta(ctx, path, types.CommandMetaRm, nil, keys)
 }
 
-func (c *Client) MetaLs(ctx context.Context, path string) (*types.MetaResult, error) {
+// MetaLs returns the meta of an object, only those of keys when given.
+func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*types.MetaResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("MetaLs", "path", path)
+	c.logger.Info("MetaLs", "path", path, "keys", keys)
 
 	var out *types.MetaResult
 	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
@@ -76,7 +77,17 @@ func (c *Client) MetaLs(ctx context.Context, path string) (*types.MetaResult, er
 		if err != nil {
 			return err
 		}
-		out = &types.MetaResult{Ref: ref.AbsolutePath(), Meta: meta.GetLive()}
+		live := meta.GetLive()
+		if len(keys) > 0 {
+			kept := make(map[string]json.RawMessage, len(keys))
+			for _, k := range keys {
+				if v, ok := live[k]; ok {
+					kept[k] = v
+				}
+			}
+			live = kept
+		}
+		out = &types.MetaResult{Ref: ref.AbsolutePath(), Meta: live}
 		return nil
 	})
 	if err != nil {

@@ -176,6 +176,20 @@ func TestMeta_lsReadsBigMetaBackFromTheirDocument(t *testing.T) {
 	testutils.AssertTrue(t, len(got.Meta["aovs"]) > 2000)
 }
 
+func TestMeta_lsKeepsOnlyTheKeysAsked(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	env.editFile(filepath.Join(branchPath, "a.txt"), "WWW")
+	commitPath := must(env.Snapshot(ctx, branchPath, "edit")).String
+	must(env.MetaSet(ctx, commitPath, metaValues(`fps=24`, `dcc="maya"`, `frames=120`)))
+	tagPath := must(env.Tag(ctx, commitPath, "review", "r1")).String
+	must(env.MetaSet(ctx, tagPath, metaValues(`fps=25`)))
+
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath, "fps", "frames"))), `fps=24 frames=120`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, commitPath, "fps", "colorspace"))), `fps=24`)
+	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, tagPath, "fps", "frames"))), `fps=25 frames=120`)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {
