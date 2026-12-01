@@ -103,6 +103,33 @@ var cmdDefinition = clicore.CmdTree{
 				},
 			},
 		},
+		"meta": {
+			Name:        "Meta",
+			Description: "Manage the meta of a commit, a branch or a tag version",
+			SubCommands: map[string]*clicore.CmdTree{
+				"set": {
+					Name:        "Set meta",
+					Description: "Set meta (key=value, JSON or string) on a commit, a branch or a tag version",
+					Run:         runMetaSet,
+					ArgParser:   buildMetaSetArgParser(),
+					ResultType:  types.MetaResult{},
+				},
+				"rm": {
+					Name:        "Remove meta",
+					Description: "Remove meta from a commit, a branch or a tag version",
+					Run:         runMetaRm,
+					ArgParser:   buildMetaRmArgParser(),
+					ResultType:  types.MetaResult{},
+				},
+				"ls": {
+					Name:        "List meta",
+					Description: "List the meta of a commit, a branch or a tag, or some keys or paths of them",
+					Run:         runMetaLs,
+					ArgParser:   buildMetaLsArgParser(),
+					ResultType:  types.MetaResult{},
+				},
+			},
+		},
 		"tag": {
 			Name:        "Tag",
 			Description: "Tag a given ref",
