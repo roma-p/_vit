@@ -3,8 +3,10 @@ package clicore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -84,6 +86,14 @@ func TestGenRustAPI_golden(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("generated file differs from %s (UPDATE_GOLDEN=1 to accept)", golden)
+	}
+}
+
+func TestRawJSONIsAJSONValueInRust(t *testing.T) {
+	r := newRustTypeRegistry()
+	got, err := r.typeOf(reflect.TypeOf(map[string]json.RawMessage{}))
+	if err != nil || got != "std::collections::BTreeMap<String, serde_json::Value>" {
+		t.Fatalf("got %s (%v)", got, err)
 	}
 }
 

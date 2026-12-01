@@ -2,6 +2,7 @@ package clicore
 
 import (
 	_ "embed"
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -51,6 +52,9 @@ type pythonAPIData struct {
 
 // goTypeToPython maps go types to python types.
 func goTypeToPython(t reflect.Type) string {
+	if t == reflect.TypeOf(json.RawMessage{}) {
+		return "Any"
+	}
 	switch t.Kind() {
 	case reflect.String:
 		return "str"

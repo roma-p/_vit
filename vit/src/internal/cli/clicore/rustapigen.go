@@ -2,6 +2,7 @@ package clicore
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -153,6 +154,9 @@ func newRustTypeRegistry() *rustTypeRegistry {
 func (r *rustTypeRegistry) typeOf(t reflect.Type) (string, error) {
 	if t == reflect.TypeOf(time.Time{}) {
 		return "String", nil
+	}
+	if t == reflect.TypeOf(json.RawMessage{}) {
+		return "serde_json::Value", nil
 	}
 	switch t.Kind() {
 	case reflect.String:
