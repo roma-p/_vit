@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // Meta holds metadata at the object level (commit, branch, tag).
@@ -56,4 +58,44 @@ func (m Meta) GetLive() map[string]json.RawMessage {
 		}
 	}
 	return ret
+}
+
+// MetaAt reads the value a JSON Pointer (RFC 6901) names in live meta, its first token being the key:
+// /fileDescription/settings/aov, /aovs/0.
+func MetaAt(live map[string]json.RawMessage, pointer string) (json.RawMessage, bool) {
+	tokens := strings.Split(strings.TrimPrefix(pointer, "/"), "/")
+	for i, t := range tokens {
+		tokens[i] = strings.ReplaceAll(strings.ReplaceAll(t, "~1", "/"), "~0", "~")
+	}
+	v, ok := live[tokens[0]]
+	for _, t := range tokens[1:] {
+		if !ok {
+			return nil, false
+		}
+		v, ok = jsonChild(v, t)
+	}
+	return v, ok
+}
+
+func jsonChild(v json.RawMessage, token string) (json.RawMessage, bool) {
+	if v = bytes.TrimSpace(v); len(v) == 0 {
+		return nil, false
+	}
+	switch v[0] {
+	case '{':
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(v, &obj) != nil {
+			return nil, false
+		}
+		c, ok := obj[token]
+		return c, ok
+	case '[':
+		var arr []json.RawMessage
+		i, err := strconv.Atoi(token)
+		if err != nil || i < 0 || (len(token) > 1 && token[0] == '0') || json.Unmarshal(v, &arr) != nil || i >= len(arr) {
+			return nil, false
+		}
+		return arr[i], true
+	}
+	return nil, false
 }

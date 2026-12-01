@@ -89,3 +89,28 @@ func TestObjectMetaRoundTripThroughTheAssetStorage(t *testing.T) {
 		t.Fatalf("stored as %s", got)
 	}
 }
+
+func TestMetaAtReadsIntoAValueByJSONPointer(t *testing.T) {
+	live := map[string]json.RawMessage{
+		"fileDescription": json.RawMessage(`{"settings":{"aov":["beauty","diffuse"],"a/b":1,"m~n":2}}`),
+		"fps":             json.RawMessage(`24`),
+	}
+	cases := []struct{ pointer, want string }{
+		{"/fileDescription/settings/aov", `["beauty","diffuse"]`},
+		{"/fileDescription/settings/aov/1", `"diffuse"`},
+		{"/fileDescription/settings/a~1b", `1`},
+		{"/fileDescription/settings/m~0n", `2`},
+		{"/fps", `24`},
+		{"/fps/x", ``},
+		{"/fileDescription/settings/aov/2", ``},
+		{"/fileDescription/settings/aov/01", ``},
+		{"/fileDescription/nope", ``},
+		{"/nope", ``},
+	}
+	for _, c := range cases {
+		v, ok := MetaAt(live, c.pointer)
+		if got := string(v); ok != (c.want != "") || got != c.want {
+			t.Errorf("%s = %q (%v), want %q", c.pointer, got, ok, c.want)
+		}
+	}
+}

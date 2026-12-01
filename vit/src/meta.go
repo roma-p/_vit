@@ -46,7 +46,8 @@ func (c *Client) MetaRm(ctx context.Context, path string, keys []string) (*types
 	return c.runMeta(ctx, path, types.CommandMetaRm, nil, keys)
 }
 
-// MetaLs returns the meta of an object, only those of keys when given.
+// MetaLs returns the meta of an object, only those of keys when given; a key starting with "/" is a
+// JSON Pointer into a meta value.
 func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*types.MetaResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
@@ -81,7 +82,11 @@ func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*type
 		if len(keys) > 0 {
 			kept := make(map[string]json.RawMessage, len(keys))
 			for _, k := range keys {
-				if v, ok := live[k]; ok {
+				v, ok := live[k]
+				if strings.HasPrefix(k, "/") {
+					v, ok = types.MetaAt(live, k)
+				}
+				if ok {
 					kept[k] = v
 				}
 			}

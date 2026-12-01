@@ -190,6 +190,16 @@ func TestMeta_lsKeepsOnlyTheKeysAsked(t *testing.T) {
 	testutils.AssertEqual(t, metaPairs(must(env.MetaLs(ctx, tagPath, "fps", "frames"))), `fps=25 frames=120`)
 }
 
+func TestMeta_lsReadsIntoANestedValue(t *testing.T) {
+	env := newVitEnv(t)
+	branchPath := must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")})).String
+	must(env.MetaSet(ctx, branchPath, metaValues(`fileDescription={"settings":{"aov":["beauty","diffuse"]}}`, `version.major=2`)))
+
+	res := must(env.MetaLs(ctx, branchPath, "/fileDescription/settings/aov", "/fileDescription/settings/aov/0", "version.major", "/nope"))
+
+	testutils.AssertEqual(t, metaPairs(res), `/fileDescription/settings/aov=["beauty","diffuse"] /fileDescription/settings/aov/0="beauty" version.major=2`)
+}
+
 func metaValues(pairs ...string) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(pairs))
 	for _, p := range pairs {
