@@ -2,6 +2,7 @@ package opcontext
 
 import (
 	"context"
+	"fmt"
 	"os/user"
 	"time"
 
@@ -34,18 +35,21 @@ func NewOperationContext(ctx context.Context, fullAssetPath string) (*OperationC
 		return nil, "", types.NewCancelledError(err)
 	}
 
+	userPath := fullAssetPath
 	fullAssetPath, err := fsutil.ResolveUserPath(fullAssetPath)
 	if err != nil {
-		return nil, "", err
+		return nil, "", newErrNoRepo(userPath)
 	}
 	fullAssetPath = fsutil.PathInternal(fullAssetPath)
 	repoPath, assetPath, err := fsutil.FindVitRepoFromPath(fullAssetPath, true)
 	if err != nil {
-		return nil, "", err
+		return nil, "", newErrNoRepo(userPath)
 	}
 	usr, err := user.Current()
 	if err != nil {
-		return nil, "", err
+		return nil, "", types.NewInternalVitError(
+			types.ErrOperationContextInternal, err, []string{"could not tell the current user"}, nil,
+		)
 	}
 
 	opctx.User = usr.Username
@@ -134,4 +138,12 @@ func WithOperationContext(
 	}
 	defer opctx.Close()
 	return fn(opctx, resolvedPath)
+}
+
+func newErrNoRepo(path string) error {
+	return types.NewVitError(
+		types.ErrNoRepo,
+		[]string{fmt.Sprintf("no vit repo at or above %s", path)},
+		[]any{"path", path},
+	)
 }

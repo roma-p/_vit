@@ -8,8 +8,11 @@ const (
 	ErrLockAcquireTimeout = "LockAcquireTimeout"
 
 	ErrRepoInitFailed = "RepoInitFailed"
-	ErrInvalidRef     = "InvalidRef"
-	ErrFileNotFound   = "FileNotFound"
+	ErrNoRepo         = "NoRepo" // no vit repo holds the given path
+
+	ErrOperationContextInternal = "OperationContextInternal" // unexpected error setting an operation up
+	ErrInvalidRef               = "InvalidRef"
+	ErrFileNotFound             = "FileNotFound"
 
 	ErrDBTreeNode = "DBTreeNode" // standard err when a tree node is missing, wrong type etc...
 	ErrDBInternal = "DBInternal" // unexpected error at db level: a tree node pointing to a non

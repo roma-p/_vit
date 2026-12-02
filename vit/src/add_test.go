@@ -153,3 +153,17 @@ func TestAdd_duplicateBranchesDeduped(t *testing.T) {
 		t.Fatalf("expected base + one wip, got %v", parents)
 	}
 }
+
+// A path no repo holds, given directly or from the repo root while outside any
+// repo, is a NoRepo error, not an unexpected one.
+func TestAPathOutsideAnyRepoIsNoRepo(t *testing.T) {
+	env := newVitEnv(t)
+	outside := t.TempDir()
+
+	_, err := env.Ls(ctx, filepath.Join(outside, "props"))
+	assertErrCode(t, err, types.ErrNoRepo)
+
+	t.Chdir(outside)
+	_, err = env.Ls(ctx, ":/props")
+	assertErrCode(t, err, types.ErrNoRepo)
+}
