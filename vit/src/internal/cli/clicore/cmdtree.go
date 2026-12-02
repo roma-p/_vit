@@ -3,6 +3,8 @@ package clicore
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"vit"
 	"vit/internal/types"
@@ -22,8 +24,8 @@ func (c *CmdTree) BuildHelp() []string {
 	ret := []string{""}
 	if len(c.SubCommands) > 0 {
 		ret = append(ret, "Available subcommands:")
-		for name, cmd := range c.SubCommands {
-			ret = append(ret, fmt.Sprintf("  %-15s %s", name, cmd.Description))
+		for _, name := range slices.Sorted(maps.Keys(c.SubCommands)) {
+			ret = append(ret, fmt.Sprintf("  %-15s %s", name, c.SubCommands[name].Description))
 		}
 	}
 	return ret

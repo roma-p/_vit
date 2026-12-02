@@ -2,6 +2,8 @@ package clicore
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"vit"
@@ -102,4 +104,21 @@ func TestFindCmdTreeKeepsFlagValueOrder(t *testing.T) {
 	result := cmdTreeTest.FindCmdTree([]string{"handle", "add", "some/path", "-opt", "a,b", "handle", "other/path"})
 	testutils.AssertEqual(t, result.Code, CmdFound)
 	testutils.AssertSliceEqual(t, result.Args, []string{"some/path", "-opt", "a,b", "handle", "other/path"})
+}
+
+func TestBuildHelpListsTheSubcommandsInOrder(t *testing.T) {
+	tree := &CmdTree{SubCommands: map[string]*CmdTree{}}
+	for _, name := range []string{"tag", "add", "meta", "ls", "branch", "snapshot"} {
+		tree.SubCommands[name] = &CmdTree{Description: name}
+	}
+	for range 20 {
+		help := tree.BuildHelp()
+		var names []string
+		for _, line := range help[2:] {
+			names = append(names, strings.Fields(line)[0])
+		}
+		if !slices.IsSorted(names) {
+			t.Fatalf("help not sorted: %v", names)
+		}
+	}
 }

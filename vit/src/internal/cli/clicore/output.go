@@ -231,7 +231,7 @@ func (o *Output) logError(err error) {
 	if !errors.As(err, &topErr) {
 		return
 	}
-	o.Logger.Error("failure", "command", "vit."+topErr.CommandName)
+	o.Logger.Error("failure", "command", topErr.CommandName)
 
 	var vitErr *types.VitError
 	if errors.As(topErr.NestedErr, &vitErr) {
