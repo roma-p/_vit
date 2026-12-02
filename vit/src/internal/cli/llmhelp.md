@@ -1,0 +1,164 @@
+# vit — guide for agents
+
+## How to use this guide
+
+- Describe vit only from this guide and from what vit itself returns. Do not invent a command, a flag,
+  an error or a behaviour that is not written here.
+- When unsure, ask vit: `vit <command> -h`, `vit dev schema` (every command, flag and result as JSON),
+  `vit ls <path>`, `vit status <branch>`, `vit meta ls <ref>`, `vit log`. If vit cannot tell either,
+  say you do not know.
+- Section "What vit does not do" lists what users often expect and vit does not offer: do not work
+  around it silently.
+
+## What vit is
+
+vit versions heavy production files (scenes, caches, renders) on a shared filesystem. A repository is a
+folder holding **assets**; each asset has **branches** you work in, immutable **snapshots** and
+published **tags**. Every one of them is a plain folder of the repository that you open with your usual
+tools.
+
+vit never merges files: scenes and images cannot be merged line by line, so two versions are never
+combined, you choose one. Snapshots and tags are read-only because they are shared: everyone reading a
+version sees the same files.
+
+## Why vit
+
+vit is a project to bring some git-like features (versions, branches, tags, history) to the files a
+production makes, without a pipeline of scripts around them. It borrows git's ideas, not its model: no
+merge, no staging area, no checkout.
+
+- One binary, no server, no database: the repository is a folder, its history is files under `.vit`.
+  A pipeline can drive vit through its CLI or its generated Python API, but needs no code of its own to
+  version files.
+- What works on a laptop works in a studio: the same binary on a local disk or on a shared filesystem
+  (NFS), for one artist or many at the same time. Operations on different assets do not block each other.
+- No production vocabulary is built in: an asset is a path, and what it is (a shot, a character, a task)
+  is told by its attributes.
+
+## Concepts
+
+- **asset**: what vit versions, a folder at a path of the repository (`shot/sh010/lgt`). An asset cannot
+  sit inside another asset.
+- **branch**: a line of work of an asset, the only writable folder: `<asset>/branches/branch-<name>`.
+  `vit add` creates the branch `base`.
+- **snapshot**: an immutable commit of a branch, made by `vit snapshot`, presented read-only in
+  `<asset>/snapshots/`. It copies only the changed files, and it keeps a copy of the branch's meta.
+- **tag**: a published version, numbered in a family: `<asset>/tags/<family>/<family>-001`, `-002`...
+  Tagging a branch that has changes snapshots it first, then tags that snapshot.
+- **source**: another asset an asset reads. It is pinned to one version and presented read-only in a
+  folder of the consumer's workspace. A source added from a branch or a tag family (without `@name=`)
+  follows it: `vit source pull` moves it to the latest version; a source added from a commit stays.
+- **product**: an asset made by another one (renders, caches), created with `vit product add`. The origin
+  writes into the product's folder inside its own workspace; snapshotting or tagging the origin also
+  commits, and tags, its products that changed. A product is its own asset so that two assets can read
+  each other's products (lighting reads the comp, comp reads the lighting) without a cycle.
+- **attributes**: `key=value` strings on an asset that describe what it is (`seq`, `shot`, `task`...).
+  `vit query` finds assets by attributes.
+- **meta**: technical facts of one object (a branch, a commit, a tag version), each key holding any JSON
+  value. A snapshot copies its branch's meta; a tag shows its commit's meta, overridden by its own.
+
+## Presentation: what you see on disk
+
+vit presents every object as a folder; you never copy files out of vit.
+
+- `<asset>/branches/branch-<name>`: the branch, writable.
+- `<asset>/snapshots/snapshot-<branch>-<key>` and `<asset>/tags/<family>/<family>-<NNN>`: read-only.
+- Inside a branch, snapshot or tag folder, each **source** is a folder named after the source: a link to
+  the version of the provider it is pinned to (for example `beauty -> .../products/sh010/beauty/tags/publish/publish-002`).
+  A snapshot keeps the sources pinned when it was made, under the same names.
+- Inside the origin's **branch** folder, each **product** is a folder named after the product: a link to
+  the product's own branch, where the origin writes. Snapshots and tags of the origin do not contain it;
+  a captured product version is found in the product's own asset (`vit ls <product>`).
+
+Link files in scenes with paths **relative to the scene file**, never absolute paths: a scene reads its
+source as `beauty/<file>` next to it (in Houdini `$HIP/beauty/<file>`); Maya, Nuke and Blender resolve
+such relative paths too. The same scene opened from a
+snapshot or a tag then reads the versions pinned there, and a scene moved to another machine or mount
+point still finds its files. An absolute path would point to one place only, often the live branch, and
+the scene would not read what was snapshotted with it.
+
+## Under the hood: blob, store, workspace
+
+- The **blob** (`.vit/blob/<asset>/`) holds the files' bytes: one tree per commit, read-only, and one per
+  branch, writable. A snapshot copies only the files that changed into a new commit tree.
+- The **store** (`.vit/store/`) holds the metadata: the tree of assets, each asset's commits, branches,
+  tags, sources and meta, and the attributes. `.vit/history/` holds the activity log.
+- The **workspace** is every folder you see outside `.vit`: vit presents objects there with hard links to
+  the blob, so a presented file takes no extra space, and editing a file of a branch folder edits that
+  branch's blob file itself. Sources and products are symbolic links between presented folders.
+- Never edit `.vit` by hand: everything there is written by vit.
+
+## Naming things
+
+- Refs: `<asset>@branch=<name>`, `<asset>@commit=<id>`, `<asset>@snapshot=<key>`, `<asset>@tag=<family>`
+  (the latest version of the family) and `<asset>@tag=<family>@name=<NNN>` (one version, e.g. `001`).
+- A presented folder stands for its object: `shot/sh010/lgt/branches/branch-base` is
+  `shot/sh010/lgt@branch=base`, a snapshot folder is its commit.
+- Relative paths are read from the current directory. A path starting with `:/` is read from the root of
+  the repository holding the current directory (`:/lib/char/hero`).
+
+## Machine contract
+
+- With `--json`, stdout carries one JSON object per line. Read the line whose `"type"` is `"output"` (the
+  result) or `"error"`. Lines of type `"progress"` report file copies.
+- An error has a `type` and a stable `name`. Types: `standard` (a known refusal), `usage` (the command
+  was called wrongly), `internal` and `unexpected` (a fault of vit or of the environment).
+- Errors worth knowing, and what to do:
+  - `NoRepo`: the path is in no vit repository.
+  - `PathNotFound`, `NotAnAsset`, `PointerNotFound`, `AssetObjectNotFound`: what was named does not
+    exist, or is not of the expected kind; check it with `vit ls`.
+  - `PathTaken`, `AssetObjectAlreadyExists`, `DependencyAlreadyExists`: it exists already.
+  - `NoChangeToCommit`: nothing changed since the last snapshot; nothing to retry.
+  - `BranchDirty`: the branch has changes; snapshot it before branching from it.
+  - `CircularDependency`: the source would make an asset depend on itself.
+  - `ProductTargetNotFound`: `product add` needs `--create` to make the target.
+  - `TransactionConflict`: another operation is working on the same object; retry a little later.
+  - `TransactionLost`: nothing was recorded; retry.
+  - `ConcurrentWrite`: the change was recorded, but another process may have overwritten a change made
+    at the same time; check `vit log` before doing anything else.
+- Exit codes: 0 success, 1 error, 2 usage error. No command asks a question.
+- With `--json`, stderr only carries warnings and errors; `-v` or `--debug` adds more.
+
+## Typical workflows
+
+```sh
+vit add shot/sh010/lgt ./scene --attr seq=sq010,shot=sh010,task=lgt   # new asset, with branch base
+# edit the files of shot/sh010/lgt/branches/branch-base, then:
+vit status shot/sh010/lgt@branch=base                       # what changed
+vit snapshot shot/sh010/lgt@branch=base "relight" --meta 'frames={"in":1001,"out":1100}'
+vit tag shot/sh010/lgt@branch=base publish "for comp"       # snapshots pending changes, then tags
+
+vit product add shot/sh010/lgt@branch=base :/products/sh010/beauty beauty --create
+# render into shot/sh010/lgt/branches/branch-base/beauty, then snapshot or tag the origin
+
+vit add shot/sh010/cmp ./scene --attr seq=sq010,shot=sh010,task=cmp   # a comp reading the render
+vit source add shot/sh010/cmp@branch=base :/products/sh010/beauty@tag=publish beauty
+vit source pull shot/sh010/cmp@branch=base --all            # move to the latest publish
+vit source push :/products/sh010/beauty@tag=publish         # move every consumer of it
+
+vit branch add shot/sh010/lgt@branch=base wip               # a variant of a branch without changes
+vit meta set shot/sh010/lgt@branch=base fps=24 dcc=houdini  # values: JSON when valid, else a string
+vit meta ls shot/sh010/lgt@branch=base fps
+vit attr set shot/sh010/lgt department=lighting
+vit query --eq task=lgt --fetch seq,shot                    # assets by attributes
+vit ls shot/sh010/lgt                                       # branches and tags of an asset
+vit log                                                     # what happened in the repository
+```
+
+## Rules
+
+- Write only in branch folders. Snapshot and tag folders are read-only and shared.
+- Write a product only through its folder in the origin's workspace.
+- Branch from a branch only when it has no changes (`BranchDirty`).
+- `--meta` and `meta set` replace the whole value of a key; `meta ls` can read inside a value with a
+  JSON Pointer (`/frames/in`).
+
+## What vit does not do
+
+- It does not merge two versions.
+- It has no checkout or switch: every branch, snapshot and tag already has its own folder.
+- It cannot rename or delete a branch, and it has no command to clean old versions.
+- It does not share versions between sites or repositories over the network yet.
+- `meta set` and `meta rm` cannot change part of a value, only whole keys.
+
+## Commands

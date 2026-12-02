@@ -18,6 +18,10 @@ func Main() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if len(os.Args) == 2 && os.Args[1] == helpLLMFlag {
+		return handleHelpLLM()
+	}
+
 	findRet := cmdDefinition.FindCmdTree(os.Args[1:])
 
 	// handling command errors / edge case.
@@ -84,14 +88,31 @@ func handleCmdFoundAndHelpAsked(findRet *clicore.FindCmdResult) int {
 
 func handleOnBranchButNoArgs(findRet *clicore.FindCmdResult) int {
 	return buildMinimalOutput().ProcessUsageError(
-		usageNoSubcommand, findRet.Usage, "command", findRet.CmdName,
+		usageNoSubcommand, rootHelpFooter(findRet), "command", findRet.CmdName,
 	)
 }
 
 func handleOnBranchAndHelpAsked(findRet *clicore.FindCmdResult) int {
 	output := buildMinimalOutput()
-	output.HumanReadableToStd(findRet.Usage, false)
+	output.HumanReadableToStd(rootHelpFooter(findRet), false)
 	return clicore.ExitSuccess
+}
+
+func handleHelpLLM() int {
+	help, err := llmHelp()
+	output := buildMinimalOutput()
+	if err != nil {
+		return output.Process(nil, err)
+	}
+	output.HumanReadableToStd(strings.Split(strings.TrimSuffix(help, "\n"), "\n"), false)
+	return clicore.ExitSuccess
+}
+
+func rootHelpFooter(findRet *clicore.FindCmdResult) []string {
+	if findRet.CmdName != cmdDefinition.Name {
+		return findRet.Usage
+	}
+	return append(findRet.Usage, "", "For agents: vit "+helpLLMFlag+" (concepts, rules and every command)")
 }
 
 func handleCmdNotFound(findRet *clicore.FindCmdResult) int {
