@@ -26,7 +26,7 @@ func PresentSources(
 			"present sources: consumer has no pointer",
 		)
 	}
-	return aliasSources(ctx, fsutil.PathOS(repoPath, rel), g, root, p)
+	return aliasDependencies(ctx, fsutil.PathOS(repoPath, rel), g, root, p)
 }
 
 func PresentProduct(
@@ -79,7 +79,7 @@ func refRepoPath(ref *types.Ref, fallback string) string {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func aliasSources(
+func aliasDependencies(
 	ctx context.Context,
 	currentWorkspacePath string,
 	g *types.DepGraph,
@@ -88,7 +88,10 @@ func aliasSources(
 ) error {
 	var edges []types.DependencyGraphEdge
 	for _, e := range g.Edges {
-		if e.Type == types.AssetDependencySource && sameObject(e.Consumer, current) {
+		if !sameObject(e.Consumer, current) {
+			continue
+		}
+		if isPresentedAsAlias(e) {
 			edges = append(edges, e)
 		}
 	}
@@ -113,6 +116,18 @@ func aliasSources(
 }
 
 const maxParallelSources = 16
+
+func isPresentedAsAlias(e types.DependencyGraphEdge) bool {
+	switch e.Type {
+	case types.AssetDependencySource:
+		return true
+	case types.AssetDependencyProduct:
+		isCapturedWithThisObject := e.Provider != nil
+		return isCapturedWithThisObject
+	default:
+		return false
+	}
+}
 
 func aliasSource(
 	ctx context.Context,

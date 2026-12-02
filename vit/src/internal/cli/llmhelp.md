@@ -67,8 +67,9 @@ vit presents every object as a folder; you never copy files out of vit.
   the version of the provider it is pinned to (for example `beauty -> .../products/sh010/beauty/tags/publish/publish-002`).
   A snapshot keeps the sources pinned when it was made, under the same names.
 - Inside the origin's **branch** folder, each **product** is a folder named after the product: a link to
-  the product's own branch, where the origin writes. Snapshots and tags of the origin do not contain it;
-  a captured product version is found in the product's own asset (`vit ls <product>`).
+  the product's own branch, where the origin writes. A snapshot or a tag of the origin links, under the
+  same name, the product version captured with it; a snapshot that captured no new version of a product
+  has no folder for it.
 
 Link files in scenes with paths **relative to the scene file**, never absolute paths: a scene reads its
 source as `beauty/<file>` next to it (in Houdini `$HIP/beauty/<file>`); Maya, Nuke and Blender resolve

@@ -301,14 +301,16 @@ func (o *operationTag) Finish(
 		o.oc.Finish(ctx, opctx, dbClient, logger, p)
 	}
 
-	refs := []*types.Ref{o.outputRef}
-	contents := []*types.ContentNode{o.contentNode}
+	var refs []*types.Ref
+	var contents []*types.ContentNode
 	for _, pt := range o.productTags {
 		refs = append(refs, pt.outputRef)
 		contents = append(contents, pt.contentNode)
 	}
-	paths := presentTags(ctx, opctx, dbClient, logger, p, refs, contents)
-	o.TagWorkspacePath = paths[0]
+	presentTags(ctx, opctx, dbClient, logger, p, refs, contents)
+	o.TagWorkspacePath = presentTags(
+		ctx, opctx, dbClient, logger, p, []*types.Ref{o.outputRef}, []*types.ContentNode{o.contentNode},
+	)[0]
 }
 
 func (o *operationTag) tagProducts(
@@ -394,6 +396,7 @@ func presentTags(
 		if err != nil {
 			logger.Log(ctx, slog.LevelError, "tag: dep graph read failed", "err", err)
 		}
+		fillProviderRepoPaths(opctx, g)
 		graphs[i] = g
 	}
 
@@ -401,9 +404,9 @@ func presentTags(
 	_ = fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(refs)), func(i int) error {
 		var err error
 		paths[i], err = workspace.PresentTagFiles(ctx, p, workspace.PresentTagRequest{
-			Ref:     refs[i],
-			Content: contents[i],
-			Sources: graphs[i],
+			Ref:          refs[i],
+			Content:      contents[i],
+			Dependencies: graphs[i],
 		})
 		if err != nil {
 			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)

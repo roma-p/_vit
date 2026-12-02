@@ -409,3 +409,18 @@ func TestBranchMirror_multipleNames(t *testing.T) {
 		}
 	}
 }
+
+// An origin's snapshot and tag present the product versions captured with them,
+// under the product's name: a scene opened from them finds its renders next to it.
+func TestPresentation_theOriginShowsItsCapturedProducts(t *testing.T) {
+	env := newVitEnv(t)
+	ws := env.originWithProduct(t, "shot/lgt", "v1")
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
+	env.editFile(filepath.Join(ws, "src"), "v2")
+	snap := must(env.Snapshot(ctx, env.branchRef("shot/lgt"), types.SnapshotRequest{Message: "v2"})).String
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame2")
+	tag := must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "publish"})).String
+
+	testutils.AssertEqual(t, env.read(filepath.Join(snap, "render", "out.exr")), "frame1")
+	testutils.AssertEqual(t, env.read(filepath.Join(tag, "render", "out.exr")), "frame2")
+}

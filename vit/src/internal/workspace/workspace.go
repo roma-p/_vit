@@ -83,8 +83,8 @@ func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest
 		)
 	}
 
-	if r.Sources != nil {
-		if err := aliasSources(ctx, ret, r.Sources, ref, p); err != nil {
+	if r.Dependencies != nil {
+		if err := aliasDependencies(ctx, ret, r.Dependencies, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present commit sources: %s", ref.AssetPath),
@@ -101,12 +101,12 @@ func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest
 }
 
 type PresentCommitRequest struct {
-	Ref        *types.Ref // the commit to present
-	BranchName string     // the branch it was made from
-	User       string     // author
-	Date       time.Time
-	Content    *types.ContentNode
-	Sources    *types.DepGraph
+	Ref          *types.Ref // the commit to present
+	BranchName   string     // the branch it was made from
+	User         string     // author
+	Date         time.Time
+	Content      *types.ContentNode
+	Dependencies *types.DepGraph
 }
 
 func WritePointer(ctx context.Context, pool *fsutil.JSONHandlerPool, ref *types.Ref, wsPath string) error {
@@ -131,8 +131,8 @@ func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (str
 		)
 	}
 
-	if r.Sources != nil {
-		if err := aliasSources(ctx, ret, r.Sources, ref, p); err != nil {
+	if r.Dependencies != nil {
+		if err := aliasDependencies(ctx, ret, r.Dependencies, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present tag sources: %s", ref.RelativePath()),
@@ -149,9 +149,9 @@ func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (str
 }
 
 type PresentTagRequest struct {
-	Ref     *types.Ref         // the tag version
-	Content *types.ContentNode // the content of its commit
-	Sources *types.DepGraph    // its sources to alias, nil for none
+	Ref          *types.Ref         // the tag version
+	Content      *types.ContentNode // the content of its commit
+	Dependencies *types.DepGraph    // its sources and captured products to alias, nil for none
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
