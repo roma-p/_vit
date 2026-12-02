@@ -113,21 +113,14 @@ func WritePointer(ctx context.Context, pool *fsutil.JSONHandlerPool, ref *types.
 	return writePointer(ctx, pool, ref.RepoPath, wsPath, ref)
 }
 
-func PresentTag(
-	ctx context.Context,
-	pool *fsutil.JSONHandlerPool,
-	repoPath string,
-	ref *types.Ref,
-	p Presenter,
-	rootContentNode *types.ContentNode,
-	sourceGraph *types.DepGraph,
-) (string, error) {
+func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (string, error) {
+	ref := r.Ref
 	ref.AssertTypeOfRef(types.RefTypeTag)
-	ret := fsutil.PathOS(repoPath, RefToWorkspacePath(ref))
+	ret := fsutil.PathOS(ref.RepoPath, RefToWorkspacePath(ref))
 	if err := presentFromContentNode(
 		ctx,
-		rootContentNode,
-		repoPath,
+		r.Content,
+		ref.RepoPath,
 		ret,
 		true,
 		p,
@@ -138,8 +131,8 @@ func PresentTag(
 		)
 	}
 
-	if sourceGraph != nil {
-		if err := aliasSources(ctx, ret, sourceGraph, ref, p); err != nil {
+	if r.Sources != nil {
+		if err := aliasSources(ctx, ret, r.Sources, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present tag sources: %s", ref.RelativePath()),
@@ -152,10 +145,13 @@ func PresentTag(
 			fmt.Sprintf("failed to seal tag presentation: %s", ref.RelativePath()),
 		)
 	}
-	if err := writePointer(ctx, pool, repoPath, ret, ref); err != nil {
-		return "", err
-	}
 	return ret, nil
+}
+
+type PresentTagRequest struct {
+	Ref     *types.Ref         // the tag version
+	Content *types.ContentNode // the content of its commit
+	Sources *types.DepGraph    // its sources to alias, nil for none
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

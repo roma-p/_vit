@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"vit/internal/fsutil"
 
 	"vit/internal/blob"
 	"vit/internal/db"
@@ -300,10 +301,14 @@ func (o *operationTag) Finish(
 		o.oc.Finish(ctx, opctx, dbClient, logger, p)
 	}
 
+	refs := []*types.Ref{o.outputRef}
+	contents := []*types.ContentNode{o.contentNode}
 	for _, pt := range o.productTags {
-		presentTag(ctx, opctx, dbClient, logger, p, pt.outputRef, pt.contentNode)
+		refs = append(refs, pt.outputRef)
+		contents = append(contents, pt.contentNode)
 	}
-	o.TagWorkspacePath = presentTag(ctx, opctx, dbClient, logger, p, o.outputRef, o.contentNode)
+	paths := presentTags(ctx, opctx, dbClient, logger, p, refs, contents)
+	o.TagWorkspacePath = paths[0]
 }
 
 func (o *operationTag) tagProducts(
@@ -371,25 +376,49 @@ func (o *operationTag) newCommitOperation() *operationCommit {
 	}
 }
 
-func presentTag(
+func presentTags(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
-	tagRef *types.Ref,
-	contentNode *types.ContentNode,
-) string {
-	if err := db.UpdateDepGraphForTag(ctx, opctx, dbClient, tagRef); err != nil {
-		logger.Log(ctx, slog.LevelError, "tag: dep graph update failed", "err", err)
+	refs []*types.Ref,
+	contents []*types.ContentNode,
+) []string {
+	graphs := make([]*types.DepGraph, len(refs))
+	for i, ref := range refs {
+		if err := db.UpdateDepGraphForTag(ctx, opctx, dbClient, ref); err != nil {
+			logger.Log(ctx, slog.LevelError, "tag: dep graph update failed", "err", err)
+		}
+		g, err := db.GetDependencies(ctx, opctx, dbClient, ref)
+		if err != nil {
+			logger.Log(ctx, slog.LevelError, "tag: dep graph read failed", "err", err)
+		}
+		graphs[i] = g
 	}
-	g, err := db.GetDependencies(ctx, opctx, dbClient, tagRef)
-	if err != nil {
-		logger.Log(ctx, slog.LevelError, "tag: dep graph read failed", "err", err)
+
+	paths := make([]string, len(refs))
+	_ = fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(refs)), func(i int) error {
+		var err error
+		paths[i], err = workspace.PresentTagFiles(ctx, p, workspace.PresentTagRequest{
+			Ref:     refs[i],
+			Content: contents[i],
+			Sources: graphs[i],
+		})
+		if err != nil {
+			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
+		}
+		return nil
+	})
+
+	for i, ref := range refs {
+		if paths[i] == "" {
+			continue
+		}
+		if err := workspace.WritePointer(ctx, opctx.JSONPool, ref, paths[i]); err != nil {
+			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
+			paths[i] = ""
+		}
 	}
-	path, err := workspace.PresentTag(ctx, opctx.JSONPool, tagRef.RepoPath, tagRef, p, contentNode, g)
-	if err != nil {
-		logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
-	}
-	return path
+	return paths
 }
