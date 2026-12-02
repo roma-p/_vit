@@ -72,14 +72,14 @@ func TestSnapshotCachesTheClosureTheTruthGives(t *testing.T) {
 	views := []string{env.branchRef("shot/anim"), snapshot}
 	cached := make([][]string, len(views))
 	for i, v := range views {
-		cached[i] = depEdges(t, must(env.Ls(ctx, v)).Object.Dependencies)
+		cached[i] = depEdges(t, must(env.Ls(ctx, v, types.LsRequest{})).Object.Dependencies)
 		if len(cached[i]) != 2 {
 			t.Fatalf("%s: cached edges %v", v, cached[i])
 		}
 	}
 	env.dropDepGraphCache(t)
 	for i, v := range views {
-		if rebuilt := depEdges(t, must(env.Ls(ctx, v)).Object.Dependencies); !slices.Equal(rebuilt, cached[i]) {
+		if rebuilt := depEdges(t, must(env.Ls(ctx, v, types.LsRequest{})).Object.Dependencies); !slices.Equal(rebuilt, cached[i]) {
 			t.Fatalf("%s: cached %v, rebuilt from the truth %v", v, cached[i], rebuilt)
 		}
 	}

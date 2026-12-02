@@ -119,8 +119,8 @@ func TestSnapshotCascade_aProductOnlyChangeIsCommitted(t *testing.T) {
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1-rerender")
 	snap := must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "re-render"})).String
 
-	e1 := productEdge(must(env.Ls(ctx, first)), "render")
-	e2 := productEdge(must(env.Ls(ctx, snap)), "render")
+	e1 := productEdge(must(env.Ls(ctx, first, types.LsRequest{})), "render")
+	e2 := productEdge(must(env.Ls(ctx, snap, types.LsRequest{})), "render")
 	if e2 == nil || e2.Provider == nil || e2.Provider.RefType != types.RefTypeCommit {
 		t.Fatalf("re-render snapshot: expected render produced, got %+v", e2)
 	}
@@ -142,7 +142,7 @@ func TestTagCascade_aProductOnlyChangeIsCommittedAndTagged(t *testing.T) {
 	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1-rerender")
 	must(env.Tag(ctx, env.branchRef("shot/anim"), types.TagRequest{Family: "publish"}))
 
-	e := productEdge(must(env.Ls(ctx, env.abs("shot/anim")+"@tag=publish")), "render")
+	e := productEdge(must(env.Ls(ctx, env.abs("shot/anim")+"@tag=publish", types.LsRequest{})), "render")
 	if e == nil || e.Provider == nil || e.Provider.RefType != types.RefTypeTag || e.Provider.TagFamily != "publish" {
 		t.Fatalf("re-render tag: expected render tagged publish, got %+v", e)
 	}
@@ -161,7 +161,7 @@ func TestSnapshotCascade_capturesChangedProductElseNone(t *testing.T) {
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	snap1 := must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})).String
 
-	e1 := productEdge(must(env.Ls(ctx, snap1)), "render")
+	e1 := productEdge(must(env.Ls(ctx, snap1, types.LsRequest{})), "render")
 	if e1 == nil {
 		t.Fatal("v2 snapshot: no product edge")
 	}
@@ -173,7 +173,7 @@ func TestSnapshotCascade_capturesChangedProductElseNone(t *testing.T) {
 	env.editFile(filepath.Join(ws, "src"), "v3")
 	snap2 := must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v3 no render"})).String
 
-	e2 := productEdge(must(env.Ls(ctx, snap2)), "render")
+	e2 := productEdge(must(env.Ls(ctx, snap2, types.LsRequest{})), "render")
 	if e2 == nil {
 		t.Fatal("v3 snapshot: product edge should still be present (declared)")
 	}
@@ -195,12 +195,12 @@ func TestTagCascade_mirrorsProducedProductElseUntouched(t *testing.T) {
 	// tag the dirty origin branch → commits (captures render) + tags both.
 	must(env.Tag(ctx, env.branchRef("shot/anim"), types.TagRequest{Family: "approved", Message: "approve v2"}))
 
-	renderLatest := tagLatest(must(env.Ls(ctx, env.abs("render/beauty"))), "approved")
+	renderLatest := tagLatest(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "approved")
 	if renderLatest == "" {
 		t.Fatal("render was not tagged 'approved'")
 	}
 	// render@tag=approved must resolve (no error) to a product object.
-	if must(env.Ls(ctx, env.abs("render/beauty")+"@tag=approved")).Object == nil {
+	if must(env.Ls(ctx, env.abs("render/beauty")+"@tag=approved", types.LsRequest{})).Object == nil {
 		t.Fatal("render@tag=approved did not resolve to an object")
 	}
 
@@ -210,10 +210,10 @@ func TestTagCascade_mirrorsProducedProductElseUntouched(t *testing.T) {
 	must(env.Snapshot(ctx, env.branchRef("shot/anim"), types.SnapshotRequest{Message: "v3 no render"}))
 	must(env.Tag(ctx, env.branchRef("shot/anim"), types.TagRequest{Family: "approved", Message: "approve v3"}))
 
-	if got := tagLatest(must(env.Ls(ctx, env.abs("render/beauty"))), "approved"); got != renderLatest {
+	if got := tagLatest(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "approved"); got != renderLatest {
 		t.Fatalf("render 'approved' moved on a no-render tag: %q -> %q", renderLatest, got)
 	}
-	originLatest := tagLatest(must(env.Ls(ctx, env.abs("shot/anim"))), "approved")
+	originLatest := tagLatest(must(env.Ls(ctx, env.abs("shot/anim"), types.LsRequest{})), "approved")
 	if originLatest == renderLatest {
 		t.Fatalf("origin 'approved' did not advance (expected a new version past %q)", renderLatest)
 	}
@@ -228,7 +228,7 @@ func TestTagView_productResolvesToTag(t *testing.T) {
 	env.editFile(filepath.Join(ws, "src"), "v2")
 	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "approved", Message: "approve"})) // dirty-branch: capture + tag
 
-	e := productEdge(must(env.Ls(ctx, env.abs("shot/lgt")+"@tag=approved")), "render")
+	e := productEdge(must(env.Ls(ctx, env.abs("shot/lgt")+"@tag=approved", types.LsRequest{})), "render")
 	if e == nil || e.Provider == nil {
 		t.Fatalf("no resolved product edge: %+v", e)
 	}
@@ -250,7 +250,7 @@ func TestBranchMirror_followsAProductNeverCaptured(t *testing.T) {
 
 	wip := must(env.Branch(ctx, env.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}})).StringList[0]
 
-	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=wip"))
+	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=wip", types.LsRequest{}))
 	if _, err := os.Stat(filepath.Join(wip, "render")); err != nil {
 		t.Fatalf("variant workspace has no product alias: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestBranchMirror_repointsAndIsolates(t *testing.T) {
 	must(env.Branch(ctx, env.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}}))
 
 	// origin@wip product edge re-pointed to render/beauty@branch=wip.
-	owip := must(env.Ls(ctx, env.abs("shot/anim")+"@branch=wip"))
+	owip := must(env.Ls(ctx, env.abs("shot/anim")+"@branch=wip", types.LsRequest{}))
 	e := productEdge(owip, "render")
 	if e == nil || e.RefSpec == nil ||
 		e.RefSpec.AssetPath != "render/beauty" || e.RefSpec.BranchName != "wip" {
@@ -296,7 +296,7 @@ func TestBranchMirror_repointsAndIsolates(t *testing.T) {
 	}
 
 	// render asset gained a wip branch.
-	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"))), "wip") {
+	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("render has no 'wip' branch")
 	}
 
@@ -307,7 +307,7 @@ func TestBranchMirror_repointsAndIsolates(t *testing.T) {
 	}
 
 	// produced by: the NEW branch's producer is recorded too (origin@wip), not only base.
-	rwip := must(env.Ls(ctx, env.abs("render/beauty")+"@branch=wip"))
+	rwip := must(env.Ls(ctx, env.abs("render/beauty")+"@branch=wip", types.LsRequest{}))
 	foundWipProducer := false
 	for _, r := range rwip.Object.ProducedBy {
 		if r.AssetPath == "shot/anim" && r.BranchName == "wip" {
@@ -345,11 +345,11 @@ func TestUsedBy_directAndViaProduct(t *testing.T) {
 		env.abs("render/beauty")+"@tag=approved", ".src/render"))
 
 	// direct: render used by comp.
-	if !usedByHas(must(env.Ls(ctx, env.abs("render/beauty")+"@tag=approved")), "shot/comp") {
+	if !usedByHas(must(env.Ls(ctx, env.abs("render/beauty")+"@tag=approved", types.LsRequest{})), "shot/comp") {
 		t.Fatal("render@tag=approved: expected used by shot/comp")
 	}
 	// via product: lgt used by comp (through the render it produced).
-	if !usedByHas(must(env.Ls(ctx, env.abs("shot/lgt")+"@tag=approved")), "shot/comp") {
+	if !usedByHas(must(env.Ls(ctx, env.abs("shot/lgt")+"@tag=approved", types.LsRequest{})), "shot/comp") {
 		t.Fatal("shot/lgt@tag=approved: expected used by shot/comp (via render)")
 	}
 }
@@ -367,19 +367,19 @@ func TestProducedBy_showsOrigin(t *testing.T) {
 	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "approved", Message: "approve"}))
 
 	// branch view: the LIVE producer targeting that branch (shot/lgt@branch=base).
-	if producerRef(must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base")),
+	if producerRef(must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base", types.LsRequest{})),
 		"shot/lgt", types.RefTypeBranch) == nil {
 		t.Fatal("render@branch=base: expected produced by shot/lgt@branch=base")
 	}
 	// tag view of an immutable object: the PRECISE producer tag (named, not the
 	// floating family) — shot/lgt@tag=approved@name=<M>.
-	tp := producerRef(must(env.Ls(ctx, env.abs("render/beauty")+"@tag=approved")),
+	tp := producerRef(must(env.Ls(ctx, env.abs("render/beauty")+"@tag=approved", types.LsRequest{})),
 		"shot/lgt", types.RefTypeTag)
 	if tp == nil || tp.TagFamily != "approved" || tp.TagName == "" {
 		t.Fatalf("render@tag=approved: expected produced by precise shot/lgt@tag=approved@name=…, got %+v", tp)
 	}
 	// the producer (lgt) is itself produced by nobody.
-	if pb := must(env.Ls(ctx, env.abs("shot/lgt")+"@branch=base")).Object.ProducedBy; len(pb) != 0 {
+	if pb := must(env.Ls(ctx, env.abs("shot/lgt")+"@branch=base", types.LsRequest{})).Object.ProducedBy; len(pb) != 0 {
 		t.Fatalf("shot/lgt: expected no producer, got %v", pb)
 	}
 }
@@ -394,7 +394,7 @@ func TestBranchMirror_multipleNames(t *testing.T) {
 
 	must(env.Branch(ctx, env.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip", "lookdev"}}))
 
-	render := must(env.Ls(ctx, env.abs("render/beauty")))
+	render := must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{}))
 	for _, name := range []string{"wip", "lookdev"} {
 		if !hasBranch(render, name) {
 			t.Fatalf("render has no %q branch", name)
@@ -403,7 +403,7 @@ func TestBranchMirror_multipleNames(t *testing.T) {
 		if entries, err := os.ReadDir(ws); err != nil || len(entries) != 0 {
 			t.Fatalf("render@%s should start empty: %v %v", name, entries, err)
 		}
-		e := productEdge(must(env.Ls(ctx, env.abs("shot/anim")+"@branch="+name)), "render")
+		e := productEdge(must(env.Ls(ctx, env.abs("shot/anim")+"@branch="+name, types.LsRequest{})), "render")
 		if e == nil || e.RefSpec == nil || e.RefSpec.BranchName != name {
 			t.Fatalf("origin@%s render edge not re-pointed to render@%s: %+v", name, name, e)
 		}

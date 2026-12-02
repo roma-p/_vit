@@ -19,7 +19,7 @@ import (
 //   - an object (a ref)→ author/size/date...
 //
 // Accepts a workspace path, a tree path, or a ref string (`…@branch=base`).
-func (c *Client) Ls(ctx context.Context, path string) (*types.LsResult, error) {
+func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*types.LsResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}

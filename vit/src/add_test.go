@@ -160,11 +160,11 @@ func TestAPathOutsideAnyRepoIsNoRepo(t *testing.T) {
 	env := newVitEnv(t)
 	outside := t.TempDir()
 
-	_, err := env.Ls(ctx, filepath.Join(outside, "props"))
+	_, err := env.Ls(ctx, filepath.Join(outside, "props"), types.LsRequest{})
 	assertErrCode(t, err, types.ErrNoRepo)
 
 	t.Chdir(outside)
-	_, err = env.Ls(ctx, ":/props")
+	_, err = env.Ls(ctx, ":/props", types.LsRequest{})
 	assertErrCode(t, err, types.ErrNoRepo)
 }
 

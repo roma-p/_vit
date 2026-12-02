@@ -62,7 +62,7 @@ func TestLineage_transitiveThroughProducers(t *testing.T) {
 	must(env.Add(ctx, env.abs("shot/prerender"), types.AddRequest{Src: env.fileSrc("src", "p1")}))
 	must(env.SourceAdd(ctx, env.branchRef("shot/prerender"), env.abs("shot/cache")+"@tag=approved", "cache"))
 
-	res := must(env.Ls(ctx, env.branchRef("shot/prerender")))
+	res := must(env.Ls(ctx, env.branchRef("shot/prerender"), types.LsRequest{}))
 	for _, c := range []struct {
 		t                  types.AssetDependencyType
 		consumer, provider string
@@ -95,11 +95,11 @@ func TestLineage_productAndNone(t *testing.T) {
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("shot/cache"), "cache", true))
 	env.produce("shot/anim", "cache", "cache.abc", "c1")
 
-	if !lineageHas(must(env.Ls(ctx, env.abs("shot/cache")+"@tag=approved")),
+	if !lineageHas(must(env.Ls(ctx, env.abs("shot/cache")+"@tag=approved", types.LsRequest{})),
 		types.AssetDependencyProduct, "shot/anim", "shot/cache") {
 		t.Fatal("cache@tag=approved lineage: expected produced by shot/anim")
 	}
-	if l := must(env.Ls(ctx, env.branchRef("shot/anim"))).Object.Lineage; l != nil {
+	if l := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{})).Object.Lineage; l != nil {
 		t.Fatalf("anim has no producer upstream, expected no lineage, got %+v", l)
 	}
 }
@@ -115,7 +115,7 @@ func TestLineage_crossRepo(t *testing.T) {
 	must(b.Add(ctx, b.abs("shot/prerender"), types.AddRequest{Src: b.fileSrc("src", "p1")}))
 	must(b.SourceAdd(ctx, b.branchRef("shot/prerender"), b.abs("shot/cache")+"@tag=approved", "cache"))
 
-	res := must(b.Ls(ctx, b.branchRef("shot/prerender")))
+	res := must(b.Ls(ctx, b.branchRef("shot/prerender"), types.LsRequest{}))
 	if !lineageHas(res, types.AssetDependencyProduct, "shot/anim", "shot/cache") {
 		t.Fatalf("repo B prerender lineage: expected repo A shot/anim producing cache, got %+v", res.Object.Lineage)
 	}

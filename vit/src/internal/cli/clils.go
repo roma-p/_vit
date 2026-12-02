@@ -30,5 +30,5 @@ func runLs(
 	if path == "" {
 		path = "."
 	}
-	return client.Ls(ctx, path)
+	return client.Ls(ctx, path, types.LsRequest{})
 }

@@ -190,7 +190,7 @@ func TestProductAdd_lsManifestsProduct(t *testing.T) {
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
 
-	res := must(env.Ls(ctx, env.branchRef("shot/anim")))
+	res := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{}))
 	lines := strings.Join(res.ToStringSlice(), "\n")
 	if !strings.Contains(lines, "products:") || !strings.Contains(lines, "render") {
 		t.Fatalf("ls did not manifest the product:\n%s", lines)
@@ -230,7 +230,7 @@ func TestProductAdd_attachCreatesMissingBranch(t *testing.T) {
 
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", false))
 
-	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"))), "wip") {
+	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("render has no 'wip' branch")
 	}
 	env.editFile(filepath.Join(anim, "render", "out.exr"), "frame1")
@@ -245,7 +245,7 @@ func TestProductAdd_createMissingBranchOnExistingTarget(t *testing.T) {
 
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", true))
 
-	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"))), "wip") {
+	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("render has no 'wip' branch")
 	}
 	wipWs := filepath.Join(env.abs("render/beauty"), "branches", "branch-wip")
@@ -264,7 +264,7 @@ func TestProductAdd_createNewTargetWithBranch(t *testing.T) {
 
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", true))
 
-	render := must(env.Ls(ctx, env.abs("render/beauty")))
+	render := must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{}))
 	if !hasBranch(render, types.DefaultBranchName) || !hasBranch(render, "wip") {
 		t.Fatalf("new target should have base and wip, got %v", render.Branches)
 	}
@@ -282,8 +282,8 @@ func TestProductAdd_aRelativeTargetIsReadFromTheCurrentDirectory(t *testing.T) {
 
 	must(env.ProductAdd(ctx, "anim@branch=base", "render/beauty", "render", true))
 
-	must(env.Ls(ctx, env.abs("shot/render/beauty")+"@branch=base"))
-	if _, err := env.Ls(ctx, env.abs("render/beauty")+"@branch=base"); err == nil {
+	must(env.Ls(ctx, env.abs("shot/render/beauty")+"@branch=base", types.LsRequest{}))
+	if _, err := env.Ls(ctx, env.abs("render/beauty")+"@branch=base", types.LsRequest{}); err == nil {
 		t.Fatal("the target was made at the repo root")
 	}
 }
@@ -297,7 +297,7 @@ func TestProductAdd_aPathStartingWithColonSlashIsReadFromTheRepoRoot(t *testing.
 
 	must(env.ProductAdd(ctx, ":/shot/anim@branch=base", ":/render/beauty", "render", true))
 
-	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base"))
+	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base", types.LsRequest{}))
 }
 
 // product add returns the path the origin writes the product into.

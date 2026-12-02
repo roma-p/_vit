@@ -108,7 +108,7 @@ func TestBranch_reportsAllExistingNames(t *testing.T) {
 			t.Fatalf("error should list existing branch %q: %v", name, err)
 		}
 	}
-	if hasBranch(must(env.Ls(ctx, env.abs("chars/hero"))), "fresh") {
+	if hasBranch(must(env.Ls(ctx, env.abs("chars/hero"), types.LsRequest{})), "fresh") {
 		t.Fatal("fresh was created although the request failed")
 	}
 }
@@ -136,7 +136,7 @@ func TestBranch_oneExistingNameFailsAll(t *testing.T) {
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), types.BranchRequest{Names: []string{"lookdev", "wip"}})
 	assertErrCode(t, err, types.ErrAssetObjectAlreadyExists)
-	if hasBranch(must(env.Ls(ctx, env.abs("chars/hero"))), "lookdev") {
+	if hasBranch(must(env.Ls(ctx, env.abs("chars/hero"), types.LsRequest{})), "lookdev") {
 		t.Fatal("lookdev was created although the request failed")
 	}
 }

@@ -91,7 +91,7 @@ func TestProductAdd_crossRepoReadBack(t *testing.T) {
 	// then ls the origin. The rebuild walks the product edge and must read the
 	// target asset out of repo B (resolving B's path from the registry).
 	a.dropDepGraphCache(t)
-	if _, err := a.Ls(ctx, a.branchRef("shot/anim")); err != nil {
+	if _, err := a.Ls(ctx, a.branchRef("shot/anim"), types.LsRequest{}); err != nil {
 		t.Fatalf("ls after cold cache failed to resolve cross-repo product: %v", err)
 	}
 }
@@ -127,7 +127,7 @@ func TestProductAdd_crossRepoCreateMissingBranch(t *testing.T) {
 
 	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty")+"@branch=wip", "render", true))
 
-	if !hasBranch(must(b.Ls(ctx, b.abs("render/beauty"))), "wip") {
+	if !hasBranch(must(b.Ls(ctx, b.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("repo B render has no 'wip' branch")
 	}
 	wipWs := filepath.Join(b.abs("render/beauty"), "branches", "branch-wip")
@@ -155,7 +155,7 @@ func TestSnapshotCascade_crossRepo(t *testing.T) {
 
 	snap := must(a.Snapshot(ctx, a.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})).String
 
-	e := productEdge(must(a.Ls(ctx, snap)), "render")
+	e := productEdge(must(a.Ls(ctx, snap, types.LsRequest{})), "render")
 	if e == nil || e.Provider == nil || e.Provider.RefType != types.RefTypeCommit {
 		t.Fatalf("expected render produced (provider=commit), got %+v", e)
 	}
@@ -174,10 +174,10 @@ func TestTagCascade_crossRepo(t *testing.T) {
 
 	must(a.Tag(ctx, a.branchRef("shot/anim"), types.TagRequest{Family: "approved", Message: "approve v2"}))
 
-	if tagLatest(must(b.Ls(ctx, b.abs("render/beauty"))), "approved") == "" {
+	if tagLatest(must(b.Ls(ctx, b.abs("render/beauty"), types.LsRequest{})), "approved") == "" {
 		t.Fatal("repo B render was not tagged 'approved'")
 	}
-	if must(b.Ls(ctx, b.abs("render/beauty")+"@tag=approved")).Object == nil {
+	if must(b.Ls(ctx, b.abs("render/beauty")+"@tag=approved", types.LsRequest{})).Object == nil {
 		t.Fatal("repo B render@tag=approved did not resolve to an object")
 	}
 }
@@ -194,7 +194,7 @@ func TestBranchMirror_crossRepo(t *testing.T) {
 
 	must(a.Branch(ctx, a.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}}))
 
-	if !hasBranch(must(b.Ls(ctx, b.abs("render/beauty"))), "wip") {
+	if !hasBranch(must(b.Ls(ctx, b.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("repo B render has no 'wip' branch")
 	}
 	bWip := filepath.Join(b.abs("render/beauty"), "branches", "branch-wip")
@@ -202,7 +202,7 @@ func TestBranchMirror_crossRepo(t *testing.T) {
 		t.Fatalf("repo B render@wip should start empty: %v %v", entries, err)
 	}
 
-	e := productEdge(must(a.Ls(ctx, a.abs("shot/anim")+"@branch=wip")), "render")
+	e := productEdge(must(a.Ls(ctx, a.abs("shot/anim")+"@branch=wip", types.LsRequest{})), "render")
 	if e == nil || e.RefSpec == nil || e.RefSpec.RepoUID != b.repoUID(t) ||
 		e.RefSpec.AssetPath != "render/beauty" || e.RefSpec.BranchName != "wip" {
 		t.Fatalf("origin@wip edge not re-pointed to repo B render@wip: %+v", e)
