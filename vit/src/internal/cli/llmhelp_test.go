@@ -170,3 +170,18 @@ func TestTheSkillIsTheGuideWithItsHeader(t *testing.T) {
 		t.Fatal("AGENTS.md is not the guide")
 	}
 }
+
+// Every JSON key an agent reads is snake_case.
+func TestResultKeysAreSnakeCase(t *testing.T) {
+	schema, err := rootCmd.BuildSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for typ, fields := range schema.Types {
+		for key := range fields {
+			if key != strings.ToLower(key) {
+				t.Errorf("%s.%s is not snake_case", typ, key)
+			}
+		}
+	}
+}

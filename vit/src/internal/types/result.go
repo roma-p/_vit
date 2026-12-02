@@ -361,8 +361,8 @@ func (c *StatusResult) ToStringSlice() []string {
 // Source Update Result ------------------------------------------------------
 
 type SourcePullResult struct {
-	Consumer *Ref
-	Updates  []SourceUpdate
+	Consumer *Ref           `json:"consumer"`
+	Updates  []SourceUpdate `json:"updates"`
 }
 
 func (r *SourcePullResult) ToStringSlice() []string {
@@ -383,8 +383,8 @@ func (r *SourcePullResult) ToStringSlice() []string {
 }
 
 type SourcePushResult struct {
-	Producer  *Ref
-	Consumers []SourcePullResult
+	Producer  *Ref               `json:"producer"`
+	Consumers []SourcePullResult `json:"consumers"`
 }
 
 func (r *SourcePushResult) ToStringSlice() []string {
