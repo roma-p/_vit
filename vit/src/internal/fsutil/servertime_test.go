@@ -155,3 +155,33 @@ func TestNowOnProbesOncePerFilesystem(t *testing.T) {
 		t.Fatalf("probes = %d, want %d", probes, want)
 	}
 }
+
+// NowAt follows the clock of the server holding dir once a write there gave its offset, without a probe.
+func TestNowAtFollowsTheServerClockSeenOnAWrite(t *testing.T) {
+	serverOffsets.Clear()
+	t.Cleanup(serverOffsets.Clear)
+	probeServerTime = func(string) (time.Time, error) { return time.Time{}, errors.New("no probe expected") }
+	t.Cleanup(func() { probeServerTime = probeServerTimeDefault })
+
+	dir := t.TempDir()
+	written := filepath.Join(dir, "tid")
+	if err := os.WriteFile(written, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	behind := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(written, behind, behind); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := deviceOf(info); !ok {
+		t.Skip("no device id on this platform: NowAt probes instead")
+	}
+	ServerTimeOf(info)
+
+	if skew := time.Until(NowAt(dir)); skew > -59*time.Minute || skew < -61*time.Minute {
+		t.Fatalf("NowAt is %s from the local clock, want ~-1h", skew)
+	}
+}

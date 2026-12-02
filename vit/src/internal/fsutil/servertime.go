@@ -23,9 +23,14 @@ func probeServerTimeDefault(dir string) (time.Time, error) {
 	return info.ModTime(), nil
 }
 
-// NowAt returns the clock of the server holding dir: probed once per process and directory, then the
-// local clock plus that offset.
+// NowAt returns the clock of the server holding dir: probed once per process and filesystem (per
+// directory where the filesystem cannot be told), then the local clock plus that offset.
 func NowAt(dir string) time.Time {
+	if info, err := os.Lstat(dir); err == nil {
+		if dev, ok := deviceOf(info); ok {
+			return nowKeyed(dir, dev)
+		}
+	}
 	return nowKeyed(dir, dir)
 }
 
