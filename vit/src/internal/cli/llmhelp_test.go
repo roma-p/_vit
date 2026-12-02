@@ -151,3 +151,22 @@ func TestLLMHelpHoldsTheGuideAndEveryCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSkillIsTheGuideWithItsHeader(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "vit")
+	if _, err := writeSkill(dir); err != nil {
+		t.Fatal(err)
+	}
+	help, err := llmHelp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, _ := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	agents, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if string(skill) != skillFrontMatter+help || !strings.HasPrefix(string(skill), "---\nname: vit\n") {
+		t.Fatal("SKILL.md is not the guide under its header")
+	}
+	if string(agents) != help {
+		t.Fatal("AGENTS.md is not the guide")
+	}
+}

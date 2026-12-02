@@ -24,3 +24,11 @@ func runGenPy(ctx context.Context, client *vit.Client, argParser *clicore.CmdPar
 func runDevSchema(ctx context.Context, client *vit.Client, argParser *clicore.CmdParser) (types.Result, error) {
 	return rootCmd.BuildSchema()
 }
+
+func runGenSkill(ctx context.Context, client *vit.Client, argParser *clicore.CmdParser) (types.Result, error) {
+	written, err := writeSkill(argParser.GetArg("output"))
+	if err != nil {
+		return nil, err
+	}
+	return &types.StringListResult{StringList: written}, nil
+}

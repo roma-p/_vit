@@ -3,7 +3,12 @@ package cli
 import (
 	_ "embed"
 	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"strings"
+
+	"vit/internal/fsutil"
 )
 
 //go:embed llmhelp.md
@@ -45,4 +50,34 @@ func llmHelp() (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+const skillFrontMatter = `---
+name: vit
+description: How to use vit, the versioning tool of this production (assets, branches, snapshots, tags, sources, products, attributes, meta). Read it before running vit commands or explaining vit to someone.
+---
+
+`
+
+// writeSkill writes the guide as a skill (SKILL.md) and as AGENTS.md into dir.
+func writeSkill(dir string) ([]string, error) {
+	help, err := llmHelp()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	files := map[string]string{
+		fsutil.PathOS(dir, "SKILL.md"):  skillFrontMatter + help,
+		fsutil.PathOS(dir, "AGENTS.md"): help,
+	}
+	var written []string
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if err := os.WriteFile(path, []byte(files[path]), 0o644); err != nil {
+			return nil, err
+		}
+		written = append(written, path)
+	}
+	return written, nil
 }

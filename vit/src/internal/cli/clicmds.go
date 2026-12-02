@@ -188,6 +188,13 @@ var cmdDefinition = clicore.CmdTree{
 					ArgParser:   clicore.NewArgParser("genpy", []string{"output"}, []string{}),
 					NoAPI:       true, // Don't include this command in generated APIs
 				},
+				"gen-skill": {
+					Name:        "GenSkill",
+					Description: "Write the agent guide (vit --help-llm) as SKILL.md and AGENTS.md into a directory",
+					Run:         runGenSkill,
+					ArgParser:   clicore.NewArgParser("gen-skill", []string{"output"}, []string{}),
+					NoAPI:       true,
+				},
 				"schema": {
 					Name:        "Schema",
 					Description: "Describe every command and its result as JSON, for programs driving vit",
