@@ -20,3 +20,7 @@ func runGenPy(ctx context.Context, client *vit.Client, argParser *clicore.CmdPar
 	}
 	return &types.EmptyResult{}, nil
 }
+
+func runDevSchema(ctx context.Context, client *vit.Client, argParser *clicore.CmdParser) (types.Result, error) {
+	return rootCmd.BuildSchema()
+}

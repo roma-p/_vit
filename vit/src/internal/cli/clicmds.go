@@ -188,6 +188,13 @@ var cmdDefinition = clicore.CmdTree{
 					ArgParser:   clicore.NewArgParser("genpy", []string{"output"}, []string{}),
 					NoAPI:       true, // Don't include this command in generated APIs
 				},
+				"schema": {
+					Name:        "Schema",
+					Description: "Describe every command and its result as JSON, for programs driving vit",
+					Run:         runDevSchema,
+					ArgParser:   clicore.NewArgParser("schema", []string{}, []string{}),
+					NoAPI:       true,
+				},
 				"genrust": {
 					Name:        "GenRust",
 					Description: "Generate Rust API client",
