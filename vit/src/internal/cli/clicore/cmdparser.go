@@ -48,6 +48,7 @@ func (a *CmdParser) AddFlag(name string, value bool, usage string) error {
 	}
 	a.flagDefs[name] = flagDef{flagType: "bool", defaultVal: value, usage: usage}
 	a.FlagArgs[name] = a.FlagSet.Bool(name, value, usage)
+	a.buildUsage()
 	return nil
 }
 
@@ -57,6 +58,7 @@ func (a *CmdParser) AddArgString(name string, value string, usage string) error 
 	}
 	a.flagDefs[name] = flagDef{flagType: "string", defaultVal: value, usage: usage}
 	a.FlagArgs[name] = a.FlagSet.String(name, value, usage)
+	a.buildUsage()
 	return nil
 }
 
@@ -66,6 +68,7 @@ func (a *CmdParser) AddArgCommaString(name string, usage string) error {
 	}
 	a.flagDefs[name] = flagDef{flagType: "commastring", defaultVal: "", usage: usage}
 	a.FlagArgs[name] = a.FlagSet.String(name, "", usage)
+	a.buildUsage()
 	return nil
 }
 
@@ -88,6 +91,7 @@ func (a *CmdParser) AddVariadic(name string, usage string) error {
 		name:  name,
 		usage: usage,
 	}
+	a.buildUsage()
 	return nil
 }
 

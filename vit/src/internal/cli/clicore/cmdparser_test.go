@@ -112,3 +112,17 @@ func TestParseCommaString(t *testing.T) {
 	testutils.AssertEqual(t, strings.Join(parseCommaString(" a, ,b ,"), "|"), "a|b")
 	testutils.AssertEqual(t, len(parseCommaString("")), 0)
 }
+
+func TestUsageListsTheFlagsAndArgumentsAddedAfterTheParser(t *testing.T) {
+	p := NewArgParser("source pull", []string{"path"}, nil)
+	_ = p.AddVariadic("sources", "names of the sources")
+	_ = p.AddFlag("all", false, "pull all sources")
+	_ = p.AddArgCommaString("fetch", "keys to fetch")
+
+	usage := strings.Join(p.Usage, "\n")
+	for _, want := range []string{"<sources> ...", "-all", "pull all sources", "-fetch"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage lacks %q:\n%s", want, usage)
+		}
+	}
+}
