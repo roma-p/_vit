@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"vit/internal/fsutil"
 	"vit/internal/types"
@@ -48,19 +49,29 @@ func PresentBranch(
 func PresentCommit(
 	ctx context.Context,
 	pool *fsutil.JSONHandlerPool,
-	ref *types.Ref,
-	srcBranchName, user, commitDate string,
 	p Presenter,
-	rootContentNode *types.ContentNode,
-	sourceGraph *types.DepGraph,
+	r PresentCommitRequest,
 ) (string, error) {
+	ret, err := PresentCommitFiles(ctx, p, r)
+	if err != nil {
+		return "", err
+	}
+	if err := WritePointer(ctx, pool, r.Ref, ret); err != nil {
+		return "", err
+	}
+	return ret, nil
+}
+
+// PresentCommitFiles presents a commit on the workspace
+func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest) (string, error) {
+	ref := r.Ref
 	ref.AssertTypeOfRef(types.RefTypeCommit)
 	ret := fsutil.PathOS(
 		ref.RepoPath,
-		genWorkspacePathForCommit(ref.AssetPath, commitDate, srcBranchName, user, ref.CommitID))
+		genWorkspacePathForCommit(ref.AssetPath, types.FormatTimestampLocal(r.Date), r.BranchName, r.User, ref.CommitID))
 	if err := presentFromContentNode(
 		ctx,
-		rootContentNode,
+		r.Content,
 		ref.RepoPath,
 		ret,
 		true,
@@ -72,8 +83,8 @@ func PresentCommit(
 		)
 	}
 
-	if sourceGraph != nil {
-		if err := aliasSources(ctx, ret, sourceGraph, ref, p); err != nil {
+	if r.Sources != nil {
+		if err := aliasSources(ctx, ret, r.Sources, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present commit sources: %s", ref.AssetPath),
@@ -86,10 +97,20 @@ func PresentCommit(
 			fmt.Sprintf("failed to seal commit presentation: %s", ref.AssetPath),
 		)
 	}
-	if err := writePointer(ctx, pool, ref.RepoPath, ret, ref); err != nil {
-		return "", err
-	}
 	return ret, nil
+}
+
+type PresentCommitRequest struct {
+	Ref        *types.Ref // the commit to present
+	BranchName string     // the branch it was made from
+	User       string     // author
+	Date       time.Time
+	Content    *types.ContentNode
+	Sources    *types.DepGraph
+}
+
+func WritePointer(ctx context.Context, pool *fsutil.JSONHandlerPool, ref *types.Ref, wsPath string) error {
+	return writePointer(ctx, pool, ref.RepoPath, wsPath, ref)
 }
 
 func PresentTag(

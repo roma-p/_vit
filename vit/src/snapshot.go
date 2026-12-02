@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"vit/internal/fsutil"
 
 	"vit/internal/blob"
 	"vit/internal/db"
@@ -283,35 +285,57 @@ func (o *operationCommit) Finish(
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
-	for _, pc := range o.productCommits {
-		pc.Finish(ctx, opctx, dbClient, logger, p)
+	commits := append(slices.Clone(o.productCommits), o)
+	refs := make([]*types.Ref, len(commits))
+	graphs := make([]*types.DepGraph, len(commits))
+	for i, c := range commits {
+		refs[i], graphs[i] = c.updateDepGraph(ctx, opctx, dbClient, logger)
 	}
 
-	commitRef := types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID)
+	paths := make([]string, len(commits))
+	_ = fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(commits)), func(i int) error {
+		var err error
+		paths[i], err = workspace.PresentCommitFiles(ctx, p, workspace.PresentCommitRequest{
+			Ref:        refs[i],
+			BranchName: commits[i].Ref.BranchName,
+			User:       opctx.User,
+			Date:       opctx.TimeStamp,
+			Content:    commits[i].contentNode,
+			Sources:    graphs[i],
+		})
+		if err != nil {
+			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
+		}
+		return nil
+	})
 
+	for i, c := range commits {
+		if paths[i] == "" {
+			continue
+		}
+		if err := workspace.WritePointer(ctx, opctx.JSONPool, refs[i], paths[i]); err != nil {
+			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
+			continue
+		}
+		c.CommitPath = paths[i]
+	}
+}
+
+func (o *operationCommit) updateDepGraph(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *db.Client,
+	logger *slog.Logger,
+) (*types.Ref, *types.DepGraph) {
+	commitRef := types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID)
 	if err := db.UpdateDepGraphForCommit(ctx, opctx, dbClient, commitRef, o.Ref); err != nil {
 		logger.Log(ctx, slog.LevelError, "commit: dep graph update failed", "err", err)
 	}
-
 	g, err := db.GetDependencies(ctx, opctx, dbClient, commitRef)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "commit: dep graph read failed", "err", err)
 	}
-
-	o.CommitPath, err = workspace.PresentCommit(
-		ctx,
-		opctx.JSONPool,
-		commitRef,
-		o.Ref.BranchName,
-		opctx.User,
-		types.FormatTimestampLocal(opctx.TimeStamp),
-		p,
-		o.contentNode,
-		g,
-	)
-	if err != nil {
-		logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
-	}
+	return commitRef, g
 }
 
 func (o *operationCommit) HistorySummary() string {

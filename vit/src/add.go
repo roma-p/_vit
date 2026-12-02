@@ -284,17 +284,13 @@ func (o *operationAdd) Finish(
 		}
 	}
 
-	if _, err := workspace.PresentCommit(
-		ctx,
-		opctx.JSONPool,
-		types.NewRefCommit(o.RepoRef, o.AssetPath, o.firstCommitID),
-		types.DefaultBranchName,
-		opctx.User,
-		types.FormatTimestampLocal(opctx.TimeStamp),
-		p,
-		o.contentNode,
-		nil,
-	); err != nil {
+	if _, err := workspace.PresentCommit(ctx, opctx.JSONPool, p, workspace.PresentCommitRequest{
+		Ref:        types.NewRefCommit(o.RepoRef, o.AssetPath, o.firstCommitID),
+		BranchName: types.DefaultBranchName,
+		User:       opctx.User,
+		Date:       opctx.TimeStamp,
+		Content:    o.contentNode,
+	}); err != nil {
 		logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
 	}
 }
