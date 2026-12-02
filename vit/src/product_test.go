@@ -299,3 +299,14 @@ func TestProductAdd_aPathStartingWithColonSlashIsReadFromTheRepoRoot(t *testing.
 
 	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base"))
 }
+
+// product add returns the path the origin writes the product into.
+func TestProductAdd_returnsThePathOfTheProductInTheOrigin(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "v1")}))
+
+	path := must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true)).String
+
+	testutils.AssertEqual(t, path, filepath.Join(env.baseWs("shot/anim"), "render"))
+	env.editFile(filepath.Join(path, "out.exr"), "frame1")
+}
