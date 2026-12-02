@@ -26,6 +26,7 @@ const (
 	jsonStdErrStandard   jsonStdErrType = "standard"
 	jsonStdErrInternal   jsonStdErrType = "internal"
 	jsonStdErrUnexpected jsonStdErrType = "unexpected"
+	jsonStdErrUsage      jsonStdErrType = "usage"
 )
 
 type jsonStdErr struct {

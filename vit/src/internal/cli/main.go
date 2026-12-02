@@ -2,11 +2,10 @@ package cli
 
 import (
 	"context"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"vit"
@@ -50,7 +49,7 @@ func Main() int {
 	})
 
 	if usageErr != nil {
-		return handleCmdError(output, usageErr)
+		return handleCmdError(buildMinimalOutput(), usageErr)
 	}
 
 	client, err := vit.NewClient(ctx, output.Logger, output)
@@ -72,9 +71,9 @@ func Main() int {
 }
 
 func handleCmdFoundButNoArgs(findRet *clicore.FindCmdResult) int {
-	output := buildMinimalOutput()
-	output.HumanReadableToStd(findRet.CmdParser.Usage, true)
-	return clicore.ExitUsageError
+	return buildMinimalOutput().ProcessUsageError(
+		usageNoArgs, findRet.CmdParser.Usage, "command", findRet.CmdName,
+	)
 }
 
 func handleCmdFoundAndHelpAsked(findRet *clicore.FindCmdResult) int {
@@ -84,9 +83,9 @@ func handleCmdFoundAndHelpAsked(findRet *clicore.FindCmdResult) int {
 }
 
 func handleOnBranchButNoArgs(findRet *clicore.FindCmdResult) int {
-	output := buildMinimalOutput()
-	output.HumanReadableToStd(findRet.Usage, true)
-	return clicore.ExitUsageError
+	return buildMinimalOutput().ProcessUsageError(
+		usageNoSubcommand, findRet.Usage, "command", findRet.CmdName,
+	)
 }
 
 func handleOnBranchAndHelpAsked(findRet *clicore.FindCmdResult) int {
@@ -97,36 +96,45 @@ func handleOnBranchAndHelpAsked(findRet *clicore.FindCmdResult) int {
 
 func handleCmdNotFound(findRet *clicore.FindCmdResult) int {
 	output := buildMinimalOutput()
-	stderr := []string{fmt.Sprintf("unknown command: %s", findRet.CmdName)}
-	stderr = append(stderr, findRet.Usage...)
-	output.HumanReadableToStd(stderr, true)
 	output.Logger.Error("invalid command", "command", findRet.CmdName)
-	return clicore.ExitUsageError
+	message := append([]string{fmt.Sprintf("unknown command: %s", findRet.CmdName)}, findRet.Usage...)
+	return output.ProcessUsageError(usageUnknownCommand, message, "command", findRet.CmdName)
 }
 
 func handleCmdError(output *clicore.Output, err *clicore.UsageError) int {
-	output.HumanReadableToStd([]string{err.Message}, true)
 	output.Logger.Error(
 		"invalid command",
 		"command", err.Command,
 		"errorType", err.ErrorType,
 	)
-	return clicore.ExitUsageError
+	return output.ProcessUsageError(string(err.ErrorType), []string{err.Message}, "command", err.Command)
 }
 
 func buildMinimalOutput() *clicore.Output {
 	// minimal output use to capture basic flagset
 	// to try to catch stderr/out/log related flags in case of error.
-	tmpFS := flag.NewFlagSet("tmp", flag.ContinueOnError)
-	tmpFS.SetOutput(io.Discard)
-
-	json := tmpFS.Bool("json", false, "")
-	debug := tmpFS.Bool("debug", false, "")
-	verbose := tmpFS.Bool("v", false, "")
-
 	return clicore.NewOutput(clicore.OutputOpt{
-		JSON:    *json,
-		Debug:   *debug,
-		Verbose: *verbose,
+		JSON:    hasFlag(os.Args[1:], "json"),
+		Debug:   hasFlag(os.Args[1:], "debug"),
+		Verbose: hasFlag(os.Args[1:], "v"),
 	})
+}
+
+const (
+	usageNoArgs         = "NoArgs"
+	usageNoSubcommand   = "NoSubcommand"
+	usageUnknownCommand = "UnknownCommand"
+)
+
+func hasFlag(args []string, name string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		switch strings.TrimLeft(a, "-") {
+		case name, name + "=true":
+			return strings.HasPrefix(a, "-")
+		}
+	}
+	return false
 }

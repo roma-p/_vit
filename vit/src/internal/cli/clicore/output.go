@@ -201,6 +201,21 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+func (o *Output) ProcessUsageError(name string, message []string, extra ...any) int {
+	if o.Option.JSON {
+		o.jsonToStd(
+			jsonStdout{
+				Type:  jsonStdoutTypeError,
+				Error: &jsonStdErr{Type: jsonStdErrUsage, Name: name, Message: message, Extra: extra},
+			},
+			false,
+		)
+	} else {
+		o.HumanReadableToStd(message, true)
+	}
+	return ExitUsageError
+}
+
 func (o *Output) processError(err error) int {
 	o.logError(err)
 	if o.Option.JSON {
