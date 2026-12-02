@@ -116,3 +116,16 @@ func TestAddParsesItsMeta(t *testing.T) {
 		t.Fatalf("got %v (%v)", got, err)
 	}
 }
+
+func TestParseLineageTakesANumberOrAll(t *testing.T) {
+	for in, want := range map[string]int{"": 0, "1": 1, "3": 3, "all": -1} {
+		if got, err := parseLineage(in); err != nil || got != want {
+			t.Errorf("%q: got %d (%v), want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"0", "-1", "two"} {
+		if _, err := parseLineage(in); err == nil {
+			t.Errorf("%q: want an error", in)
+		}
+	}
+}

@@ -62,7 +62,7 @@ func TestLineage_transitiveThroughProducers(t *testing.T) {
 	must(env.Add(ctx, env.abs("shot/prerender"), types.AddRequest{Src: env.fileSrc("src", "p1")}))
 	must(env.SourceAdd(ctx, env.branchRef("shot/prerender"), env.abs("shot/cache")+"@tag=approved", "cache"))
 
-	res := must(env.Ls(ctx, env.branchRef("shot/prerender"), types.LsRequest{}))
+	res := must(env.Ls(ctx, env.branchRef("shot/prerender"), types.LsRequest{Lineage: -1}))
 	for _, c := range []struct {
 		t                  types.AssetDependencyType
 		consumer, provider string
@@ -95,11 +95,11 @@ func TestLineage_productAndNone(t *testing.T) {
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("shot/cache"), "cache", true))
 	env.produce("shot/anim", "cache", "cache.abc", "c1")
 
-	if !lineageHas(must(env.Ls(ctx, env.abs("shot/cache")+"@tag=approved", types.LsRequest{})),
+	if !lineageHas(must(env.Ls(ctx, env.abs("shot/cache")+"@tag=approved", types.LsRequest{Lineage: -1})),
 		types.AssetDependencyProduct, "shot/anim", "shot/cache") {
 		t.Fatal("cache@tag=approved lineage: expected produced by shot/anim")
 	}
-	if l := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{})).Object.Lineage; l != nil {
+	if l := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{Lineage: -1})).Object.Lineage; l != nil {
 		t.Fatalf("anim has no producer upstream, expected no lineage, got %+v", l)
 	}
 }
@@ -115,7 +115,7 @@ func TestLineage_crossRepo(t *testing.T) {
 	must(b.Add(ctx, b.abs("shot/prerender"), types.AddRequest{Src: b.fileSrc("src", "p1")}))
 	must(b.SourceAdd(ctx, b.branchRef("shot/prerender"), b.abs("shot/cache")+"@tag=approved", "cache"))
 
-	res := must(b.Ls(ctx, b.branchRef("shot/prerender"), types.LsRequest{}))
+	res := must(b.Ls(ctx, b.branchRef("shot/prerender"), types.LsRequest{Lineage: -1}))
 	if !lineageHas(res, types.AssetDependencyProduct, "shot/anim", "shot/cache") {
 		t.Fatalf("repo B prerender lineage: expected repo A shot/anim producing cache, got %+v", res.Object.Lineage)
 	}
@@ -123,5 +123,36 @@ func TestLineage_crossRepo(t *testing.T) {
 		if e.Consumer.AssetPath == "shot/anim" && e.Consumer.RepoUID != a.repoUID(t) {
 			t.Fatalf("producer should be in repo A %q, got %q", a.repoUID(t), e.Consumer.RepoUID)
 		}
+	}
+}
+
+// ls shows no lineage unless asked; asked with a depth, it stops after that many
+// generations of producers.
+func TestLineage_onDemandAndBoundedInGenerations(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("asset/mod"), types.AddRequest{Src: env.fileSrc("src", "m1")}))
+	must(env.ProductAdd(ctx, env.branchRef("asset/mod"), env.abs("asset/geo"), "geo", true))
+	env.produce("asset/mod", "geo", "geo.abc", "g1")
+	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "a1")}))
+	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("asset/geo")+"@tag=approved", "geo"))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("shot/cache"), "cache", true))
+	env.produce("shot/anim", "cache", "cache.abc", "c1")
+	must(env.Add(ctx, env.abs("shot/prerender"), types.AddRequest{Src: env.fileSrc("src", "p1")}))
+	must(env.SourceAdd(ctx, env.branchRef("shot/prerender"), env.abs("shot/cache")+"@tag=approved", "cache"))
+	ref := env.branchRef("shot/prerender")
+
+	if l := must(env.Ls(ctx, ref, types.LsRequest{})).Object.Lineage; l != nil {
+		t.Fatalf("lineage given without being asked: %+v", l)
+	}
+	one := must(env.Ls(ctx, ref, types.LsRequest{Lineage: 1}))
+	if !lineageHas(one, types.AssetDependencyProduct, "shot/anim", "shot/cache") ||
+		!lineageHas(one, types.AssetDependencySource, "shot/anim", "asset/geo") {
+		t.Fatalf("depth 1: the producer and its sources expected, got %+v", one.Object.Lineage)
+	}
+	if lineageHas(one, types.AssetDependencyProduct, "asset/mod", "asset/geo") {
+		t.Fatal("depth 1: the producer of the producer's source is a second generation")
+	}
+	if !lineageHas(must(env.Ls(ctx, ref, types.LsRequest{Lineage: 2})), types.AssetDependencyProduct, "asset/mod", "asset/geo") {
+		t.Fatal("depth 2: the second generation expected")
 	}
 }

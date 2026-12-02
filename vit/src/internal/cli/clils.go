@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 
 	"vit"
 	"vit/internal/cli/clicore"
@@ -11,6 +13,7 @@ import (
 func buildLsArgParser() *clicore.CmdParser {
 	ret := clicore.NewArgParser("ls", []string{}, []string{"path"})
 	_ = ret.AddFlag("f", false, "fuzzy-pick the target with fzf")
+	_ = ret.AddArgString("lineage", "", "an object's provenance: generations of producers to walk up, a number or all")
 	return ret
 }
 
@@ -30,5 +33,23 @@ func runLs(
 	if path == "" {
 		path = "."
 	}
-	return client.Ls(ctx, path, types.LsRequest{})
+	lineage, err := parseLineage(*argParser.GetFlag("lineage").(*string))
+	if err != nil {
+		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
+	}
+	return client.Ls(ctx, path, types.LsRequest{Lineage: lineage})
+}
+
+func parseLineage(v string) (int, error) {
+	switch v {
+	case "":
+		return 0, nil
+	case "all":
+		return -1, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("--lineage takes a number of generations (1 or more) or all, got %q", v)
+	}
+	return n, nil
 }

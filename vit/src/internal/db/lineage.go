@@ -21,21 +21,22 @@ func GetLineage(
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	ref *types.Ref,
+	depth int,
 ) (*types.DepGraph, error) {
 	fwd, err := GetDependencies(ctx, opctx, dbClient, ref)
 	if err != nil {
 		return nil, err
 	}
 	w := &lineageWalker{ctx: ctx, opctx: opctx, dbClient: dbClient,
-		g: types.NewDepGraph(), done: map[string]bool{}}
+		g: types.NewDepGraph(), done: map[string]int{}, depth: depth}
 	// the source closure is already in the forward graph: only its producers are
 	// lineage. Marked done so an ancestry walk reaching it does not re-expand it.
 	closure := fwd.SourceClosure(ref)
 	for _, n := range closure {
-		w.done[usedByKey(n)] = true
+		w.done[usedByKey(n)] = 0
 	}
 	for _, n := range closure {
-		if err := w.addProducers(w.withRepoPath(n)); err != nil {
+		if err := w.addProducers(w.withRepoPath(n), 1); err != nil {
 			return nil, err
 		}
 	}
@@ -49,11 +50,15 @@ type lineageWalker struct {
 	opctx    *opcontext.OperationContext
 	dbClient *Client
 	g        *types.DepGraph
-	done     map[string]bool // objects already expanded (also guards cycles)
+	done     map[string]int // objects already expanded, at their shallowest generation (also guards cycles)
+	depth    int            // generations of producers to walk up, <= 0 for all
 }
 
-// addProducers links obj to each of its producers and walks them as ancestry.
-func (w *lineageWalker) addProducers(obj *types.Ref) error {
+// addProducers links obj to each of its producers, generation gen, and walks them as ancestry.
+func (w *lineageWalker) addProducers(obj *types.Ref, gen int) error {
+	if w.depth > 0 && gen > w.depth {
+		return nil
+	}
 	entries, err := producerEntries(w.ctx, w.opctx, w.dbClient, obj)
 	if err != nil {
 		return err
@@ -75,7 +80,7 @@ func (w *lineageWalker) addProducers(obj *types.Ref) error {
 			Name:     e.Name,
 			Type:     types.AssetDependencyProduct,
 		})
-		if err := w.walkAncestor(e.Peer); err != nil {
+		if err := w.walkAncestor(e.Peer, gen); err != nil {
 			return err
 		}
 	}
@@ -84,11 +89,11 @@ func (w *lineageWalker) addProducers(obj *types.Ref) error {
 
 // walkAncestor expands a producer (or one of its sources): its sources, then its
 // own producers.
-func (w *lineageWalker) walkAncestor(obj *types.Ref) error {
-	if w.done[usedByKey(obj)] {
+func (w *lineageWalker) walkAncestor(obj *types.Ref, gen int) error {
+	if seen, ok := w.done[usedByKey(obj)]; ok && seen <= gen {
 		return nil
 	}
-	w.done[usedByKey(obj)] = true
+	w.done[usedByKey(obj)] = gen
 
 	if err := w.addNode(obj); err != nil {
 		return err
@@ -113,11 +118,11 @@ func (w *lineageWalker) walkAncestor(obj *types.Ref) error {
 			Name:     name,
 			Type:     types.AssetDependencySource,
 		})
-		if err := w.walkAncestor(child); err != nil {
+		if err := w.walkAncestor(child, gen); err != nil {
 			return err
 		}
 	}
-	return w.addProducers(obj)
+	return w.addProducers(obj, gen+1)
 }
 
 func (w *lineageWalker) addNode(obj *types.Ref) error {

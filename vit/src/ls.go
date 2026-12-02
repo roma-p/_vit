@@ -23,7 +23,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("Ls", "path", path)
+	c.logger.Info("Ls", "path", path, "lineage", req.Lineage)
 
 	var out *types.LsResult
 	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
@@ -34,7 +34,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 		defer dbClient.Close()
 
 		if strings.Contains(p, "@") {
-			out, err = lsObject(ctx, opctx, dbClient, p)
+			out, err = lsObject(ctx, opctx, dbClient, p, req.Lineage)
 			return err
 		}
 
@@ -58,7 +58,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 				return nil
 			}
 		}
-		out, err = lsObject(ctx, opctx, dbClient, p)
+		out, err = lsObject(ctx, opctx, dbClient, p, req.Lineage)
 		return err
 	})
 	if err != nil {
@@ -133,6 +133,7 @@ func lsObject(
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 	pathOrRef string,
+	lineageDepth int,
 ) (*types.LsResult, error) {
 	ref, err := workspace.ResolveRefFromPath(ctx, opctx, pathOrRef)
 	if err != nil {
@@ -168,7 +169,10 @@ func lsObject(
 	g, _ := db.GetDependencies(ctx, opctx, dbClient, ref)
 	usedBy, _ := db.GetUsedBy(ctx, opctx, dbClient, ref)
 	producedBy, _ := db.GetProducedBy(ctx, opctx, dbClient, ref)
-	lineage, _ := db.GetLineage(ctx, opctx, dbClient, ref)
+	var lineage *types.DepGraph
+	if lineageDepth != 0 {
+		lineage, _ = db.GetLineage(ctx, opctx, dbClient, ref, lineageDepth)
+	}
 	if lineage != nil && len(lineage.Edges) == 0 {
 		lineage = nil
 	}

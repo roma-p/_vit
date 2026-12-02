@@ -143,6 +143,7 @@ vit meta ls shot/sh010/lgt@branch=base fps
 vit attr set shot/sh010/lgt department=lighting
 vit query --eq task=lgt --fetch seq,shot                    # assets by attributes
 vit ls shot/sh010/lgt                                       # branches and tags of an asset
+vit ls shot/sh010/cmp@branch=base --lineage 1               # what it reads and who produced it
 vit log                                                     # what happened in the repository
 ```
 
@@ -151,6 +152,8 @@ vit log                                                     # what happened in t
 - Write only in branch folders. Snapshot and tag folders are read-only and shared.
 - Write a product only through its folder in the origin's workspace.
 - Branch from a branch only when it has no changes (`BranchDirty`).
+- `ls` of an object shows its provenance only with `--lineage <N|all>` (generations of producers);
+  `all` walks the whole history and gets slow on long ones.
 - `--meta` and `meta set` replace the whole value of a key; `meta ls` can read inside a value with a
   JSON Pointer (`/frames/in`).
 
