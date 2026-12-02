@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
-	"time"
 
 	"vit/internal/blob"
 	"vit/internal/db"
+	"vit/internal/fsutil"
 	"vit/internal/opcontext"
 	"vit/internal/transaction"
 	"vit/internal/types"
@@ -336,7 +336,7 @@ func (o *operationBranch) DBUpdate(
 
 	for _, name := range o.BranchNames {
 		if err := db.AddBranch(
-			asset.Data, o.targetCommit, name, opctx.User, content, time.Now(),
+			asset.Data, o.targetCommit, name, opctx.User, content, fsutil.NowAt(fsutil.PathOS(o.InputRef.RepoPath, ".vit")),
 		); err != nil {
 			return err
 		}
