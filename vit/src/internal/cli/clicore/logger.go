@@ -51,19 +51,10 @@ func (h *customLogHandler) WithGroup(name string) slog.Handler {
 }
 
 func newCliLogger(opt OutputOpt) *slog.Logger {
-	level := logDisabled
-	if opt.Debug {
-		level = slog.LevelDebug
-	} else if opt.Verbose {
-		level = slog.LevelInfo
-	}
-
+	level := logLevel(opt)
 	var handler slog.Handler
 
 	if opt.JSON {
-		if level > slog.LevelInfo {
-			level = slog.LevelInfo
-		}
 		handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})
 	} else if opt.Debug {
 		handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -78,4 +69,16 @@ func newCliLogger(opt OutputOpt) *slog.Logger {
 		}
 	}
 	return slog.New(handler)
+}
+
+func logLevel(opt OutputOpt) slog.Level {
+	switch {
+	case opt.Debug:
+		return slog.LevelDebug
+	case opt.Verbose:
+		return slog.LevelInfo
+	case opt.JSON:
+		return slog.LevelWarn
+	}
+	return logDisabled
 }
