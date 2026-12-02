@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	testutils "vit/internal/testhelpers"
@@ -263,5 +264,34 @@ func TestManyFilesAreCopiedWhole(t *testing.T) {
 	}
 	if progress.done != 500 {
 		t.Fatalf("progress counted %d files done, want 500", progress.done)
+	}
+}
+
+func TestCopyWavesRunIndependentCopiesSideBySide(t *testing.T) {
+	req := func(dst string, srcs ...string) types.CopyFilesRequest {
+		r := types.CopyFilesRequest{DstRoot: dst}
+		for _, s := range srcs {
+			r.Src = append(r.Src, &types.DirStat{RootAbsPath: s})
+		}
+		return r
+	}
+	requests := []types.CopyFilesRequest{
+		req("/r/blob/beauty/c1", "/r/ws/beauty"),
+		req("/r/blob/spec/c1", "/r/ws/spec"),
+		req("/r/blob/beauty/branch", "/r/blob/beauty/c1"),
+		req("/r/ws/spec", "/r/elsewhere"),
+		req("/r/blob/beauty/c10", "/r/ws/beauty10"),
+	}
+	var got []string
+	for i, wave := range copyWaves(requests) {
+		for _, r := range wave {
+			got = append(got, fmt.Sprintf("%d:%s", i, r.DstRoot))
+		}
+	}
+	want := []string{"0:/r/blob/beauty/c1", "0:/r/blob/spec/c1", "0:/r/blob/beauty/c10", "1:/r/blob/beauty/branch", "1:/r/ws/spec"}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("waves %v, want %v", got, want)
 	}
 }

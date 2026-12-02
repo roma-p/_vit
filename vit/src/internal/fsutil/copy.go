@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 
 	"vit/internal/types"
@@ -31,8 +32,10 @@ func CopyFiles(ctx context.Context, progress *CopyProgress, requests []types.Cop
 	progress.init("Copying", totalItems, totalBytes)
 	defer func() { progress.close(err == nil) }()
 
-	for _, req := range requests {
-		if err = copyOneRequest(ctx, req, progress); err != nil {
+	for _, wave := range copyWaves(requests) {
+		if err = ForEach(ctx, IOWorkers, wave, func(req types.CopyFilesRequest) error {
+			return copyOneRequest(ctx, req, progress)
+		}); err != nil {
 			return err
 		}
 	}
@@ -69,6 +72,44 @@ func (p *CopyProgress) close(success bool) {
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+func copyWaves(requests []types.CopyFilesRequest) [][]types.CopyFilesRequest {
+	var waves [][]types.CopyFilesRequest
+	waveOf := make([]int, len(requests))
+	for i, req := range requests {
+		w := 0
+		for j := range i {
+			if copiesOverlap(req, requests[j]) {
+				w = max(w, waveOf[j]+1)
+			}
+		}
+		waveOf[i] = w
+		for len(waves) <= w {
+			waves = append(waves, nil)
+		}
+		waves[w] = append(waves[w], req)
+	}
+	return waves
+}
+
+func copiesOverlap(a, b types.CopyFilesRequest) bool {
+	for _, d := range []struct{ dst, other types.CopyFilesRequest }{{a, b}, {b, a}} {
+		dst := PathInternal(d.dst.DstRoot)
+		if pathUnder(PathInternal(d.other.DstRoot), dst) || pathUnder(dst, PathInternal(d.other.DstRoot)) {
+			return true
+		}
+		for _, src := range d.other.Src {
+			if pathUnder(PathInternal(src.RootAbsPath), dst) || pathUnder(dst, PathInternal(src.RootAbsPath)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pathUnder(p, root string) bool {
+	return p == root || strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/")
+}
 
 func copyOneRequest(ctx context.Context, req types.CopyFilesRequest, progress *CopyProgress) error {
 	dstRoot := PathOS(req.DstRoot)
