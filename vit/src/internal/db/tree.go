@@ -225,28 +225,27 @@ func (c *Client) createAssetTreeNode(
 func newErrTreeNodeIsDir(repoPath, treePath string) error {
 	fullPath := fsutil.PathOS(repoPath, treePath)
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrNotAnAsset,
 		[]string{fmt.Sprintf("path %s point to a directory, not an asset.", fullPath)},
-		[]any{"error", "pathIsDir", "repoPath", repoPath, "treeNode", treePath},
+		[]any{"repoPath", repoPath, "treeNode", treePath},
 	)
 }
 
 func newErrTreeNodeAssetNotFound(repoPath, treePath string) error {
 	fullPath := fsutil.PathOS(repoPath, treePath)
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrPathNotFound,
 		[]string{fmt.Sprintf("asset not found at: %s", fullPath)},
-		[]any{"error", "AssetNotFound", "repoPath", repoPath, "treeNode", treePath},
+		[]any{"repoPath", repoPath, "treeNode", treePath},
 	)
 }
 
-// TODO(error): maybe unforce that first item of extra has to be "error", and second a string.
 func newErrTreePathNotAvailable(repoPath, treePath string) error {
 	fullPath := fsutil.PathOS(repoPath, treePath)
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrPathTaken,
 		[]string{fmt.Sprintf("tree path not available: %s", fullPath)},
-		[]any{"error", "PathNotAvailable", "repoPath", repoPath, "treeNode", treePath},
+		[]any{"repoPath", repoPath, "treeNode", treePath},
 	)
 }
 
@@ -254,14 +253,13 @@ func newErrTreePathNotAvailableWithinAsset(repoPath, treePath, existingAssetPath
 	fullPath1 := fsutil.PathOS(repoPath, treePath)
 	fullPath2 := fsutil.PathOS(repoPath, existingAssetPath)
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrPathTaken,
 		[]string{
 			fmt.Sprintf("tree path not available: %s", fullPath1),
 			fmt.Sprintf("an asset already exists at: %s", fullPath2),
 			"Asset can't be nested within another asset",
 		},
 		[]any{
-			"error", "PathNotAvailableWithinAsset",
 			"repoPath", repoPath,
 			"treeNode", treePath,
 			"existingAsset", existingAssetPath,

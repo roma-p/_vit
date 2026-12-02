@@ -44,7 +44,7 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 			Timestamp: opctx.TimeStamp,
 		})
 	})
-	if !types.IsErrCode(err, types.ErrDBTreeNode) {
-		t.Fatalf("want %s, got %v", types.ErrDBTreeNode, err)
+	if !types.IsErrCode(err, types.ErrPathTaken) {
+		t.Fatalf("want %s, got %v", types.ErrPathTaken, err)
 	}
 }

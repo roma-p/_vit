@@ -45,8 +45,8 @@ func TestAttrRefusesAPathThatIsNotAnAsset(t *testing.T) {
 			"set": second(env.client.AttrSet(ctx(), c.path, map[string]string{"task": "mod"})),
 			"ls":  second(env.client.AttrLs(ctx(), c.path)),
 		} {
-			if !types.IsErrCode(err, types.ErrDBTreeNode) || !strings.Contains(err.Error(), c.hint) {
-				t.Errorf("%s %s: want %s with %q, got %v", op, c.name, types.ErrDBTreeNode, c.hint, err)
+			if !types.IsErrCode(err, types.ErrNotAnAsset) || !strings.Contains(err.Error(), c.hint) {
+				t.Errorf("%s %s: want %s with %q, got %v", op, c.name, types.ErrNotAnAsset, c.hint, err)
 			}
 		}
 	}

@@ -14,8 +14,10 @@ const (
 	ErrInvalidRef               = "InvalidRef"
 	ErrFileNotFound             = "FileNotFound"
 
-	ErrDBTreeNode = "DBTreeNode" // standard err when a tree node is missing, wrong type etc...
-	ErrDBInternal = "DBInternal" // unexpected error at db level: a tree node pointing to a non
+	ErrPathNotFound = "PathNotFound" // no asset or directory at the path
+	ErrPathTaken    = "PathTaken"    // an asset or a directory is already at the path, or an asset above it
+	ErrNotAnAsset   = "NotAnAsset"   // the path is a directory, a ref or nothing where an asset is expected
+	ErrDBInternal   = "DBInternal"   // unexpected error at db level: a tree node pointing to a non
 	// existing asset, a missing parent tree node etc...
 
 	ErrBlobInternal = "BlobInternal" // unexpected error at blob level: failed copy, failed

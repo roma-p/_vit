@@ -133,7 +133,7 @@ func treeNodeJSONPath(repoPath, uid string) string {
 func newTreeNodeNotFoundError(repoPath, treePath, expectedPath string) error {
 	fullPath := fsutil.PathOS(repoPath, treePath)
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrPathNotFound,
 		[]string{fmt.Sprintf("tree node not found for: %s at %s", fullPath, expectedPath)},
 		[]any{"repoPath", repoPath, "treeNode", treePath, "treeNodePath", expectedPath},
 	)
@@ -142,9 +142,9 @@ func newTreeNodeNotFoundError(repoPath, treePath, expectedPath string) error {
 func newErrNoTreeNode(repoPath, treePath string) error {
 	fullPath := fsutil.PathOS(repoPath, treePath)
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrPathNotFound,
 		[]string{fmt.Sprintf("no asset or directory at: %s", fullPath)},
-		[]any{"error", "NoTreeNode", "repoPath", repoPath, "treeNode", treePath},
+		[]any{"repoPath", repoPath, "treeNode", treePath},
 	)
 }
 
@@ -163,8 +163,8 @@ func newErrNotAnAssetPath(idx *TreeIndex, repoPath, p string) error {
 		}
 	}
 	return types.NewVitError(
-		types.ErrDBTreeNode,
+		types.ErrNotAnAsset,
 		[]string{msg},
-		[]any{"error", "NotAnAssetPath", "repoPath", repoPath, "path", p},
+		[]any{"repoPath", repoPath, "path", p},
 	)
 }

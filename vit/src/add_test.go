@@ -72,14 +72,14 @@ func TestAdd_pathAlreadyTaken(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 	_, err := env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v2")})
-	assertErrCode(t, err, types.ErrDBTreeNode) // "PathNotAvailable" (in Extra)
+	assertErrCode(t, err, types.ErrPathTaken)
 }
 
 func TestAdd_withinExistingAsset(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("chars/hero"), types.AddRequest{Src: env.fileSrc("hero.txt", "v1")}))
 	_, err := env.Add(ctx, env.abs("chars/hero/sub"), types.AddRequest{Src: env.fileSrc("x.txt", "x")})
-	assertErrCode(t, err, types.ErrDBTreeNode) // "PathNotAvailableWithinAsset" (in Extra)
+	assertErrCode(t, err, types.ErrPathTaken)
 }
 
 // branchParents returns, for an asset, each branch's root commit (Parent). Not
@@ -166,4 +166,12 @@ func TestAPathOutsideAnyRepoIsNoRepo(t *testing.T) {
 	t.Chdir(outside)
 	_, err = env.Ls(ctx, ":/props")
 	assertErrCode(t, err, types.ErrNoRepo)
+}
+
+func TestAnObjectOfAnAssetThatDoesNotExistIsPathNotFound(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("props/table"), types.AddRequest{Src: env.fileSrc("a.txt", "AAA")}))
+
+	_, err := env.MetaLs(ctx, env.abs("props/nope")+"@branch=base")
+	assertErrCode(t, err, types.ErrPathNotFound)
 }
