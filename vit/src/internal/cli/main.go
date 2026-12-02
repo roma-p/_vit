@@ -148,13 +148,17 @@ const (
 )
 
 func hasFlag(args []string, name string) bool {
-	for _, a := range args {
-		if a == "--" {
+	for _, arg := range args {
+		if arg == "--" {
 			return false
 		}
-		switch strings.TrimLeft(a, "-") {
-		case name, name + "=true":
-			return strings.HasPrefix(a, "-")
+		isFlag := strings.HasPrefix(arg, "-")
+		if !isFlag {
+			continue
+		}
+		flag := strings.TrimLeft(arg, "-")
+		if flag == name || flag == name+"=true" {
+			return true
 		}
 	}
 	return false

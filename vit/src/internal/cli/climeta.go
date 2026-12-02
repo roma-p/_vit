@@ -81,21 +81,33 @@ func metaFlags(p *clicore.CmdParser) (map[string]json.RawMessage, error) {
 // splitMetaList splits k=v,k2=v2 on the commas outside a JSON value: range={"in":1,"out":2},fps=24.
 func splitMetaList(s string) []string {
 	var out []string
-	depth, inString, start := 0, false, 0
+	depth := 0
+	inString := false
+	start := 0
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case inString && c == '\\':
-			i++
-		case c == '"':
-			inString = !inString
-		case inString:
-		case c == '{' || c == '[':
+		c := s[i]
+		if inString {
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
 			depth++
-		case c == '}' || c == ']':
+		case '}', ']':
 			depth--
-		case c == ',' && depth == 0:
-			out = append(out, s[start:i])
-			start = i + 1
+		case ',':
+			isTopLevelComma := depth == 0
+			if isTopLevelComma {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
 		}
 	}
 	if start < len(s) {

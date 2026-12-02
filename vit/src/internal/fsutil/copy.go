@@ -93,18 +93,24 @@ func copyWaves(requests []types.CopyFilesRequest) [][]types.CopyFilesRequest {
 }
 
 func copiesOverlap(a, b types.CopyFilesRequest) bool {
-	for _, d := range []struct{ dst, other types.CopyFilesRequest }{{a, b}, {b, a}} {
-		dst := PathInternal(d.dst.DstRoot)
-		if pathUnder(PathInternal(d.other.DstRoot), dst) || pathUnder(dst, PathInternal(d.other.DstRoot)) {
+	return writesWhereOtherTouches(a, b) || writesWhereOtherTouches(b, a)
+}
+
+func writesWhereOtherTouches(writer, other types.CopyFilesRequest) bool {
+	written := PathInternal(writer.DstRoot)
+	if pathsNest(written, PathInternal(other.DstRoot)) {
+		return true
+	}
+	for _, src := range other.Src {
+		if pathsNest(written, PathInternal(src.RootAbsPath)) {
 			return true
-		}
-		for _, src := range d.other.Src {
-			if pathUnder(PathInternal(src.RootAbsPath), dst) || pathUnder(dst, PathInternal(src.RootAbsPath)) {
-				return true
-			}
 		}
 	}
 	return false
+}
+
+func pathsNest(a, b string) bool {
+	return pathUnder(a, b) || pathUnder(b, a)
 }
 
 func pathUnder(p, root string) bool {

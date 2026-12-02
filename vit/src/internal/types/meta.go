@@ -90,12 +90,30 @@ func jsonChild(v json.RawMessage, token string) (json.RawMessage, bool) {
 		c, ok := obj[token]
 		return c, ok
 	case '[':
+		i, ok := jsonArrayIndex(token)
+		if !ok {
+			return nil, false
+		}
 		var arr []json.RawMessage
-		i, err := strconv.Atoi(token)
-		if err != nil || i < 0 || (len(token) > 1 && token[0] == '0') || json.Unmarshal(v, &arr) != nil || i >= len(arr) {
+		if json.Unmarshal(v, &arr) != nil {
+			return nil, false
+		}
+		if i >= len(arr) {
 			return nil, false
 		}
 		return arr[i], true
 	}
 	return nil, false
+}
+
+func jsonArrayIndex(token string) (int, bool) {
+	hasLeadingZero := len(token) > 1 && token[0] == '0'
+	if hasLeadingZero {
+		return 0, false
+	}
+	i, err := strconv.Atoi(token)
+	if err != nil || i < 0 {
+		return 0, false
+	}
+	return i, true
 }

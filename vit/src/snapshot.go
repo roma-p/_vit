@@ -186,7 +186,9 @@ func (o *operationCommit) Validate(
 		kept = append(kept, pc)
 	}
 	o.productCommits = kept
-	if !r.ChangeRecord.HasChange() && len(kept) == 0 {
+	originChanged := r.ChangeRecord.HasChange()
+	aProductChanged := len(kept) > 0
+	if !originChanged && !aProductChanged {
 		return newNothingToCommitErr(o.Ref)
 	}
 	return nil

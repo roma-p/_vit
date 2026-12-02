@@ -134,10 +134,13 @@ func schemaFields(t reflect.Type, fields map[string]string, types map[string]map
 		field := t.Field(i)
 		tag := field.Tag.Get("json")
 		name, _, _ := strings.Cut(tag, ",")
-		if tag == "-" || !field.IsExported() && !field.Anonymous {
+		isSkippedByJSON := tag == "-"
+		isPrivate := !field.IsExported() && !field.Anonymous
+		if isSkippedByJSON || isPrivate {
 			continue
 		}
-		if field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct {
+		isEmbeddedStruct := field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct
+		if isEmbeddedStruct {
 			if err := schemaFields(field.Type, fields, types); err != nil {
 				return err
 			}

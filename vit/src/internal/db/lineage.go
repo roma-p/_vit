@@ -90,7 +90,8 @@ func (w *lineageWalker) addProducers(obj *types.Ref, gen int) error {
 // walkAncestor expands a producer (or one of its sources): its sources, then its
 // own producers.
 func (w *lineageWalker) walkAncestor(obj *types.Ref, gen int) error {
-	if seen, ok := w.done[usedByKey(obj)]; ok && seen <= gen {
+	walkedAt, alreadyWalked := w.done[usedByKey(obj)]
+	if alreadyWalked && walkedAt <= gen {
 		return nil
 	}
 	w.done[usedByKey(obj)] = gen
