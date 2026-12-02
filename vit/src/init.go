@@ -15,39 +15,31 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 
 	// Check if directory already exists
 	if _, err := os.Stat(path); err == nil {
-		return nil, newRepoInitFailed(
-			path,
-			[]string{"Directory already exists"},
-			[]any{"error", "DirAlreadyExists"},
+		return nil, types.NewVitError(
+			types.ErrPathTaken, []string{"directory already exists: " + path}, []any{"path", path},
 		)
 	} else if !fsutil.IsNotExist(err) {
-		return nil, newRepoInitFailed(
-			path,
-			[]string{"can't access directory"},
-			[]any{"error", "AccessError"},
-		)
+		return nil, newRepoInitFailed(path, err, "can't access directory")
 	}
 
 	// Check if parent directory exists
 	parentDir := fsutil.DirOS(path)
 	if _, err := os.Stat(parentDir); fsutil.IsNotExist(err) {
-		return nil, newRepoInitFailed(
-			path,
-			[]string{"parent directory does not exist"},
-			[]any{"error", "ParentDirDoesNotExists"},
+		return nil, types.NewVitError(
+			types.ErrPathNotFound, []string{"parent directory does not exist: " + parentDir}, []any{"path", path},
 		)
 	}
 
 	// Check if trying to create repo within an existing repo
 	// Use ignoreNonExisting=true since path doesn't exist yet
 	if existingRepo, _, err := fsutil.FindVitRepoFromPath(path, true); err == nil {
-		return nil, newRepoInitFailed(
-			path,
+		return nil, types.NewVitError(
+			types.ErrNestedRepo,
 			[]string{
 				fmt.Sprintf("a repo already exists at: %s", existingRepo),
 				"cannot create a vit repo within another vit repo",
 			},
-			[]any{"error", "NestedRepoError", "RepoPath", existingRepo},
+			[]any{"path", path, "repo", existingRepo},
 		)
 	}
 
@@ -62,11 +54,7 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			// Clean up partially created repo
 			os.RemoveAll(path)
-			return nil, newRepoInitFailed(
-				path,
-				[]string{fmt.Sprintf("failed to create directory: %s", dir)},
-				[]any{"error", "DirCreationError", "Dir", dir},
-			)
+			return nil, newRepoInitFailed(path, err, "failed to create directory: "+dir)
 		}
 	}
 
@@ -77,8 +65,6 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 	return &types.StringResult{String: path}, nil
 }
 
-func newRepoInitFailed(path string, message []string, extra []any) error {
-	_extra := []any{"path", path}
-	_extra = append(_extra, extra...)
-	return types.NewVitError(types.ErrRepoInitFailed, message, _extra)
+func newRepoInitFailed(path string, err error, message string) error {
+	return types.NewInternalVitError(types.ErrRepoInitFailed, err, []string{message}, []any{"path", path})
 }

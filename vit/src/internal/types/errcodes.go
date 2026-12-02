@@ -8,7 +8,8 @@ const (
 	ErrLockAcquireTimeout = "LockAcquireTimeout"
 
 	ErrRepoInitFailed = "RepoInitFailed"
-	ErrNoRepo         = "NoRepo" // no vit repo holds the given path
+	ErrNoRepo         = "NoRepo"     // no vit repo holds the given path
+	ErrNestedRepo     = "NestedRepo" // a repo cannot be made inside another one
 
 	ErrOperationContextInternal = "OperationContextInternal" // unexpected error setting an operation up
 	ErrInvalidRef               = "InvalidRef"

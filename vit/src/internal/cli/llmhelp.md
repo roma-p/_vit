@@ -108,6 +108,7 @@ the scene would not read what was snapshotted with it.
   - `PathNotFound`, `NotAnAsset`, `PointerNotFound`, `AssetObjectNotFound`: what was named does not
     exist, or is not of the expected kind; check it with `vit ls`.
   - `PathTaken`, `AssetObjectAlreadyExists`, `DependencyAlreadyExists`: it exists already.
+  - `NestedRepo`: `vit init` inside an existing repository.
   - `NoChangeToCommit`: nothing changed since the last snapshot; nothing to retry.
   - `BranchDirty`: the branch has changes; snapshot it before branching from it.
   - `CircularDependency`: the source would make an asset depend on itself.
