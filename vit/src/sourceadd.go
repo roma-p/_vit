@@ -43,6 +43,7 @@ func (c *Client) SourceAdd(
 		return nil, err
 	}
 
+	var aliasPath string
 	err = opcontext.WithOperationContext(
 		ctx,
 		pathObjectConsumer,
@@ -91,6 +92,13 @@ func (c *Client) SourceAdd(
 			}
 
 			registerCrossRepo(ctx, c.logger, refConsumer, refSource)
+			rel, ok, err := workspace.ResolveWorkspacePathFromRef(refConsumer.RepoPath, refConsumer)
+			if err != nil {
+				return err
+			}
+			if ok {
+				aliasPath = fsutil.PathOS(refConsumer.RepoPath, rel, sourceName)
+			}
 			return nil
 		},
 	)
@@ -98,8 +106,7 @@ func (c *Client) SourceAdd(
 		return nil, err
 	}
 
-	// TODO change eturn tye.
-	return &types.StringResult{}, nil
+	return &types.StringResult{String: aliasPath}, nil
 }
 
 type operationSourceAdd struct {

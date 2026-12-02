@@ -118,3 +118,15 @@ func TestSourceAdd_aRelativeProviderIsReadFromTheCurrentDirectory(t *testing.T) 
 
 	testutils.AssertEqual(t, env.read(filepath.Join(env.baseWs("assets/lgt"), "model", "m.txt")), "M")
 }
+
+// source add returns the path of the source in the consumer's workspace.
+func TestSourceAdd_returnsThePathOfTheSource(t *testing.T) {
+	env := newVitEnv(t)
+	must(env.Add(ctx, env.abs("assets/mod"), types.AddRequest{Src: env.fileSrc("m.txt", "M")}))
+	must(env.Add(ctx, env.abs("assets/lgt"), types.AddRequest{Src: env.fileSrc("l.txt", "L")}))
+
+	path := must(env.SourceAdd(ctx, env.branchRef("assets/lgt"), env.branchRef("assets/mod"), "model")).String
+
+	testutils.AssertEqual(t, path, filepath.Join(env.baseWs("assets/lgt"), "model"))
+	testutils.AssertEqual(t, env.read(filepath.Join(path, "m.txt")), "M")
+}
