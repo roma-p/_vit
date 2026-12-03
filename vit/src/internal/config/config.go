@@ -24,7 +24,7 @@ func LoadRepoConfig(repoPath string) (*RepoConfig, error) {
 		panic("expected root repo path")
 	}
 
-	configPath := genRepoConfigPath(repoPath)
+	configPath := RepoConfigPath(repoPath)
 	if _, err := os.Stat(configPath); err != nil {
 		return nil, newMissingConfigPathError(configPath, err)
 	}
@@ -48,7 +48,7 @@ func InitRepoConfig(repoPath, currentSiteAlias string) error {
 	repoUID := fsutil.GenerateUID(8)
 
 	jsonAsset := fsutil.NewJSONHandlerFromPath(
-		genRepoConfigPath(repoPath),
+		RepoConfigPath(repoPath),
 		&RepoConfig{
 			Sites:       make(map[string]string),
 			CurrentSite: curSiteUID,
@@ -58,13 +58,13 @@ func InitRepoConfig(repoPath, currentSiteAlias string) error {
 	)
 	jsonAsset.Data.Sites[curSiteUID] = currentSiteAlias
 	if err := jsonAsset.Write(); err != nil {
-		return newConfigWriteError(genRepoConfigPath(repoPath), err)
+		return newConfigWriteError(RepoConfigPath(repoPath), err)
 	}
 	return nil
 }
 
 func RegisterRepo(ctx context.Context, repoPath, uid, localPath string) error {
-	configPath := genRepoConfigPath(repoPath)
+	configPath := RepoConfigPath(repoPath)
 	return fsutil.WithExclusiveLock(ctx, configPath, func() error {
 		cfg, err := LoadRepoConfig(repoPath)
 		if err != nil {
@@ -81,7 +81,7 @@ func RegisterRepo(ctx context.Context, repoPath, uid, localPath string) error {
 	})
 }
 
-func genRepoConfigPath(repoPath string) string {
+func RepoConfigPath(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "config.json")
 }
 
