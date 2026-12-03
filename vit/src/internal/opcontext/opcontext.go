@@ -25,7 +25,8 @@ type OperationContext struct {
 	RefConfigs      map[string]config.RepoConfig // repo uid -> config of that repo.
 	RefConfigsIndex map[string]string            // repo path -> repo uid
 
-	repos *cache.Repos
+	repos            *cache.Repos
+	configsRefreshed bool
 }
 
 func NewOperationContext(ctx context.Context, repos *cache.Repos, fullAssetPath string) (*OperationContext, string, error) {
@@ -85,9 +86,28 @@ func (o *OperationContext) Repo() *types.RepoRef {
 	return o.RepoRefFor(o.CurrRepoUID)
 }
 
+// RepoRefFor returns the repo of uid. A uid no loaded config knows makes the loaded configs be checked
+// again once per operation: another process may have registered that repo since they were cached.
 func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
+	ref, found := o.knownRepoRef(uid)
+	if found {
+		return ref
+	}
+	if o.configsRefreshed {
+		return &types.RepoRef{UID: uid}
+	}
+	o.configsRefreshed = true
+	o.refreshConfigs()
+	ref, found = o.knownRepoRef(uid)
+	if found {
+		return ref
+	}
+	return &types.RepoRef{UID: uid}
+}
+
+func (o *OperationContext) knownRepoRef(uid string) (*types.RepoRef, bool) {
 	if c, ok := o.RefConfigs[uid]; ok {
-		return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}
+		return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}, true
 	}
 	var path string
 	for _, c := range o.RefConfigs {
@@ -99,11 +119,21 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 	if path != "" {
 		if _, err := o.AddRepoConfig(path); err == nil {
 			if c, ok := o.RefConfigs[uid]; ok {
-				return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}
+				return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}, true
 			}
 		}
 	}
-	return &types.RepoRef{UID: uid}
+	return nil, false
+}
+
+func (o *OperationContext) refreshConfigs() {
+	for repoPath := range o.RefConfigsIndex {
+		rConfig, err := o.repos.ConfigForceRefresh(repoPath)
+		if err != nil {
+			continue
+		}
+		o.RefConfigs[rConfig.RepoUID] = *rConfig
+	}
 }
 
 // RepoRoot returns the root of the repo holding path, and path relative to it.

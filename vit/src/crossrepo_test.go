@@ -2,10 +2,13 @@ package vit_test
 
 import (
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"vit"
 	testutils "vit/internal/testhelpers"
 	"vit/internal/types"
 )
@@ -212,4 +215,23 @@ func TestBranchMirror_crossRepo(t *testing.T) {
 	a.editFile(filepath.Join(aWip, "render", "out.exr"), "WIP")
 	testutils.AssertEqual(t, b.read(filepath.Join(bWip, "out.exr")), "WIP")
 	testutils.AssertEqual(t, b.read(filepath.Join(b.baseWs("render/beauty"), "out.exr")), "frame1")
+}
+
+// A client that cached a repo's config still finds a sister repo another client registered since.
+func TestSnapshotCascade_crossRepoRegisteredByAnotherClient(t *testing.T) {
+	a := newVitEnv(t)
+	b := a.sibling("repoB")
+	must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("src", "v1")}))
+	other := &vitEnv{Client: must(vit.NewClient(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)), t: t, repoPath: a.repoPath}
+	must(other.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty"), "render", true))
+	ws := a.baseWs("shot/anim")
+	a.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
+	a.editFile(filepath.Join(ws, "src"), "v2")
+
+	snap := must(a.Snapshot(ctx, a.branchRef("shot/anim"), types.SnapshotRequest{Message: "v2+render"})).String
+
+	e := productEdge(must(a.Ls(ctx, snap, types.LsRequest{})), "render")
+	if e == nil || e.Provider == nil || e.Provider.RepoUID != b.repoUID(t) {
+		t.Fatalf("expected render produced in repo B, got %+v", e)
+	}
 }

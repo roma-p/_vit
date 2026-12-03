@@ -213,3 +213,21 @@ func TestReposRootForParallelCallers(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestReposConfigForceRefreshChecksAFreshConfig(t *testing.T) {
+	repo := newConfigRepo(t)
+	c := NewRepos()
+	loads, _ := countLoads(t, c)
+	if _, err := c.Config(repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ConfigForceRefresh(repo); err != nil || loads.Load() != 1 {
+		t.Fatalf("an unchanged file was read again (%d reads, %v)", loads.Load(), err)
+	}
+
+	rewriteSite(t, repo, "elsewhere")
+	got, err := c.ConfigForceRefresh(repo)
+	if err != nil || got.CurrentSite != "elsewhere" || loads.Load() != 2 {
+		t.Fatalf("a changed file was not read again: %+v (%d reads, %v)", got, loads.Load(), err)
+	}
+}

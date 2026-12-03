@@ -71,12 +71,29 @@ func (c *Repos) Root(path string) (string, string, error) {
 // Config returns the config of the repo at repoPath: from memory while it is fresh, else after checking
 // that its file did not change, else read again. Two callers asking the same repo read it once.
 func (c *Repos) Config(repoPath string) (*config.RepoConfig, error) {
+	return c.load(repoPath, ConfigTTL)
+}
+
+func (c *Repos) ConfigForceRefresh(repoPath string) (*config.RepoConfig, error) {
+	return c.load(repoPath, 0)
+}
+
+// Invalidate forgets the config of the repo at repoPath: vit wrote it.
+func (c *Repos) Invalidate(repoPath string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, repoPath)
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
+
+func (c *Repos) load(repoPath string, maxAge time.Duration) (*config.RepoConfig, error) {
 	e := c.entry(repoPath)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	now := c.now()
-	isFresh := e.config != nil && now.Sub(e.checkedAt) < ConfigTTL
+	isFresh := e.config != nil && now.Sub(e.checkedAt) < maxAge
 	if isFresh {
 		return e.config, nil
 	}
@@ -101,15 +118,6 @@ func (c *Repos) Config(repoPath string) (*config.RepoConfig, error) {
 	}
 	return loaded, nil
 }
-
-// Invalidate forgets the config of the repo at repoPath: vit wrote it.
-func (c *Repos) Invalidate(repoPath string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.entries, repoPath)
-}
-
-// -- FILE LOCAL -------------------------------------------------------------
 
 func (c *Repos) isKnownRoot(dir string) bool {
 	c.mu.Lock()
