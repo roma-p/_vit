@@ -25,7 +25,7 @@ func newConfigRepo(t *testing.T) string {
 }
 
 // countLoads counts the reads of a config file, and gives a clock the test moves.
-func countLoads(t *testing.T, c *Configs) (*atomic.Int32, *time.Time) {
+func countLoads(t *testing.T, c *Repos) (*atomic.Int32, *time.Time) {
 	t.Helper()
 	var loads atomic.Int32
 	load := loadRepoConfig
@@ -63,62 +63,62 @@ func rewriteSite(t *testing.T, repo, site string) {
 	}
 }
 
-func TestConfigsServeFromMemoryWhileFresh(t *testing.T) {
+func TestReposConfigServeFromMemoryWhileFresh(t *testing.T) {
 	repo := newConfigRepo(t)
-	c := NewConfigs()
+	c := NewRepos()
 	loads, _ := countLoads(t, c)
-	first, err := c.Get(repo)
+	first, err := c.Config(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rewriteSite(t, repo, "elsewhere")
 
-	again, err := c.Get(repo)
+	again, err := c.Config(repo)
 	if err != nil || again != first || loads.Load() != 1 {
 		t.Fatalf("a fresh config was read again (%d reads, %v)", loads.Load(), err)
 	}
 }
 
-func TestConfigsCheckTheFileOnceStale(t *testing.T) {
+func TestReposConfigCheckTheFileOnceStale(t *testing.T) {
 	repo := newConfigRepo(t)
-	c := NewConfigs()
+	c := NewRepos()
 	loads, clock := countLoads(t, c)
-	if _, err := c.Get(repo); err != nil {
+	if _, err := c.Config(repo); err != nil {
 		t.Fatal(err)
 	}
 
 	*clock = clock.Add(ConfigTTL + time.Second)
-	if _, err := c.Get(repo); err != nil || loads.Load() != 1 {
+	if _, err := c.Config(repo); err != nil || loads.Load() != 1 {
 		t.Fatalf("an unchanged file was read again (%d reads, %v)", loads.Load(), err)
 	}
 
 	rewriteSite(t, repo, "elsewhere")
 	*clock = clock.Add(ConfigTTL + time.Second)
-	got, err := c.Get(repo)
+	got, err := c.Config(repo)
 	if err != nil || got.CurrentSite != "elsewhere" || loads.Load() != 2 {
 		t.Fatalf("a changed file was not read again: %+v (%d reads, %v)", got, loads.Load(), err)
 	}
 }
 
-func TestConfigsInvalidateReadsAgain(t *testing.T) {
+func TestReposConfigInvalidateReadsAgain(t *testing.T) {
 	repo := newConfigRepo(t)
-	c := NewConfigs()
+	c := NewRepos()
 	loads, _ := countLoads(t, c)
-	if _, err := c.Get(repo); err != nil {
+	if _, err := c.Config(repo); err != nil {
 		t.Fatal(err)
 	}
 	rewriteSite(t, repo, "elsewhere")
 
 	c.Invalidate(repo)
-	got, err := c.Get(repo)
+	got, err := c.Config(repo)
 	if err != nil || got.CurrentSite != "elsewhere" || loads.Load() != 2 {
 		t.Fatalf("invalidated config not read again: %+v (%d reads, %v)", got, loads.Load(), err)
 	}
 }
 
-func TestConfigsReadARepoOnceForParallelCallers(t *testing.T) {
+func TestReposConfigReadARepoOnceForParallelCallers(t *testing.T) {
 	repo := newConfigRepo(t)
-	c := NewConfigs()
+	c := NewRepos()
 	loads, _ := countLoads(t, c)
 
 	var wg sync.WaitGroup
@@ -126,7 +126,7 @@ func TestConfigsReadARepoOnceForParallelCallers(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := c.Get(repo); err != nil {
+			if _, err := c.Config(repo); err != nil {
 				t.Error(err)
 			}
 		}()

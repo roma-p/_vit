@@ -14,8 +14,8 @@ const ConfigTTL = 60 * time.Second
 
 var loadRepoConfig = config.LoadRepoConfig
 
-// Configs keeps the configs of the repos already read. A config it returns is shared: never modify it.
-type Configs struct {
+// Repos keeps what was read about repos: their configs. A config it returns is shared: never modify it.
+type Repos struct {
 	mu      sync.Mutex
 	entries map[string]*configEntry
 	now     func() time.Time
@@ -29,13 +29,13 @@ type configEntry struct {
 	size      int64
 }
 
-func NewConfigs() *Configs {
-	return &Configs{entries: map[string]*configEntry{}, now: time.Now}
+func NewRepos() *Repos {
+	return &Repos{entries: map[string]*configEntry{}, now: time.Now}
 }
 
-// Get returns the config of the repo at repoPath: from memory while it is fresh, else after checking
+// Config returns the config of the repo at repoPath: from memory while it is fresh, else after checking
 // that its file did not change, else read again. Two callers asking the same repo read it once.
-func (c *Configs) Get(repoPath string) (*config.RepoConfig, error) {
+func (c *Repos) Config(repoPath string) (*config.RepoConfig, error) {
 	e := c.entry(repoPath)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -67,7 +67,7 @@ func (c *Configs) Get(repoPath string) (*config.RepoConfig, error) {
 }
 
 // Invalidate forgets the config of the repo at repoPath: vit wrote it.
-func (c *Configs) Invalidate(repoPath string) {
+func (c *Repos) Invalidate(repoPath string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.entries, repoPath)
@@ -75,7 +75,7 @@ func (c *Configs) Invalidate(repoPath string) {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func (c *Configs) entry(repoPath string) *configEntry {
+func (c *Repos) entry(repoPath string) *configEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[repoPath]

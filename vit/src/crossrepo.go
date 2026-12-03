@@ -17,6 +17,6 @@ func (c *Client) registerCrossRepo(ctx context.Context, a, b *types.Ref) {
 	if err := config.RegisterRepo(ctx, b.RepoPath, a.RepoUID, a.RepoPath); err != nil {
 		c.logger.Warn("cross-repo: register mapping failed", "in", b.RepoPath, "uid", a.RepoUID, "err", err)
 	}
-	c.configs.Invalidate(a.RepoPath)
-	c.configs.Invalidate(b.RepoPath)
+	c.repos.Invalidate(a.RepoPath)
+	c.repos.Invalidate(b.RepoPath)
 }
