@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"vit/internal/cache"
 	"vit/internal/db"
 	"vit/internal/opcontext"
 	testutils "vit/internal/testhelpers"
@@ -87,7 +88,7 @@ func TestAdd_withinExistingAsset(t *testing.T) {
 func (r *vitEnv) branchParents(t *testing.T, assetPath string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	err := opcontext.WithOperationContext(ctx, r.abs(assetPath), func(
+	err := opcontext.WithOperationContext(ctx, cache.NewConfigs(), r.abs(assetPath), func(
 		opctx *opcontext.OperationContext, rel string,
 	) error {
 		dbClient, err := db.NewClient(ctx, opctx, slog.New(slog.NewTextHandler(io.Discard, nil)))

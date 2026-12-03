@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"time"
 
+	"vit/internal/cache"
 	"vit/internal/config"
 	"vit/internal/fsutil"
 	"vit/internal/types"
@@ -23,12 +24,15 @@ type OperationContext struct {
 
 	RefConfigs      map[string]config.RepoConfig // repo uid -> config of that repo.
 	RefConfigsIndex map[string]string            // repo path -> repo uid
+
+	configs *cache.Configs
 }
 
-func NewOperationContext(ctx context.Context, fullAssetPath string) (*OperationContext, string, error) {
+func NewOperationContext(ctx context.Context, configs *cache.Configs, fullAssetPath string) (*OperationContext, string, error) {
 	opctx := &OperationContext{
 		RefConfigs:      make(map[string]config.RepoConfig),
 		RefConfigsIndex: make(map[string]string),
+		configs:         configs,
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -103,7 +107,7 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 }
 
 func (o *OperationContext) AddRepoConfig(repoPath string) (string, error) {
-	rConfig, err := config.LoadRepoConfig(repoPath)
+	rConfig, err := o.configs.Get(repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -129,10 +133,11 @@ func (o *OperationContext) ResolveRepoUIDFromPath(repoPath string) (string, erro
 // calling this ensure json pool will be released.
 func WithOperationContext(
 	ctx context.Context,
+	configs *cache.Configs,
 	path string,
 	fn func(*OperationContext, string) error,
 ) error {
-	opctx, resolvedPath, err := NewOperationContext(ctx, path)
+	opctx, resolvedPath, err := NewOperationContext(ctx, configs, path)
 	if err != nil {
 		return err
 	}

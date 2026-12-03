@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"vit/internal/cache"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
 	"vit/internal/types"
@@ -12,6 +13,7 @@ import (
 type Client struct {
 	logger   *slog.Logger
 	progress types.ProgressWriter
+	configs  *cache.Configs
 }
 
 func NewClient(ctx context.Context, logger *slog.Logger, progress types.ProgressWriter) (*Client, error) {
@@ -22,6 +24,7 @@ func NewClient(ctx context.Context, logger *slog.Logger, progress types.Progress
 	return &Client{
 		logger:   logger,
 		progress: progress,
+		configs:  cache.NewConfigs(),
 	}, nil
 }
 
@@ -29,7 +32,7 @@ func (c *Client) Dispose() {
 }
 
 func (c *Client) withOperation(ctx context.Context, path string, fn func(*opcontext.OperationContext, string) error) error {
-	return opcontext.WithOperationContext(ctx, path, fn)
+	return opcontext.WithOperationContext(ctx, c.configs, path, fn)
 }
 
 // resolveUserPath transform path user gave according following rules:
