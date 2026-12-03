@@ -39,6 +39,10 @@ type attrIndexBuild struct {
 
 const attrIndexFormat = 2
 
+// attrShardRewriteLag is how many history entries a shard file may lag behind before it is rewritten
+// though none of its values changed.
+var attrShardRewriteLag = 1000
+
 type attrShardFile struct {
 	Cursor history.Cursor `json:"cursor"`
 	Values [][]string     `json:"values"`
@@ -146,6 +150,8 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 		}
 	}
 
+	changedKeys := map[string]bool{}
+
 	// 3. collect each touched uid with the asked keys it touches
 	touched := map[string][]string{}
 	for _, l := range located {
@@ -184,20 +190,31 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 
 		// 5. update with live value.
 		for _, k := range keys {
-			shards[k].drop(uid)
-			if v, ok := live[k]; ok {
-				shards[k].insert(v.Value, uid)
+			oldValue, hadValue := shards[k].valueOf(uid)
+			newValue, hasValue := live[k]
+			isUnchanged := hadValue == hasValue && oldValue == newValue.Value
+			if isUnchanged {
+				continue
 			}
+			shards[k].drop(uid)
+			if hasValue {
+				shards[k].insert(newValue.Value, uid)
+			}
+			changedKeys[k] = true
 		}
 	}
 
-	// 6. move every asked shard to the same cursor.
+	// 6. move every asked shard to the same cursor; write it only when its values changed or when the
+	//    history to replay behind its file grew too long.
+	historyBehindIsLong := len(located) >= attrShardRewriteLag
 	for k, s := range shards {
 		if maps.Equal(s.Cursor, next) {
 			continue
 		}
 		s.Cursor = next
-		storeAttrShard(i.repoPath, k, s)
+		if changedKeys[k] || historyBehindIsLong {
+			storeAttrShard(i.repoPath, k, s)
+		}
 	}
 	return nil
 }
@@ -249,6 +266,15 @@ func (s *attrShard) insert(value, uid string) {
 	if at, found := slices.BinarySearch(uids, uid); !found {
 		s.Values[value] = slices.Insert(uids, at, uid)
 	}
+}
+
+func (s *attrShard) valueOf(uid string) (string, bool) {
+	for v, uids := range s.Values {
+		if _, found := slices.BinarySearch(uids, uid); found {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 func (s *attrShard) drop(uid string) {

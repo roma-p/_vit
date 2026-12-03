@@ -459,3 +459,48 @@ func TestAttrIndexRefreshIgnoresAnOrphanedTransaction(t *testing.T) {
 		t.Fatalf("an orphan holds the cursor: %v, head %v", shard.Cursor, head)
 	}
 }
+
+// A shard whose values did not change keeps its file and its older cursor: rewriting ~2 MB at 50k assets
+// to move a cursor costs more than replaying the entries next time.
+func TestAttrIndexRefreshKeepsTheFileOfAnUnchangedShard(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod", "seq": "20"})
+	built := mustShards(t, repo, "task")["task"].Cursor
+
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod", "seq": "30"})
+	recordAttr(t, repo, "u1", "seq", "task")
+	if err := history.Record(context.Background(), repo, "", types.HistoryEntry{UID: "meta"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := mustShards(t, repo, "task")["task"].Values; got["mod"] == nil {
+		t.Fatalf("task = %v", got)
+	}
+	disk, err := readAttrShard(repo, "task", 1)
+	if err != nil || !maps.Equal(disk.Cursor, built) {
+		t.Fatalf("an unchanged shard was rewritten: %+v %v", disk, err)
+	}
+}
+
+// Past attrShardRewriteLag entries behind, the file is rewritten anyway, so the replay stays short.
+func TestAttrIndexRefreshRewritesAShardLaggingTooFar(t *testing.T) {
+	repo := t.TempDir()
+	lag := attrShardRewriteLag
+	attrShardRewriteLag = 3
+	t.Cleanup(func() { attrShardRewriteLag = lag })
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
+	built := mustShards(t, repo, "task")["task"].Cursor
+	for range 3 {
+		if err := history.Record(context.Background(), repo, "", types.HistoryEntry{UID: "meta"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustShards(t, repo, "task")
+
+	head, _ := history.Head(repo)
+	disk, err := readAttrShard(repo, "task", 1)
+	if err != nil || maps.Equal(disk.Cursor, built) || !maps.Equal(disk.Cursor, head) {
+		t.Fatalf("a shard lagging too far was not rewritten: %+v %v", disk, err)
+	}
+}
