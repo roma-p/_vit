@@ -62,19 +62,21 @@ func FindVitRepoFromPath(path string, ignoreNonExisting bool) (string, string, e
 			break
 		}
 		if CheckPathIsVitRepo(currpath) {
-			var relativePath string
-			if absPath == currpath {
-				relativePath = ""
-			} else {
-				relativePath = strings.TrimPrefix(absPath, currpath+string(filepath.Separator))
-				relativePath = PathInternal(relativePath)
-			}
-			return currpath, relativePath, nil
+			return currpath, RelativeToRepo(currpath, absPath), nil
 		}
 		currpath = DirOS(currpath)
 	}
 
 	return "", "", fmt.Errorf("no vit repo path found from: %s", path)
+}
+
+// RelativeToRepo returns absPath relative to the repo root holding it, as an internal path.
+func RelativeToRepo(repoPath, absPath string) string {
+	if absPath == repoPath {
+		return ""
+	}
+	relativePath := strings.TrimPrefix(absPath, repoPath+string(filepath.Separator))
+	return PathInternal(relativePath)
 }
 
 // statRetry stats a path that should exist: on NFS a lookup can fail for a moment (a server

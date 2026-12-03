@@ -144,7 +144,7 @@ func repoRefForPath(
 	path string,
 ) (*types.RepoRef, string, error) {
 	if fsutil.IsAbsOS(path) {
-		repoPath, rel, err := fsutil.FindVitRepoFromPath(fsutil.PathInternal(path), true)
+		repoPath, rel, err := opctx.RepoRoot(fsutil.PathInternal(path))
 		if err != nil {
 			return nil, "", newErrWorkspaceInternal(err, "resolve ref: no repo found for "+path)
 		}

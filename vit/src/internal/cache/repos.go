@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"vit/internal/config"
+	"vit/internal/fsutil"
 )
 
 // ConfigTTL is how long a repo config is served from memory before its file is checked again: a config
@@ -13,11 +14,14 @@ import (
 const ConfigTTL = 60 * time.Second
 
 var loadRepoConfig = config.LoadRepoConfig
+var findVitRepo = fsutil.FindVitRepoFromPath
 
-// Repos keeps what was read about repos: their configs. A config it returns is shared: never modify it.
+// Repos keeps what was read about repos: their roots and their configs. A config it returns is shared:
+// never modify it.
 type Repos struct {
 	mu      sync.Mutex
 	entries map[string]*configEntry
+	roots   map[string]bool
 	now     func() time.Time
 }
 
@@ -30,7 +34,38 @@ type configEntry struct {
 }
 
 func NewRepos() *Repos {
-	return &Repos{entries: map[string]*configEntry{}, now: time.Now}
+	return &Repos{entries: map[string]*configEntry{}, roots: map[string]bool{}, now: time.Now}
+}
+
+// Root returns the root of the repo holding path, and path relative to it. A root found once is known
+// without touching the disk again: vit refuses nested repos, so the first known root above path is the
+// repo holding it.
+func (c *Repos) Root(path string) (string, string, error) {
+	absPath, err := fsutil.AbsOS(path)
+	if err != nil {
+		return "", "", err
+	}
+
+	for dir := absPath; ; {
+		if c.isKnownRoot(dir) {
+			return dir, fsutil.RelativeToRepo(dir, absPath), nil
+		}
+		parent := fsutil.DirOS(dir)
+		isTop := parent == dir
+		if isTop {
+			break
+		}
+		dir = parent
+	}
+
+	root, rel, err := findVitRepo(path, true)
+	if err != nil {
+		return "", "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.roots[root] = true
+	return root, rel, nil
 }
 
 // Config returns the config of the repo at repoPath: from memory while it is fresh, else after checking
@@ -57,6 +92,7 @@ func (c *Repos) Config(repoPath string) (*config.RepoConfig, error) {
 
 	loaded, err := loadRepoConfig(repoPath)
 	if err != nil {
+		c.forgetRoot(repoPath)
 		return nil, err
 	}
 	e.config, e.checkedAt = loaded, now
@@ -74,6 +110,18 @@ func (c *Repos) Invalidate(repoPath string) {
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+func (c *Repos) isKnownRoot(dir string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roots[dir]
+}
+
+func (c *Repos) forgetRoot(repoPath string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.roots, repoPath)
+}
 
 func (c *Repos) entry(repoPath string) *configEntry {
 	c.mu.Lock()

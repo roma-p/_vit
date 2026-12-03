@@ -45,7 +45,7 @@ func NewOperationContext(ctx context.Context, repos *cache.Repos, fullAssetPath 
 		return nil, "", newErrNoRepo(userPath)
 	}
 	fullAssetPath = fsutil.PathInternal(fullAssetPath)
-	repoPath, assetPath, err := fsutil.FindVitRepoFromPath(fullAssetPath, true)
+	repoPath, assetPath, err := repos.Root(fullAssetPath)
 	if err != nil {
 		return nil, "", newErrNoRepo(userPath)
 	}
@@ -104,6 +104,11 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 		}
 	}
 	return &types.RepoRef{UID: uid}
+}
+
+// RepoRoot returns the root of the repo holding path, and path relative to it.
+func (o *OperationContext) RepoRoot(path string) (string, string, error) {
+	return o.repos.Root(path)
 }
 
 func (o *OperationContext) AddRepoConfig(repoPath string) (string, error) {

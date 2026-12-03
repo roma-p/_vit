@@ -2,6 +2,7 @@ package cache
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -136,4 +137,79 @@ func TestReposConfigReadARepoOnceForParallelCallers(t *testing.T) {
 	if loads.Load() != 1 {
 		t.Fatalf("%d reads for 50 parallel callers", loads.Load())
 	}
+}
+
+// countWalks counts the walks up the disk looking for a repo root.
+func countWalks(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	var walks atomic.Int32
+	find := findVitRepo
+	findVitRepo = func(path string, ignoreNonExisting bool) (string, string, error) {
+		walks.Add(1)
+		return find(path, ignoreNonExisting)
+	}
+	t.Cleanup(func() { findVitRepo = find })
+	return &walks
+}
+
+func TestReposRootIsFoundOnceThenKnown(t *testing.T) {
+	repo := newConfigRepo(t)
+	c := NewRepos()
+	walks := countWalks(t)
+
+	root, rel, err := c.Root(filepath.Join(repo, "shot", "sh010"))
+	if err != nil || root != repo || rel != "shot/sh010" {
+		t.Fatalf("Root = %q %q %v", root, rel, err)
+	}
+	root, rel, err = c.Root(filepath.Join(repo, "lib", "char", "hero"))
+	if err != nil || root != repo || rel != "lib/char/hero" {
+		t.Fatalf("Root = %q %q %v", root, rel, err)
+	}
+	root, rel, err = c.Root(repo)
+	if err != nil || root != repo || rel != "" {
+		t.Fatalf("Root = %q %q %v", root, rel, err)
+	}
+	if walks.Load() != 1 {
+		t.Fatalf("%d walks on the disk for one repo", walks.Load())
+	}
+}
+
+func TestReposRootIsForgottenWhenItsConfigIsGone(t *testing.T) {
+	repo := newConfigRepo(t)
+	c := NewRepos()
+	walks := countWalks(t)
+	if _, _, err := c.Root(repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(config.RepoConfigPath(repo)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.Config(repo); err == nil {
+		t.Fatal("a missing config was read")
+	}
+	if _, _, err := c.Root(repo); err != nil {
+		t.Fatal(err)
+	}
+	if walks.Load() != 2 {
+		t.Fatalf("a root whose config is gone was still known (%d walks)", walks.Load())
+	}
+}
+
+func TestReposRootForParallelCallers(t *testing.T) {
+	repo := newConfigRepo(t)
+	c := NewRepos()
+
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			root, _, err := c.Root(filepath.Join(repo, "shot", fmt.Sprint(i)))
+			if err != nil || root != repo {
+				t.Errorf("Root = %q %v", root, err)
+			}
+		}()
+	}
+	wg.Wait()
 }
