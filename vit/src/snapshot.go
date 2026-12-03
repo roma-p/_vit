@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"vit/internal/fsutil"
 
 	"vit/internal/blob"
 	"vit/internal/db"
@@ -286,54 +285,18 @@ func (o *operationCommit) Finish(
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
-	presentCommits(ctx, opctx, dbClient, logger, p, o.productCommits)
-	presentCommits(ctx, opctx, dbClient, logger, p, []*operationCommit{o})
-}
-
-// presentCommits updates the dependency graph of each commit in sequence, presents their files side by
-// side, then writes their pointers. Products go before their origin, which links to them.
-func presentCommits(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
-	logger *slog.Logger,
-	p workspace.Presenter,
-	commits []*operationCommit,
-) {
-	refs := make([]*types.Ref, len(commits))
-	graphs := make([]*types.DepGraph, len(commits))
-	for i, c := range commits {
-		refs[i], graphs[i] = c.updateDepGraph(ctx, opctx, dbClient, logger)
-		fillProviderRepoPaths(opctx, graphs[i])
+	var products []*presentation
+	for _, pc := range o.productCommits {
+		products = append(products, commitPresentation(ctx, opctx, dbClient, logger, pc))
+	}
+	presentAll(ctx, opctx, logger, p, products)
+	for i, pc := range o.productCommits {
+		pc.CommitPath = products[i].workspace
 	}
 
-	paths := make([]string, len(commits))
-	_ = fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(commits)), func(i int) error {
-		var err error
-		paths[i], err = workspace.PresentCommitFiles(ctx, p, workspace.PresentCommitRequest{
-			Ref:          refs[i],
-			BranchName:   commits[i].Ref.BranchName,
-			User:         opctx.User,
-			Date:         opctx.TimeStamp,
-			Content:      commits[i].contentNode,
-			Dependencies: graphs[i],
-		})
-		if err != nil {
-			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
-		}
-		return nil
-	})
-
-	for i, c := range commits {
-		if paths[i] == "" {
-			continue
-		}
-		if err := workspace.WritePointer(ctx, opctx.JSONPool, refs[i], paths[i]); err != nil {
-			logger.Log(ctx, slog.LevelError, "workspace present failed", "err", err)
-			continue
-		}
-		c.CommitPath = paths[i]
-	}
+	origin := commitPresentation(ctx, opctx, dbClient, logger, o)
+	presentAll(ctx, opctx, logger, p, []*presentation{origin})
+	o.CommitPath = origin.workspace
 }
 
 func (o *operationCommit) updateDepGraph(
@@ -464,15 +427,4 @@ func isNoChangeToCommit(err error) bool {
 		return ve.Name == types.ErrNoChangeToCommit
 	}
 	return false
-}
-
-func fillProviderRepoPaths(opctx *opcontext.OperationContext, g *types.DepGraph) {
-	if g == nil {
-		return
-	}
-	for i := range g.Edges {
-		if p := g.Edges[i].Provider; p != nil && p.RepoPath == "" {
-			p.RepoPath = opctx.RepoRefFor(p.RepoUID).Path
-		}
-	}
 }
