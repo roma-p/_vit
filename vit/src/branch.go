@@ -38,7 +38,7 @@ func (c *Client) Branch(
 	}
 
 	var branchWorkspacePaths []string
-	err = opcontext.WithOperationContext(ctx, path, func(
+	err = c.withOperation(ctx, path, func(
 		opctx *opcontext.OperationContext,
 		path string, // internal here
 	) error {

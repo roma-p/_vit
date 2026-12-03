@@ -42,7 +42,7 @@ func (c *Client) SourcePush(
 
 	op := &operationSourcePush{restrict: restrict}
 
-	err = opcontext.WithOperationContext(
+	err = c.withOperation(
 		ctx,
 		path,
 		func(opctx *opcontext.OperationContext, pathProducer string) error {

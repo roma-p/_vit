@@ -21,7 +21,7 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := opcontext.WithOperationContext(ctx, filepath.Join(repoPath, "props", "chair", "leg"), func(opctx *opcontext.OperationContext, assetPath string) error {
+	err := client.withOperation(ctx, filepath.Join(repoPath, "props", "chair", "leg"), func(opctx *opcontext.OperationContext, assetPath string) error {
 		assetPath = fsutil.PathInternal(assetPath)
 		dbClient, err := db.NewClient(ctx, opctx, client.logger)
 		if err != nil {

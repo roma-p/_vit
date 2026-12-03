@@ -50,7 +50,7 @@ func (c *Client) Add(
 
 	var pathbranch string
 
-	err = opcontext.WithOperationContext(ctx, assetPath, func(
+	err = c.withOperation(ctx, assetPath, func(
 		opctx *opcontext.OperationContext,
 		assetPath string, // assetPath is internal here.
 	) error {

@@ -26,7 +26,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 	c.logger.Info("Ls", "path", path, "lineage", req.Lineage)
 
 	var out *types.LsResult
-	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		dbClient, err := db.NewClient(ctx, opctx, c.logger)
 		if err != nil {
 			return err

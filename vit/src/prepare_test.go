@@ -181,7 +181,7 @@ func withCommitContext(
 ) {
 	t.Helper()
 	ctx := context.Background()
-	err := opcontext.WithOperationContext(ctx, branchPath, func(opctx *opcontext.OperationContext, path string) error {
+	err := client.withOperation(ctx, branchPath, func(opctx *opcontext.OperationContext, path string) error {
 		ref, err := workspace.ResolveRefFromPath(ctx, opctx, path)
 		if err != nil {
 			return err

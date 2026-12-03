@@ -34,7 +34,7 @@ func (c *Client) SourcePull(
 
 	op := &operationSourcePull{SourceNames: sourceNames}
 
-	err = opcontext.WithOperationContext(
+	err = c.withOperation(
 		ctx,
 		path,
 		func(opctx *opcontext.OperationContext, pathConsumer string) error {

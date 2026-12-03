@@ -55,7 +55,7 @@ func (c *Client) AttrLs(ctx context.Context, path string) (*types.AttrResult, er
 	c.logger.Info("AttrLs", "path", path)
 
 	var out *types.AttrResult
-	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		dbClient, err := db.NewClient(ctx, opctx, c.logger)
 		if err != nil {
 			return err
@@ -191,7 +191,7 @@ func (c *Client) runAttr(
 	}
 
 	var out *types.AttrResult
-	err = opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err = c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		dbClient, err := db.NewClient(ctx, opctx, c.logger)
 		if err != nil {
 			return err

@@ -16,7 +16,7 @@ func (c *Client) Log(ctx context.Context, path string) (*types.HistoryLogResult,
 	c.logger.Info("Log", "path", path)
 
 	var out *types.HistoryLogResult
-	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, _ string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, _ string) error {
 		entries, err := history.ReadAll(opctx.RepoPath(), opctx.Site())
 		if err != nil {
 			return types.NewInternalVitError(

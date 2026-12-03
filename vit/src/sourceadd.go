@@ -44,7 +44,7 @@ func (c *Client) SourceAdd(
 	}
 
 	var aliasPath string
-	err = opcontext.WithOperationContext(
+	err = c.withOperation(
 		ctx,
 		pathObjectConsumer,
 		func(opctx *opcontext.OperationContext, pathObjectConsumer string) error {
@@ -91,7 +91,7 @@ func (c *Client) SourceAdd(
 				return err
 			}
 
-			registerCrossRepo(ctx, c.logger, refConsumer, refSource)
+			c.registerCrossRepo(ctx, refConsumer, refSource)
 			rel, ok, err := workspace.ResolveWorkspacePathFromRef(refConsumer.RepoPath, refConsumer)
 			if err != nil {
 				return err

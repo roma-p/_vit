@@ -32,7 +32,7 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 
 	var pathCommit string
 
-	err = opcontext.WithOperationContext(ctx, path, func(
+	err = c.withOperation(ctx, path, func(
 		opctx *opcontext.OperationContext,
 		path string, // path is internal here.
 	) error {

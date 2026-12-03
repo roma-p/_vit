@@ -50,7 +50,7 @@ func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*type
 	c.logger.Info("MetaLs", "path", path, "keys", keys)
 
 	var out *types.MetaResult
-	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		ref, err := resolveMetaInputRef(ctx, opctx, p)
 		if err != nil {
 			return err
@@ -196,7 +196,7 @@ func (c *Client) runMeta(
 	}
 
 	var out *types.MetaResult
-	err = opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err = c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		ref, err := resolveMetaInputRef(ctx, opctx, p)
 		if err != nil {
 			return err

@@ -20,7 +20,7 @@ func (c *Client) FuzzyCandidates(ctx context.Context, path, query, selected stri
 	}
 
 	var out []string
-	err := opcontext.WithOperationContext(ctx, path, func(opctx *opcontext.OperationContext, _ string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, _ string) error {
 		dbClient, err := db.NewClient(ctx, opctx, c.logger)
 		if err != nil {
 			return err

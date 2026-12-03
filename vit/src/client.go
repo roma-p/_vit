@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
@@ -25,6 +26,10 @@ func NewClient(ctx context.Context, logger *slog.Logger, progress types.Progress
 }
 
 func (c *Client) Dispose() {
+}
+
+func (c *Client) withOperation(ctx context.Context, path string, fn func(*opcontext.OperationContext, string) error) error {
+	return opcontext.WithOperationContext(ctx, path, fn)
 }
 
 // resolveUserPath transform path user gave according following rules:
