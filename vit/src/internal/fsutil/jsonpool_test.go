@@ -136,3 +136,68 @@ func TestReleaseWriteLocksKeepsTheDataCached(t *testing.T) {
 		t.Fatalf("write lock not taken again: %v", err)
 	}
 }
+
+func TestFlushForWriteSkipsAnUnchangedFile(t *testing.T) {
+	dir := t.TempDir()
+	same, changed, created := filepath.Join(dir, "same.json"), filepath.Join(dir, "changed.json"), filepath.Join(dir, "created.json")
+	for _, p := range []string{same, changed} {
+		if err := NewJSONHandlerFromPath(p, &testData{Name: "before"}).Write(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sameBefore, _ := os.Stat(same)
+	changedBefore, _ := os.Stat(changed)
+
+	pool := NewJSONHandlerPool()
+	defer pool.ReleaseAll()
+	if _, err := ResolveHandler[testData](context.Background(), pool, same, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ResolveHandler[testData](context.Background(), pool, changed, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Data.Name = "after"
+	if _, err := ResolveHandler(context.Background(), pool, created, true, &testData{Name: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+
+	sameAfter, _ := os.Stat(same)
+	changedAfter, _ := os.Stat(changed)
+	if !os.SameFile(sameBefore, sameAfter) {
+		t.Fatal("an unchanged file was written again")
+	}
+	if os.SameFile(changedBefore, changedAfter) {
+		t.Fatal("a changed file was not written")
+	}
+	if got, err := NewJSONHandlerFromFile[testData](created); err != nil || got.Data.Name != "new" {
+		t.Fatalf("a new file was not written: %v %v", got, err)
+	}
+}
+
+func TestAWrittenHandlerSkipsWritingTheSameDataAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.json")
+	h := NewJSONHandlerFromPath(path, &testData{Name: "a"})
+	if err := h.Write(); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(path)
+
+	if err := h.Write(); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(path)
+	if !os.SameFile(before, after) {
+		t.Fatal("the same data was written twice")
+	}
+	h.Data.Name = "b"
+	if err := h.Write(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := NewJSONHandlerFromFile[testData](path); got.Data.Name != "b" {
+		t.Fatalf("got %q after a change", got.Data.Name)
+	}
+}

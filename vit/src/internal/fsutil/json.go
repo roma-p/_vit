@@ -1,6 +1,8 @@
 package fsutil
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +14,9 @@ import (
 type JSONHandler[T any] struct {
 	Filepath string
 	Data     *T
+
+	onDisk    [sha256.Size]byte
+	hasOnDisk bool
 }
 
 // FilePath returns the file path of the handler.
@@ -31,14 +36,11 @@ type AnyJSONHandler interface {
 
 // NewJSONHandlerFromFile loads a JSON file from disk into a new handler.
 func NewJSONHandlerFromFile[T any](filepath string) (*JSONHandler[T], error) {
-	data, err := jsonRead[T](filepath)
-	if err != nil {
+	h := &JSONHandler[T]{Filepath: filepath}
+	if err := h.Read(); err != nil {
 		return nil, err
 	}
-	return &JSONHandler[T]{
-		Filepath: filepath,
-		Data:     data,
-	}, nil
+	return h, nil
 }
 
 // NewJSONHandlerFromPath creates a new handler for a given path and sets its internal data.
@@ -51,20 +53,38 @@ func NewJSONHandlerFromPath[T any](filepath string, data *T) *JSONHandler[T] {
 }
 
 // Write writes the handler's data to disk atomically (temp file + rename)
-// so concurrent readers never see partial data.
+// so concurrent readers never see partial data. Data encoding to the bytes last read or written is not
+// written again.
 // Caller is responsible for holding the write lock (via JSONHandlerPool).
 // Creates parent directories if they don't exist.
 func (j *JSONHandler[T]) Write() error {
-	return jsonWrite(j.Filepath, j.Data)
+	b, err := jsonEncode(j.Data)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	isUnchanged := j.hasOnDisk && sum == j.onDisk
+	if isUnchanged {
+		return nil
+	}
+	if err := WriteFileAtomic(j.Filepath, 0o644, func(f *os.File) error {
+		_, err := f.Write(b)
+		return err
+	}); err != nil {
+		return err
+	}
+	j.onDisk, j.hasOnDisk = sum, true
+	return nil
 }
 
 // Read loads the JSON file from disk into the handler's Data field.
 func (j *JSONHandler[T]) Read() error {
-	data, err := jsonRead[T](j.Filepath)
+	data, raw, err := jsonRead[T](j.Filepath)
 	if err != nil {
 		return err
 	}
 	j.Data = data
+	j.onDisk, j.hasOnDisk = sha256.Sum256(raw), true
 	return nil
 }
 
@@ -73,43 +93,42 @@ const (
 	jsonReadRetryDelay = 100 * time.Millisecond
 )
 
-func jsonRead[T any](filename string) (*T, error) {
+func jsonRead[T any](filename string) (*T, []byte, error) {
 	var lastErr error
 	for attempt := range jsonReadMaxRetries {
-		data, err := jsonReadOnce[T](filename)
+		data, raw, err := jsonReadOnce[T](filename)
 		if err == nil {
-			return data, nil
+			return data, raw, nil
 		}
 		// Only retry on decode errors (likely a concurrent write mid-rename).
 		// File-not-found or permission errors won't resolve with a retry.
 		if !isDecodeError(err) {
-			return nil, err
+			return nil, nil, err
 		}
 		lastErr = err
 		if attempt < jsonReadMaxRetries-1 {
 			time.Sleep(jsonReadRetryDelay)
 		}
 	}
-	return nil, fmt.Errorf("failed to read JSON after %d attempts: %w", jsonReadMaxRetries, lastErr)
+	return nil, nil, fmt.Errorf("failed to read JSON after %d attempts: %w", jsonReadMaxRetries, lastErr)
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func jsonReadOnce[T any](filename string) (*T, error) {
-	file, err := os.Open(filename)
+func jsonReadOnce[T any](filename string) (*T, []byte, error) {
+	raw, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer file.Close()
 
-	decoder := json.NewDecoder(file)
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 
 	var data T
 	if err := decoder.Decode(&data); err != nil {
-		return nil, &jsonDecodeError{filename: filename, err: err}
+		return nil, nil, &jsonDecodeError{filename: filename, err: err}
 	}
-	return &data, nil
+	return &data, raw, nil
 }
 
 type jsonDecodeError struct {
@@ -130,10 +149,12 @@ func isDecodeError(err error) bool {
 	return ok
 }
 
-func jsonWrite[T any](filename string, data *T) error {
-	return WriteFileAtomic(filename, 0o644, func(f *os.File) error {
-		encoder := json.NewEncoder(f)
-		encoder.SetEscapeHTML(false)
-		return encoder.Encode(data)
-	})
+func jsonEncode[T any](data *T) ([]byte, error) {
+	var b bytes.Buffer
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(data); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }

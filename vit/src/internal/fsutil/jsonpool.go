@@ -62,12 +62,10 @@ func ResolveHandler[T any](
 			if err != nil {
 				return nil, err
 			}
-			fresh, err := jsonRead[T](path)
-			if err != nil {
+			if err := jsonhandler.Read(); err != nil {
 				ReleaseExclusiveLock(lockDir)
 				return nil, fmt.Errorf("re-read on escalation failed for %s: %w", path, err)
 			}
-			jsonhandler.Data = fresh
 			existing.forWrite = true
 			existing.lockDir = lockDir
 			existing.lockID = lockID
