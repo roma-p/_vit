@@ -48,6 +48,14 @@ func NewAttrIndex(repoPath string) *AttrIndex {
 	return &AttrIndex{repoPath: repoPath, shards: map[string]*attrShard{}}
 }
 
+func InitAttrIndex(repoPath string) error {
+	build := &attrIndexBuild{Cursor: history.Cursor{}, Format: attrIndexFormat}
+	if err := fsutil.NewJSONHandlerFromPath(pathAttrIndexBuild(repoPath), build).Write(); err != nil {
+		return newErrDBInternal(err, "failed to write the attribute index build")
+	}
+	return nil
+}
+
 // get resolve shards for given set of attr keys.
 func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrShard, error) {
 	if i.build == nil {

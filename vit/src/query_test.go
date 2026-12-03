@@ -1,6 +1,8 @@
 package vit
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -111,4 +113,19 @@ func queryAssets(t *testing.T, env *locksEnv, path string, req types.QueryReques
 		out = append(out, r.Asset)
 	}
 	return out
+}
+
+// A new repo starts with an up-to-date empty index: a query keeps it up to date from the history,
+// writing only the keys it reads, and never builds it whole (which would write every key).
+func TestQueryOnANewRepoNeverBuildsTheWholeIndex(t *testing.T) {
+	env := newQueryEnv(t)
+
+	queryAssets(t, env, env.repoPath, types.QueryRequest{Eq: map[string]string{"task": "mod"}})
+
+	if _, err := os.Stat(filepath.Join(env.repoPath, ".vit", "cache", "attrindex", "task.json")); err != nil {
+		t.Fatalf("the queried key has no shard: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.repoPath, ".vit", "cache", "attrindex", "seq.json")); !os.IsNotExist(err) {
+		t.Fatalf("a key not queried was written: the index was built whole (%v)", err)
+	}
 }

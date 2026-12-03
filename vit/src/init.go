@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"vit/internal/config"
+	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/types"
 )
@@ -59,6 +60,9 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 	}
 
 	if err := config.InitRepoConfig(path, ""); err != nil {
+		return nil, err
+	}
+	if err := db.InitAttrIndex(path); err != nil {
 		return nil, err
 	}
 
