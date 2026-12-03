@@ -160,12 +160,21 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 		}
 	}
 
-	// 4. read each relevant tree node
-	for uid, keys := range touched {
-		node, err := readAttrIndexFileTries[types.TreeNode](treeNodeJSONPath(i.repoPath, uid), readTries(true))
-		if err != nil {
-			return err
-		}
+	// 4. read each relevant tree node, side by side
+	uids := slices.Sorted(maps.Keys(touched))
+	nodes := make([]*types.TreeNode, len(uids))
+	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(uids)), func(at int) error {
+		node, err := readAttrIndexFileTries[types.TreeNode](treeNodeJSONPath(i.repoPath, uids[at]), readTries(true))
+		nodes[at] = node
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	for at, uid := range uids {
+		node := nodes[at]
+		keys := touched[uid]
 
 		// a deleted asset (nil) or a removed key (tombstone) has no live value
 		live := map[string]types.AttrValue{}
