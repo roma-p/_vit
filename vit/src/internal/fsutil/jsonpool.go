@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 )
 
 // JSONHandlerPool caches JSON file handlers and manages their locks.
@@ -133,6 +134,27 @@ func (p *JSONHandlerPool) FlushForWrite() error {
 		return fmt.Errorf("flush wrote %s: %w", path, ErrConcurrentWrite)
 	}
 	return nil
+}
+
+// ChangedFiles returns the files the next FlushForWrite will write: the files held by WriteFileOnFlush,
+// then the JSON files resolved for write whose data changed, in the order they are written.
+func (p *JSONHandlerPool) ChangedFiles() ([]string, error) {
+	changed := slices.Clone(p.fileWritesOrder)
+	for _, path := range p.order {
+		entry, ok := p.data[path]
+		if !ok || !entry.forWrite {
+			continue
+		}
+		isChanged, err := entry.jsonhandler.Changed()
+		if err != nil {
+			return nil, fmt.Errorf("could not tell whether %s changed: %w", path, err)
+		}
+		if !isChanged {
+			continue
+		}
+		changed = append(changed, path)
+	}
+	return changed, nil
 }
 
 func (p *JSONHandlerPool) lostLock() (string, bool) {

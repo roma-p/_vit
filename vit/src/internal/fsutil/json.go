@@ -32,6 +32,7 @@ type AnyJSONHandler interface {
 	FilePath() string
 	Read() error
 	Write() error
+	Changed() (bool, error)
 }
 
 // NewJSONHandlerFromFile loads a JSON file from disk into a new handler.
@@ -58,13 +59,11 @@ func NewJSONHandlerFromPath[T any](filepath string, data *T) *JSONHandler[T] {
 // Caller is responsible for holding the write lock (via JSONHandlerPool).
 // Creates parent directories if they don't exist.
 func (j *JSONHandler[T]) Write() error {
-	b, err := jsonEncode(j.Data)
+	b, sum, changed, err := j.encodeChange()
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(b)
-	isUnchanged := j.hasOnDisk && sum == j.onDisk
-	if isUnchanged {
+	if !changed {
 		return nil
 	}
 	if err := WriteFileAtomic(j.Filepath, 0o644, func(f *os.File) error {
@@ -75,6 +74,12 @@ func (j *JSONHandler[T]) Write() error {
 	}
 	j.onDisk, j.hasOnDisk = sum, true
 	return nil
+}
+
+// Changed tells whether Write would write: the data does not encode to the bytes last read or written.
+func (j *JSONHandler[T]) Changed() (bool, error) {
+	_, _, changed, err := j.encodeChange()
+	return changed, err
 }
 
 // Read loads the JSON file from disk into the handler's Data field.
@@ -114,6 +119,16 @@ func jsonRead[T any](filename string) (*T, []byte, error) {
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+func (j *JSONHandler[T]) encodeChange() ([]byte, [sha256.Size]byte, bool, error) {
+	b, err := jsonEncode(j.Data)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, false, err
+	}
+	sum := sha256.Sum256(b)
+	isUnchanged := j.hasOnDisk && sum == j.onDisk
+	return b, sum, !isUnchanged, nil
+}
 
 func jsonReadOnce[T any](filename string) (*T, []byte, error) {
 	raw, err := os.ReadFile(filename)

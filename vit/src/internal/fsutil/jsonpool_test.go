@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -223,5 +224,44 @@ func TestAFileToFlushIsWrittenByTheFlushOnly(t *testing.T) {
 	pool.ReleaseWriteLocks()
 	if _, ok := pool.FileToFlush(path); ok {
 		t.Fatal("still held after the write")
+	}
+}
+
+func TestChangedFilesListsWhatTheFlushWillWrite(t *testing.T) {
+	dir := t.TempDir()
+	same, changed, created, read := filepath.Join(dir, "same.json"), filepath.Join(dir, "changed.json"), filepath.Join(dir, "created.json"), filepath.Join(dir, "read.json")
+	held := filepath.Join(dir, "held.json")
+	for _, p := range []string{same, changed, read} {
+		if err := NewJSONHandlerFromPath(p, &testData{Name: "before"}).Write(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := NewJSONHandlerPool()
+	defer pool.ReleaseAll()
+	ctx := context.Background()
+	if _, err := ResolveHandler[testData](ctx, pool, same, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ResolveHandler[testData](ctx, pool, changed, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Data.Name = "after"
+	if _, err := ResolveHandler(ctx, pool, created, true, &testData{Name: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ResolveHandler[testData](ctx, pool, read, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Data.Name = "changed but read only"
+	pool.WriteFileOnFlush(held, []byte("doc"))
+
+	got, err := pool.ChangedFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{held, changed, created}; !slices.Equal(got, want) {
+		t.Fatalf("ChangedFiles = %v, want %v", got, want)
 	}
 }
