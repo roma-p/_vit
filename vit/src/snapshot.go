@@ -269,13 +269,13 @@ func (o *operationCommit) DBUpdate(
 		return err
 	}
 	commitRef := types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID)
-	if err := db.CopyObjectMeta(o.Ref.RepoPath, asset.Data, o.Ref, commitRef); err != nil {
+	if err := db.CopyObjectMeta(opctx, o.Ref.RepoPath, asset.Data, o.Ref, commitRef); err != nil {
 		return err
 	}
 	if len(o.Meta) == 0 {
 		return nil
 	}
-	return db.SetObjectMeta(o.Ref.RepoPath, asset.Data, commitRef, o.Meta, nil, opctx.TimeStamp.UnixMilli())
+	return db.SetObjectMeta(opctx, o.Ref.RepoPath, asset.Data, commitRef, o.Meta, nil)
 }
 
 func (o *operationCommit) Finish(

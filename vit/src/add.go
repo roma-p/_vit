@@ -243,7 +243,7 @@ func (o *operationAdd) DBUpdate(
 	}
 	for _, name := range append([]string{types.DefaultBranchName}, o.Branches...) {
 		ref := types.NewRefBranch(o.RepoRef, o.AssetPath, name)
-		if err := db.SetObjectMeta(o.RepoRef.Path, asset.Data, ref, o.Meta, nil, opctx.TimeStamp.UnixMilli()); err != nil {
+		if err := db.SetObjectMeta(opctx, o.RepoRef.Path, asset.Data, ref, o.Meta, nil); err != nil {
 			return err
 		}
 	}

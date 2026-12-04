@@ -69,7 +69,7 @@ func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*type
 		if err != nil {
 			return err
 		}
-		meta, err := db.GetVisibleMeta(ref.RepoPath, asset.Data, ref)
+		meta, err := db.GetVisibleMeta(opctx, ref.RepoPath, asset.Data, ref)
 		if err != nil {
 			return err
 		}
@@ -122,7 +122,7 @@ func (o *operationMeta) Validate(
 	if o.Ref, err = db.ResolveMetaRef(asset.Data, o.Ref); err != nil {
 		return err
 	}
-	visible, err := db.GetVisibleMeta(o.Ref.RepoPath, asset.Data, o.Ref)
+	visible, err := db.GetVisibleMeta(opctx, o.Ref.RepoPath, asset.Data, o.Ref)
 	if err != nil {
 		return err
 	}
@@ -154,10 +154,10 @@ func (o *operationMeta) DBUpdate(
 	if err != nil {
 		return err
 	}
-	if err := db.SetObjectMeta(o.Ref.RepoPath, asset.Data, o.Ref, o.Set, o.Rm, opctx.TimeStamp.UnixMilli()); err != nil {
+	if err := db.SetObjectMeta(opctx, o.Ref.RepoPath, asset.Data, o.Ref, o.Set, o.Rm); err != nil {
 		return err
 	}
-	o.visible, err = db.GetVisibleMeta(o.Ref.RepoPath, asset.Data, o.Ref)
+	o.visible, err = db.GetVisibleMeta(opctx, o.Ref.RepoPath, asset.Data, o.Ref)
 	return err
 }
 

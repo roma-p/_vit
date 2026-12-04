@@ -363,11 +363,11 @@ func (o *operationBranch) DBUpdate(
 		}
 
 		branchRef := types.NewRefBranch(o.InputRef.RepoRef(), o.InputRef.AssetPath, name)
-		if err := db.CopyObjectMeta(o.InputRef.RepoPath, asset.Data, o.InputRef, branchRef); err != nil {
+		if err := db.CopyObjectMeta(opctx, o.InputRef.RepoPath, asset.Data, o.InputRef, branchRef); err != nil {
 			return err
 		}
 		if len(o.Meta) > 0 {
-			if err := db.SetObjectMeta(o.InputRef.RepoPath, asset.Data, branchRef, o.Meta, nil, opctx.TimeStamp.UnixMilli()); err != nil {
+			if err := db.SetObjectMeta(opctx, o.InputRef.RepoPath, asset.Data, branchRef, o.Meta, nil); err != nil {
 				return err
 			}
 		}

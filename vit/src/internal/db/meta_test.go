@@ -5,10 +5,21 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
+
+func metaOpctx() *opcontext.OperationContext {
+	return &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
+}
+
+func at(opctx *opcontext.OperationContext, ms int64) *opcontext.OperationContext {
+	opctx.TimeStamp = time.UnixMilli(ms)
+	return opctx
+}
 
 func metaAsset() (*types.Asset, *types.RepoRef) {
 	repoRef := &types.RepoRef{Path: "/repo", Site: "siteA"}
@@ -31,10 +42,11 @@ func metaRefs(repoRef *types.RepoRef, assetPath string) map[string]*types.Ref {
 }
 
 func TestSmallMetaStayInTheObject(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	for kind, ref := range metaRefs(repoRef, a.AssetPath) {
-		if err := SetObjectMeta(repo, a, ref, map[string]json.RawMessage{"fps": json.RawMessage(`24`)}, nil, 10); err != nil {
+		if err := SetObjectMeta(at(opctx, 10), repo, a, ref, map[string]json.RawMessage{"fps": json.RawMessage(`24`)}, nil); err != nil {
 			t.Fatal(kind, err)
 		}
 		meta, inFile, _ := objectMeta(a, ref)
@@ -48,23 +60,24 @@ func TestSmallMetaStayInTheObject(t *testing.T) {
 }
 
 func TestBigMetaMoveToTheirDocumentAndBack(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	big := json.RawMessage(`{"nodes":["` + strings.Repeat("n", metaInlineMax) + `"]}`)
 	for kind, ref := range metaRefs(repoRef, a.AssetPath) {
-		if err := SetObjectMeta(repo, a, ref, map[string]json.RawMessage{"fps": json.RawMessage(`24`), "scene": big}, nil, 10); err != nil {
+		if err := SetObjectMeta(at(opctx, 10), repo, a, ref, map[string]json.RawMessage{"fps": json.RawMessage(`24`), "scene": big}, nil); err != nil {
 			t.Fatal(kind, err)
 		}
 		meta, inFile, _ := objectMeta(a, ref)
 		if !*inFile || *meta != nil {
 			t.Fatalf("%s: inline %v file %v", kind, *meta, *inFile)
 		}
-		got, err := GetObjectMeta(repo, a, ref)
+		got, err := GetObjectMeta(opctx, repo, a, ref)
 		if err != nil || string(got.GetLive()["fps"]) != "24" || len(got.GetLive()["scene"]) < metaInlineMax {
 			t.Fatalf("%s: read back %v (%v)", kind, got, err)
 		}
 
-		if err := SetObjectMeta(repo, a, ref, nil, []string{"scene"}, 20); err != nil {
+		if err := SetObjectMeta(at(opctx, 20), repo, a, ref, nil, []string{"scene"}); err != nil {
 			t.Fatal(kind, err)
 		}
 		meta, inFile, _ = objectMeta(a, ref)
@@ -75,10 +88,11 @@ func TestBigMetaMoveToTheirDocumentAndBack(t *testing.T) {
 }
 
 func TestAMetaDocumentWithoutItsMarkerIsIgnored(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	ref := types.NewRefCommit(repoRef, a.AssetPath, "c1")
-	if err := SetObjectMeta(repo, a, ref, map[string]json.RawMessage{"dcc": json.RawMessage(`"maya"`)}, nil, 10); err != nil {
+	if err := SetObjectMeta(at(opctx, 10), repo, a, ref, map[string]json.RawMessage{"dcc": json.RawMessage(`"maya"`)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := pathObjectMeta(repo, a, ref)
@@ -89,45 +103,48 @@ func TestAMetaDocumentWithoutItsMarkerIsIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := GetObjectMeta(repo, a, ref)
+	got, err := GetObjectMeta(opctx, repo, a, ref)
 	if err != nil || string(got.GetLive()["dcc"]) != `"maya"` {
 		t.Fatalf("got %v (%v): the inline meta must stay the truth without the marker", got, err)
 	}
 }
 
 func TestMetaNeedAnObjectThatExists(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	set := map[string]json.RawMessage{"fps": json.RawMessage(`24`)}
-	if err := SetObjectMeta(repo, a, types.NewRefCommit(repoRef, a.AssetPath, "nope"), set, nil, 1); !types.IsErrCode(err, types.ErrAssetObjectNotFound) {
+	if err := SetObjectMeta(at(opctx, 1), repo, a, types.NewRefCommit(repoRef, a.AssetPath, "nope"), set, nil); !types.IsErrCode(err, types.ErrAssetObjectNotFound) {
 		t.Fatalf("unknown commit: %v", err)
 	}
-	if err := SetObjectMeta(repo, a, types.NewRefTagFloating(repoRef, a.AssetPath, "approved", "siteA"), set, nil, 1); !types.IsErrCode(err, types.ErrMeta) {
+	if err := SetObjectMeta(at(opctx, 1), repo, a, types.NewRefTagFloating(repoRef, a.AssetPath, "approved", "siteA"), set, nil); !types.IsErrCode(err, types.ErrMeta) {
 		t.Fatalf("floating tag: %v", err)
 	}
 }
 
 func TestInlineMetaAreDroppedWhenTheyMoveToTheirDocument(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	ref := types.NewRefBranch(repoRef, a.AssetPath, "base")
-	if err := SetObjectMeta(repo, a, ref, map[string]json.RawMessage{"fps": json.RawMessage(`24`)}, nil, 10); err != nil {
+	if err := SetObjectMeta(at(opctx, 10), repo, a, ref, map[string]json.RawMessage{"fps": json.RawMessage(`24`)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	big := json.RawMessage(`"` + strings.Repeat("x", metaInlineMax) + `"`)
-	if err := SetObjectMeta(repo, a, ref, map[string]json.RawMessage{"scene": big}, nil, 20); err != nil {
+	if err := SetObjectMeta(at(opctx, 20), repo, a, ref, map[string]json.RawMessage{"scene": big}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b := a.Branches["base"]; !b.MetaFile || b.Meta != nil {
 		t.Fatalf("after the move: inline %v, marker %v", b.Meta, b.MetaFile)
 	}
-	got, err := GetObjectMeta(repo, a, ref)
+	got, err := GetObjectMeta(opctx, repo, a, ref)
 	if err != nil || string(got.GetLive()["fps"]) != "24" {
 		t.Fatalf("the document lost the former inline meta: %v (%v)", got, err)
 	}
 }
 
 func TestTagsOfTwoSitesHaveTheirOwnMetaDocument(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	a.SetTag("approved", "siteB", "001", &types.AssetTag{Commit: "c1"})
@@ -136,13 +153,13 @@ func TestTagsOfTwoSitesHaveTheirOwnMetaDocument(t *testing.T) {
 	}
 	refA := types.NewRefTag(repoRef, a.AssetPath, "approved", "001", "siteA")
 	refB := types.NewRefTag(repoRef, a.AssetPath, "approved", "001", "siteB")
-	if err := SetObjectMeta(repo, a, refA, big("a"), nil, 10); err != nil {
+	if err := SetObjectMeta(at(opctx, 10), repo, a, refA, big("a"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetObjectMeta(repo, a, refB, big("b"), nil, 10); err != nil {
+	if err := SetObjectMeta(at(opctx, 10), repo, a, refB, big("b"), nil); err != nil {
 		t.Fatal(err)
 	}
-	gotA, _ := GetObjectMeta(repo, a, refA)
+	gotA, _ := GetObjectMeta(opctx, repo, a, refA)
 	if !strings.HasPrefix(string(gotA.GetLive()["scene"]), `"a`) {
 		t.Fatal("the tag of another site overwrote this one's meta")
 	}
@@ -166,6 +183,7 @@ func TestResolveMetaRefNamesTheObject(t *testing.T) {
 }
 
 func TestATagShowsTheMetaOfItsCommitUnderItsOwn(t *testing.T) {
+	opctx := metaOpctx()
 	repo := t.TempDir()
 	a, repoRef := metaAsset()
 	commit := types.NewRefCommit(repoRef, a.AssetPath, "c1")
@@ -173,18 +191,18 @@ func TestATagShowsTheMetaOfItsCommitUnderItsOwn(t *testing.T) {
 	set := map[string]json.RawMessage{
 		"fps": json.RawMessage(`24`), "dcc": json.RawMessage(`"maya"`), "frames": json.RawMessage(`120`),
 	}
-	if err := SetObjectMeta(repo, a, commit, set, nil, 10); err != nil {
+	if err := SetObjectMeta(at(opctx, 10), repo, a, commit, set, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetObjectMeta(repo, a, tag, map[string]json.RawMessage{"fps": json.RawMessage(`25`)}, []string{"dcc"}, 20); err != nil {
+	if err := SetObjectMeta(at(opctx, 20), repo, a, tag, map[string]json.RawMessage{"fps": json.RawMessage(`25`)}, []string{"dcc"}); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := GetVisibleMeta(repo, a, tag)
+	got, err := GetVisibleMeta(opctx, repo, a, tag)
 	if live := got.GetLive(); err != nil || len(live) != 2 || string(live["fps"]) != "25" || string(live["frames"]) != "120" {
 		t.Fatalf("tag: %v (%v)", live, err)
 	}
-	got, _ = GetVisibleMeta(repo, a, commit)
+	got, _ = GetVisibleMeta(opctx, repo, a, commit)
 	if live := got.GetLive(); len(live) != 3 || string(live["fps"]) != "24" {
 		t.Fatalf("commit: %v", live)
 	}

@@ -270,7 +270,7 @@ func (o *operationTag) DBUpdate(
 	if len(o.Meta) == 0 {
 		return nil
 	}
-	return db.SetObjectMeta(o.InputRef.RepoPath, asset.Data, o.outputRef, o.Meta, nil, opctx.TimeStamp.UnixMilli())
+	return db.SetObjectMeta(opctx, o.InputRef.RepoPath, asset.Data, o.outputRef, o.Meta, nil)
 }
 
 func (o *operationTag) originTagProductDeps() types.AssetDependencies {

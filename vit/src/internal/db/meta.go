@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
@@ -15,7 +16,7 @@ import (
 const metaInlineMax = 512
 
 // GetObjectMeta returns the meta of the object ref names on asset, inline or from their document.
-func GetObjectMeta(repoPath string, a *types.Asset, ref *types.Ref) (types.Meta, error) {
+func GetObjectMeta(opctx *opcontext.OperationContext, repoPath string, a *types.Asset, ref *types.Ref) (types.Meta, error) {
 	meta, inFile, err := objectMeta(a, ref)
 	if err != nil {
 		return nil, err
@@ -34,17 +35,19 @@ func GetObjectMeta(repoPath string, a *types.Asset, ref *types.Ref) (types.Meta,
 	return ret, nil
 }
 
-// SetObjectMeta sets and removes meta of the object ref names on asset (held for write), at time t.
+// SetObjectMeta sets and removes meta of the object ref names on asset (held for write), at the
+// operation time.
 // Small meta stay inline; bigger ones are written to their own document first.
 func SetObjectMeta(
+	opctx *opcontext.OperationContext,
 	repoPath string,
 	a *types.Asset,
 	ref *types.Ref,
 	set map[string]json.RawMessage,
 	rm []string,
-	t int64,
 ) error {
-	cur, err := GetObjectMeta(repoPath, a, ref)
+	t := opctx.TimeStamp.UnixMilli()
+	cur, err := GetObjectMeta(opctx, repoPath, a, ref)
 	if err != nil {
 		return err
 	}
@@ -59,16 +62,16 @@ func SetObjectMeta(
 	for _, k := range rm {
 		cur.Remove(k, t)
 	}
-	return putObjectMeta(repoPath, a, ref, cur)
+	return putObjectMeta(opctx, repoPath, a, ref, cur)
 }
 
 // CopyObjectMeta gives the object to the live meta of the object from, as read, with their dates.
-func CopyObjectMeta(repoPath string, a *types.Asset, from, to *types.Ref) error {
+func CopyObjectMeta(opctx *opcontext.OperationContext, repoPath string, a *types.Asset, from, to *types.Ref) error {
 	from, err := ResolveMetaRef(a, from)
 	if err != nil {
 		return err
 	}
-	m, err := GetVisibleMeta(repoPath, a, from)
+	m, err := GetVisibleMeta(opctx, repoPath, a, from)
 	if err != nil {
 		return err
 	}
@@ -81,10 +84,10 @@ func CopyObjectMeta(repoPath string, a *types.Asset, from, to *types.Ref) error 
 	if len(live) == 0 {
 		return nil
 	}
-	return putObjectMeta(repoPath, a, to, live)
+	return putObjectMeta(opctx, repoPath, a, to, live)
 }
 
-func putObjectMeta(repoPath string, a *types.Asset, ref *types.Ref, cur types.Meta) error {
+func putObjectMeta(opctx *opcontext.OperationContext, repoPath string, a *types.Asset, ref *types.Ref, cur types.Meta) error {
 	meta, inFile, err := objectMeta(a, ref)
 	if err != nil {
 		return err
@@ -131,8 +134,8 @@ func ResolveMetaRef(a *types.Asset, ref *types.Ref) (*types.Ref, error) {
 
 // GetVisibleMeta returns the meta of the object ref names as read: a tag shows the meta of its commit,
 // overlaid by its own.
-func GetVisibleMeta(repoPath string, a *types.Asset, ref *types.Ref) (types.Meta, error) {
-	own, err := GetObjectMeta(repoPath, a, ref)
+func GetVisibleMeta(opctx *opcontext.OperationContext, repoPath string, a *types.Asset, ref *types.Ref) (types.Meta, error) {
+	own, err := GetObjectMeta(opctx, repoPath, a, ref)
 	if err != nil || ref.RefType != types.RefTypeTag {
 		return own, err
 	}
@@ -140,7 +143,7 @@ func GetVisibleMeta(repoPath string, a *types.Asset, ref *types.Ref) (types.Meta
 	if err != nil {
 		return nil, err
 	}
-	base, err := GetObjectMeta(repoPath, a, types.NewRefCommit(ref.RepoRef(), ref.AssetPath, tag.Commit))
+	base, err := GetObjectMeta(opctx, repoPath, a, types.NewRefCommit(ref.RepoRef(), ref.AssetPath, tag.Commit))
 	if err != nil {
 		return nil, err
 	}
