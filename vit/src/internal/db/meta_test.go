@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -205,5 +206,83 @@ func TestATagShowsTheMetaOfItsCommitUnderItsOwn(t *testing.T) {
 	got, _ = GetVisibleMeta(opctx, repo, a, commit)
 	if live := got.GetLive(); len(live) != 3 || string(live["fps"]) != "24" {
 		t.Fatalf("commit: %v", live)
+	}
+}
+
+// A big meta document is written by the flush, with the asset: an operation that fails before it
+// leaves the former document as it was.
+func TestABigMetaDocumentIsWrittenOnlyByTheFlush(t *testing.T) {
+	repo := t.TempDir()
+	a, repoRef := metaAsset()
+	ref := types.NewRefBranch(repoRef, a.AssetPath, "base")
+	big := func(v string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"scene": json.RawMessage(`"` + strings.Repeat(v, metaInlineMax) + `"`)}
+	}
+	first := metaOpctx()
+	if err := SetObjectMeta(at(first, 10), repo, a, ref, big("a"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pathObjectMeta(repo, a, ref)); !os.IsNotExist(err) {
+		t.Fatal("the document was written before the flush")
+	}
+	if err := first.JSONPool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+
+	aborted := metaOpctx()
+	if err := SetObjectMeta(at(aborted, 20), repo, a, ref, big("b"), nil); err != nil {
+		t.Fatal(err)
+	}
+	aborted.JSONPool.ReleaseAll()
+
+	got, err := GetObjectMeta(metaOpctx(), repo, a, ref)
+	if err != nil || !strings.HasPrefix(string(got.GetLive()["scene"]), `"aaa`) {
+		t.Fatalf("an aborted change reached the document: %.20s (%v)", got.GetLive()["scene"], err)
+	}
+}
+
+// Big meta changed in their document leave the asset JSON as it was: it is not written again.
+func TestChangingBigMetaDoesNotRewriteTheAsset(t *testing.T) {
+	repo := t.TempDir()
+	a, repoRef := metaAsset()
+	ref := types.NewRefBranch(repoRef, a.AssetPath, "base")
+	big := func(v string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"scene": json.RawMessage(`"` + strings.Repeat(v, metaInlineMax) + `"`)}
+	}
+	assetPath := pathJSONAsset(repo, a.AssetUID)
+	opctx := metaOpctx()
+	h, err := fsutil.ResolveHandler(context.Background(), opctx.JSONPool, assetPath, true, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetObjectMeta(at(opctx, 10), repo, h.Data, ref, big("a"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := opctx.JSONPool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+	opctx.JSONPool.ReleaseAll()
+	before, _ := os.Stat(assetPath)
+
+	opctx = metaOpctx()
+	defer opctx.JSONPool.ReleaseAll()
+	h, err = fsutil.ResolveHandler[types.Asset](context.Background(), opctx.JSONPool, assetPath, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetObjectMeta(at(opctx, 20), repo, h.Data, ref, big("b"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := opctx.JSONPool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+
+	after, _ := os.Stat(assetPath)
+	if !os.SameFile(before, after) {
+		t.Fatal("the asset JSON was written again")
+	}
+	got, err := GetObjectMeta(metaOpctx(), repo, h.Data, ref)
+	if err != nil || !strings.HasPrefix(string(got.GetLive()["scene"]), `"bbb`) {
+		t.Fatalf("the document did not get the change: %.20s (%v)", got.GetLive()["scene"], err)
 	}
 }

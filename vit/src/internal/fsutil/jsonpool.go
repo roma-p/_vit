@@ -13,6 +13,9 @@ import (
 type JSONHandlerPool struct {
 	data  map[string]*poolEntry
 	order []string
+
+	fileWrites      map[string][]byte
+	fileWritesOrder []string
 }
 
 type poolEntry struct {
@@ -25,8 +28,30 @@ type poolEntry struct {
 // NewJSONHandlerPool init a new pool
 func NewJSONHandlerPool() *JSONHandlerPool {
 	return &JSONHandlerPool{
-		data: make(map[string]*poolEntry),
+		data:       make(map[string]*poolEntry),
+		fileWrites: make(map[string][]byte),
 	}
+}
+
+// WriteFileOnFlush holds data to be written at path by the next FlushForWrite, for a file that is not
+// a JSON handler of the pool (a big meta document for instance):
+//   - nothing is written now: an operation that fails before its flush leaves the file as it was;
+//   - FlushForWrite writes these files first, each atomically, then the JSON files: a JSON file never
+//     points to one of them before it is written;
+//   - no lock is taken on path: the caller holds the lock of the JSON file referencing it;
+//   - a second call for the same path replaces the data; the release of the write locks drops them.
+func (p *JSONHandlerPool) WriteFileOnFlush(path string, data []byte) {
+	if _, ok := p.fileWrites[path]; !ok {
+		p.fileWritesOrder = append(p.fileWritesOrder, path)
+	}
+	p.fileWrites[path] = data
+}
+
+// FileToFlush returns the data held for path by WriteFileOnFlush, if any: until the flush the file on
+// disk is the former one, so an operation reads what it is about to write from here.
+func (p *JSONHandlerPool) FileToFlush(path string) ([]byte, bool) {
+	data, ok := p.fileWrites[path]
+	return data, ok
 }
 
 // ResolveHandler returns a typed JSON handler for the given path, caching and
@@ -86,6 +111,15 @@ func (p *JSONHandlerPool) FlushForWrite() error {
 	if path, lost := p.lostLock(); lost {
 		return fmt.Errorf("flush write failed for %s: %w", path, ErrLockLost)
 	}
+	for _, path := range p.fileWritesOrder {
+		data := p.fileWrites[path]
+		if err := WriteFileAtomic(path, 0o644, func(f *os.File) error {
+			_, err := f.Write(data)
+			return err
+		}); err != nil {
+			return fmt.Errorf("flush write failed for %s: %w", path, err)
+		}
+	}
 	for _, path := range p.order {
 		entry, ok := p.data[path]
 		if !ok || !entry.forWrite {
@@ -122,6 +156,7 @@ func (p *JSONHandlerPool) ReleaseWriteLocks() {
 		entry.forWrite, entry.lockDir, entry.lockID = false, "", nil
 	}
 	p.order = nil
+	p.clearFileWrites()
 }
 
 // Release releases a single entry and its lock. No-op if not cached.
@@ -154,6 +189,7 @@ func (p *JSONHandlerPool) ReleaseAll() {
 	}
 	p.data = make(map[string]*poolEntry)
 	p.order = nil
+	p.clearFileWrites()
 }
 
 // ListJSONPath list path to all json handler in the pool (either read or write)
@@ -166,6 +202,11 @@ func (p *JSONHandlerPool) ListJSONPath() []string {
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+func (p *JSONHandlerPool) clearFileWrites() {
+	p.fileWrites = make(map[string][]byte)
+	p.fileWritesOrder = nil
+}
 
 func addHandler[T any](
 	ctx context.Context,

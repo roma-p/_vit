@@ -201,3 +201,27 @@ func TestAWrittenHandlerSkipsWritingTheSameDataAgain(t *testing.T) {
 		t.Fatalf("got %q after a change", got.Data.Name)
 	}
 }
+
+func TestAFileToFlushIsWrittenByTheFlushOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "doc", "a.json")
+	pool := NewJSONHandlerPool()
+	pool.WriteFileOnFlush(path, []byte("one"))
+	pool.WriteFileOnFlush(path, []byte("two"))
+	if got, ok := pool.FileToFlush(path); !ok || string(got) != "two" {
+		t.Fatalf("held %q %v", got, ok)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("written before the flush")
+	}
+
+	if err := pool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "two" {
+		t.Fatalf("flushed %q %v", b, err)
+	}
+	pool.ReleaseWriteLocks()
+	if _, ok := pool.FileToFlush(path); ok {
+		t.Fatal("still held after the write")
+	}
+}

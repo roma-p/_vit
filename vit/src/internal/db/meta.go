@@ -24,7 +24,7 @@ func GetObjectMeta(opctx *opcontext.OperationContext, repoPath string, a *types.
 	if !*inFile {
 		return maps.Clone(*meta), nil
 	}
-	b, err := os.ReadFile(pathObjectMeta(repoPath, a, ref))
+	b, err := readMetaDoc(opctx, pathObjectMeta(repoPath, a, ref))
 	if err != nil {
 		return nil, newErrDBInternal(err, "could not read the meta of "+ref.ObjectPath())
 	}
@@ -37,7 +37,8 @@ func GetObjectMeta(opctx *opcontext.OperationContext, repoPath string, a *types.
 
 // SetObjectMeta sets and removes meta of the object ref names on asset (held for write), at the
 // operation time.
-// Small meta stay inline; bigger ones are written to their own document first.
+// Small meta stay inline; bigger ones go to their own document, held by the pool to be written with
+// the asset.
 func SetObjectMeta(
 	opctx *opcontext.OperationContext,
 	repoPath string,
@@ -100,12 +101,7 @@ func putObjectMeta(opctx *opcontext.OperationContext, repoPath string, a *types.
 		*meta, *inFile = cur, false
 		return nil
 	}
-	if err := fsutil.WriteFileAtomic(pathObjectMeta(repoPath, a, ref), 0o644, func(f *os.File) error {
-		_, err := f.Write(b)
-		return err
-	}); err != nil {
-		return newErrDBInternal(err, "could not write the meta of "+ref.ObjectPath())
-	}
+	opctx.JSONPool.WriteFileOnFlush(pathObjectMeta(repoPath, a, ref), b)
 	*meta, *inFile = nil, true
 	return nil
 }
@@ -175,6 +171,13 @@ func objectMeta(a *types.Asset, ref *types.Ref) (*types.Meta, *bool, error) {
 		}
 	}
 	return nil, nil, newErrObjectNotFound(ref)
+}
+
+func readMetaDoc(opctx *opcontext.OperationContext, path string) ([]byte, error) {
+	if pending, ok := opctx.JSONPool.FileToFlush(path); ok {
+		return pending, nil
+	}
+	return os.ReadFile(path)
 }
 
 func pathObjectMeta(repoPath string, a *types.Asset, ref *types.Ref) string {
