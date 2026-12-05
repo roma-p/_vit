@@ -305,7 +305,8 @@ func siteKey(siteUID string) string {
 	return url.QueryEscape(siteUID)
 }
 
-func DropAborted(es []types.HistoryEntry) []types.HistoryEntry {
+// DropOutcomes keeps what happened: the outcomes and the intents that were aborted are dropped.
+func DropOutcomes(es []types.HistoryEntry) []types.HistoryEntry {
 	aborted := map[string]bool{}
 	for _, e := range es {
 		if e.Aborted != "" {
@@ -313,7 +314,10 @@ func DropAborted(es []types.HistoryEntry) []types.HistoryEntry {
 		}
 	}
 	return slices.DeleteFunc(es, func(e types.HistoryEntry) bool {
-		return e.Aborted != "" || aborted[e.UID]
+		if e.IsOutcome() {
+			return true
+		}
+		return aborted[e.UID]
 	})
 }
 

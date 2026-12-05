@@ -21,8 +21,25 @@ type HistoryEntry struct {
 	NodeID string       `json:"node_id,omitempty"`
 	Attrs  []AttrChange `json:"attrs,omitempty"`
 
-	Aborted string `json:"aborted,omitempty"` // uid of an entry whose change failed
-	Tx      string `json:"tx,omitempty"`      // token of the transaction, on an entry recorded before its write
+	// Changes is what an intent, recorded before its write, changes in its repo: what readers read again.
+	Changes []StoreChange `json:"changes,omitempty"`
+
+	// Done and Aborted are outcomes: the uid of an intent whose change was written, or failed.
+	Done    string `json:"done,omitempty"`
+	Aborted string `json:"aborted,omitempty"`
+	Tx      string `json:"tx,omitempty"` // token of the transaction, on an entry recorded before its write
+}
+
+// StoreChange is an object of a store an intent changes.
+type StoreChange struct {
+	Kind StoreKind `json:"kind"`
+	ID   string    `json:"id"`
+}
+
+func (e HistoryEntry) IsOutcome() bool {
+	isDone := e.Done != ""
+	isAborted := e.Aborted != ""
+	return isDone || isAborted
 }
 
 // TransactionTokenSeparator ends a transaction file name, before the token of its transaction.

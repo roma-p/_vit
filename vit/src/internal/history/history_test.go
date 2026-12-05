@@ -205,12 +205,19 @@ func readSince(t *testing.T, repo string, c Cursor) ([]string, Cursor) {
 	return uids, next
 }
 
-func TestDropAbortedHidesTheEntryAndItsAbort(t *testing.T) {
-	es := []types.HistoryEntry{{UID: "a"}, {UID: "b"}, {UID: "c", Aborted: "a"}}
+func TestDropOutcomesKeepsWhatHappened(t *testing.T) {
+	es := []types.HistoryEntry{
+		{UID: "aborted"}, {UID: "done"}, {UID: "running"},
+		{UID: "o1", Aborted: "aborted"}, {UID: "o2", Done: "done"},
+	}
 
-	got := DropAborted(es)
-	if len(got) != 1 || got[0].UID != "b" {
-		t.Fatalf("got %+v", got)
+	got := DropOutcomes(es)
+	var uids []string
+	for _, e := range got {
+		uids = append(uids, e.UID)
+	}
+	if !slices.Equal(uids, []string{"done", "running"}) {
+		t.Fatalf("got %v", uids)
 	}
 }
 
