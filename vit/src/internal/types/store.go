@@ -13,6 +13,17 @@ const (
 	StoreKindMeta        StoreKind = "meta"
 )
 
+var StoreKinds = []StoreKind{
+	StoreKindTreeNode,
+	StoreKindAsset,
+	StoreKindContent,
+	StoreKindPointer,
+	StoreKindRefs,
+	StoreKindDepGraph,
+	StoreKindReverseEdge,
+	StoreKindMeta,
+}
+
 // StoreGroup is the 2 digit hexa named directory that store data.
 type StoreGroup string
 

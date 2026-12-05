@@ -54,6 +54,44 @@ func StoreShardDirs(repoPath string) []string {
 	return dirs
 }
 
+// StoreObject is what a file of a store holds: its repo, its kind and its id.
+type StoreObject struct {
+	RepoPath string
+	Kind     types.StoreKind
+	ID       string
+}
+
+// StoreObjectOf reads back a path built by StorePath: <repo>/.vit/store/<group>/<shard>/<kind>_<id><ext>.
+func StoreObjectOf(path string) (StoreObject, bool) {
+	fileName := BaseOS(path)
+	shardDir := DirOS(path)
+	groupDir := DirOS(shardDir)
+	storeDir := DirOS(groupDir)
+	vitDir := DirOS(storeDir)
+	isInAStore := BaseOS(storeDir) == "store" && BaseOS(vitDir) == ".vit"
+	if !isInAStore {
+		return StoreObject{}, false
+	}
+
+	ext := ExtOS(fileName)
+	for _, kind := range types.StoreKinds {
+		isKindGroup := string(kind.Group()) == BaseOS(groupDir)
+		if !isKindGroup {
+			continue
+		}
+		id, ok := StoreIDOf(kind, fileName, ext)
+		if !ok {
+			continue
+		}
+		isInItsShard := len(id) >= 2 && storeShard(id) == BaseOS(shardDir)
+		if !isInItsShard {
+			continue
+		}
+		return StoreObject{RepoPath: DirOS(vitDir), Kind: kind, ID: id}, true
+	}
+	return StoreObject{}, false
+}
+
 func StoreIDOf(kind types.StoreKind, fileName, ext string) (string, bool) {
 	id, ok := strings.CutPrefix(fileName, StorePrefix(kind))
 	if !ok || !strings.HasSuffix(id, ext) {
