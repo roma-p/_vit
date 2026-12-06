@@ -59,6 +59,13 @@ import (
 // Splitting an operaiton like this also allow to combine multiple operations in a single command
 // (committing when taggin a branch for instnace)
 type Operation interface {
+	// Prepare runs before the transaction exists: no transaction file, no lock, read only access on db.
+	// Its purpose is to gather what Locks needs to declare the objects the operation changes (the
+	// products a snapshot or a tag cascades to, the consumers a source push moves, whether a product
+	// target must be created...). An operation that needs nothing returns nil. Anything it reads may
+	// change before Validate: Validate checks again.
+	Prepare(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client) error
+
 	// Locks declares the objects the operation is about to change, before anything runs:
 	//		- 1. the transaction writes one transaction file per declared object, and refuses to
 	//           start while a conflicting operation runs on one of them (no queue: the user retries).
@@ -122,10 +129,6 @@ type Locks struct {
 	Created []*types.Ref
 	Edited  []*types.Ref
 	EditOp  TransactionOperation
-}
-
-type preparer interface {
-	Prepare(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client) error
 }
 
 // historyDescriber is optionally implemented by operations that want to add a

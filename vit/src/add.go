@@ -130,6 +130,14 @@ func newOperationAdd(repoRef *types.RepoRef, assetPath, src string, attrs map[st
 	}
 }
 
+func (o *operationAdd) Prepare(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *db.Client,
+) error {
+	return nil
+}
+
 func (o *operationAdd) Locks() transaction.Locks {
 	return transaction.Locks{Created: []*types.Ref{types.NewRefEmpty(o.RepoRef.Path, o.AssetPath)}}
 }

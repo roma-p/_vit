@@ -106,6 +106,14 @@ type operationMeta struct {
 	visible types.Meta
 }
 
+func (o *operationMeta) Prepare(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *db.Client,
+) error {
+	return nil
+}
+
 func (o *operationMeta) Locks() transaction.Locks {
 	return transaction.Locks{Edited: []*types.Ref{o.Ref}, EditOp: transaction.TransactionMeta}
 }

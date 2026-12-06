@@ -445,6 +445,10 @@ type docOperation struct {
 	finished       bool
 }
 
+func (o *docOperation) Prepare(context.Context, *opcontext.OperationContext, *db.Client) error {
+	return nil
+}
+
 func (o *docOperation) Locks() Locks {
 	return Locks{Edited: []*types.Ref{types.NewRefEmpty(filepath.Dir(o.path), "asset")}, EditOp: TransactionTag}
 }

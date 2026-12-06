@@ -17,10 +17,8 @@ import (
 // Run runs an operation within its transaction: prepare, open the transaction on the objects the
 // operation changes, validate, apply, end the transaction, then record the activity log.
 func Run(ctx context.Context, r Request) error {
-	if p, ok := r.Operation.(preparer); ok {
-		if err := p.Prepare(ctx, r.Opctx, r.DBClient); err != nil {
-			return err
-		}
+	if err := r.Operation.Prepare(ctx, r.Opctx, r.DBClient); err != nil {
+		return err
 	}
 	tids := transactionIDsOf(r.Operation.Locks())
 	if len(tids) == 0 {

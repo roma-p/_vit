@@ -91,6 +91,14 @@ type operationAttr struct {
 	node *types.TreeNode
 }
 
+func (o *operationAttr) Prepare(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *db.Client,
+) error {
+	return nil
+}
+
 func (o *operationAttr) Locks() transaction.Locks {
 	return transaction.Locks{
 		Edited: []*types.Ref{types.NewRefEmpty(o.RepoRef.Path, o.TreePath)},
