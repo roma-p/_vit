@@ -59,6 +59,14 @@ import (
 // Splitting an operaiton like this also allow to combine multiple operations in a single command
 // (committing when taggin a branch for instnace)
 type Operation interface {
+	// Locks declares the objects the operation is about to change, before anything runs:
+	//		- 1. the transaction writes one transaction file per declared object, and refuses to
+	//           start while a conflicting operation runs on one of them (no queue: the user retries).
+	//      - 2. it is called once, after Prepare and before Validate: it reads only what the
+	//           operation already holds (user input, data gathered by Prepare), no db access.
+	//      - 3. it must be complete: an object changed without being declared is not protected
+	//           against a concurrent operation, and nothing checks it.
+	//      - an operation declaring nothing runs without a transaction (Run returns at once).
 	Locks() Locks
 
 	// Validate shall gather data from db (using read only access)
@@ -101,8 +109,31 @@ type Operation interface {
 	)
 }
 
+// Locks is what an operation declares it changes (see Operation.Locks):
+//   - Created: asset paths whose tree the operation changes (an asset created with its folders, by
+//     add or product add --create). It conflicts with any operation on that path, above it or under
+//     it, but an attr or meta edit above it.
+//   - Edited: existing objects the operation changes, all under the same EditOp:
+//     -- Commit, Branch, Tag create objects on an asset: they conflict with a commit, branch or tag
+//     on the same object, and with a tree change on the asset, above it or under it.
+//     -- Attr, Meta edit an existing node or object: they conflict with the same edit on the same
+//     object, and with a tree change on the asset or above it.
 type Locks struct {
 	Created []*types.Ref
 	Edited  []*types.Ref
 	EditOp  TransactionOperation
+}
+
+type preparer interface {
+	Prepare(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client) error
+}
+
+// historyDescriber is optionally implemented by operations that want to add a
+// command-specific summary to their activity-log entry.
+type historyDescriber interface {
+	HistorySummary() string
+}
+
+type historyAttrs interface {
+	HistoryAttrs() (nodeID string, changes []types.AttrChange)
 }

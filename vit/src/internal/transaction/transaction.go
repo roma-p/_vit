@@ -2,41 +2,48 @@ package transaction
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"math/rand/v2"
-	"os"
-	"strings"
 	"time"
 
 	"vit/internal/blob"
 	"vit/internal/db"
 	"vit/internal/fsutil"
-	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 	"vit/internal/workspace"
 )
 
+// Run runs an operation within its transaction: prepare, open the transaction on the objects the
+// operation changes, validate, apply, end the transaction, then record the activity log.
 func Run(ctx context.Context, r Request) error {
 	if p, ok := r.Operation.(preparer); ok {
 		if err := p.Prepare(ctx, r.Opctx, r.DBClient); err != nil {
 			return err
 		}
 	}
-	locks := r.Operation.Locks()
-	tids := make([]TransactionID, 0, len(locks.Created)+len(locks.Edited))
-	for _, ref := range locks.Created {
-		tids = append(tids, newTransactionID(TransactionTreeChanged, types.NewRefEmpty(ref.RepoPath, ref.AssetPath)))
-	}
-	for _, ref := range locks.Edited {
-		tids = append(tids, newTransactionID(locks.EditOp, ref))
-	}
+	tids := transactionIDsOf(r.Operation.Locks())
 	if len(tids) == 0 {
 		return nil
 	}
-	return run(ctx, r, tids)
+
+	phases := newPhaseTimer()
+	defer phases.log(r)
+
+	tx, err := beginTransaction(ctx, tids, transactionPayload{Command: r.Command, User: r.User, Modified: r.Timestamp})
+	if err != nil {
+		return err
+	}
+	defer tx.end()
+
+	if err := startAndValidate(ctx, &r, tx.serverNow(), phases); err != nil {
+		return err
+	}
+	attrEntry, err := apply(tx.ctx, r, tids, tx, phases)
+	err = tx.lostOr(err)
+	tx.end()
+
+	return recordHistoryAfter(ctx, r, tids, attrEntry, err, phases)
 }
 
 type Request struct {
@@ -58,105 +65,107 @@ type Request struct {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func run(
+func transactionIDsOf(locks Locks) []TransactionID {
+	tids := make([]TransactionID, 0, len(locks.Created)+len(locks.Edited))
+	for _, ref := range locks.Created {
+		tids = append(tids, newTransactionID(TransactionTreeChanged, types.NewRefEmpty(ref.RepoPath, ref.AssetPath)))
+	}
+	for _, ref := range locks.Edited {
+		tids = append(tids, newTransactionID(locks.EditOp, ref))
+	}
+	return tids
+}
+
+// startAndValidate runs once the transaction files are written: no conflicting transaction runs or can
+// start. The operation is dated by the server clock, so every workstation dates the same way, and
+// reads taken before them may be stale: Validate re-reads the source of truth.
+func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *phaseTimer) error {
+	phases.mark("start")
+	r.Timestamp, r.Opctx.TimeStamp = now, now
+	r.Opctx.JSONPool.DropReadCache()
+	if r.DBClient != nil {
+		r.DBClient.DropTreeCache()
+	}
+
+	if err := r.Operation.Validate(ctx, r.Opctx, r.DBClient); err != nil {
+		return err
+	}
+	phases.mark("validate")
+	return nil
+}
+
+// apply runs a validated operation: the heavy blob update, then the database update and its flush,
+// then the best-effort finish. The write locks of the database are held from DBUpdate to the flush
+// only.
+func apply(
 	ctx context.Context,
 	r Request,
 	tids []TransactionID,
-) error {
-	var attrEntry *types.HistoryEntry
-	phases := newPhaseTimer()
-	defer func() { r.Logger.Debug("transaction phases", append([]any{"command", r.Command}, phases.attrs...)...) }()
-	err := withTransaction(ctx, tids, r.Command, r.User, r.Timestamp,
-		func(now time.Time) error {
-			phases.mark("start")
-			// 0. The operation is dated by the server clock, every workstation then dates the same way.
-			r.Timestamp, r.Opctx.TimeStamp = now, now
-			// 0. Our tids are now staked: no conflicting transaction runs or can start. Any DB read
-			//    taken before may be stale, so evict the read cache: Validate must re-parse the
-			//    source of truth, not reuse an earlier parse.
-			r.Opctx.JSONPool.DropReadCache()
-			if r.DBClient != nil {
-				r.DBClient.DropTreeCache()
-			}
+	tx *activeTransaction,
+	phases *phaseTimer,
+) (*types.HistoryEntry, error) {
+	if err := updateBlob(ctx, r); err != nil {
+		return nil, err
+	}
+	phases.mark("blob")
 
-			// 1. run operation validate.
-			if err := r.Operation.Validate(ctx, r.Opctx, r.DBClient); err != nil {
-				return err
-			}
-			phases.mark("validate")
-			return nil
-		},
-		func(ctx context.Context, tx *activeTransaction) error {
-			// 2. Plan the blob object to copy (plan only, do nothing), then execute them
-			//    (copy blobs, write content nodes + manifests).
-			plan, err := r.Operation.PlanBlobUpdate(ctx, r.Opctx)
-			if err != nil {
-				return err
-			}
-			// skip the blob-update phase (and its progress bar) when there is
-			// nothing to copy/write
-			if !plan.IsEmpty() {
-				if err := blob.UpdateBlob(ctx, r.Progress, plan); err != nil {
-					return err
-				}
-			}
-			phases.mark("blob")
+	if err := r.Operation.DBUpdate(ctx, r.Opctx, r.DBClient); err != nil {
+		return nil, err
+	}
+	phases.mark("db_update")
+	if err := tx.ensureStillValid(); err != nil {
+		return nil, err
+	}
+	attrEntry, err := recordAttrEntry(ctx, r, tids, tx.token)
+	if err != nil {
+		return nil, err
+	}
+	phases.mark("history_entry")
+	concurrent, err := flush(r, tx)
+	if err != nil {
+		return attrEntry, err
+	}
+	phases.mark("flush")
 
-			// 3. run the function responsible for updating the data, and write all of them on disk.
-			//    Write lock on DB only hold here!
-			if err := r.Operation.DBUpdate(ctx, r.Opctx, r.DBClient); err != nil {
-				return err
-			}
-			phases.mark("db_update")
-			if err := tx.ensureStillValid(); err != nil {
-				return err
-			}
-			if attrEntry, err = recordAttrEntry(ctx, r, tids, tx.token); err != nil {
-				return err
-			}
-			phases.mark("history_entry")
-			flushErr := r.Opctx.JSONPool.FlushForWrite()
-			if errors.Is(flushErr, fsutil.ErrLockLost) {
-				return newErrTransactionLost(flushErr)
-			}
-			if flushErr != nil && !errors.Is(flushErr, fsutil.ErrConcurrentWrite) {
-				return flushErr
-			}
-			if flushErr == nil {
-				flushErr = tx.ensureStillValid()
-			}
-			r.Opctx.JSONPool.ReleaseWriteLocks()
-			phases.mark("flush")
+	r.Operation.Finish(ctx, r.Opctx, r.DBClient, r.Logger, r.Presenter)
+	phases.mark("finish")
+	return attrEntry, concurrent
+}
 
-			// 4. Best effort finish: presentation, cache update.
-			//    all of what is done here should be re-derivable using a vit gc (todo)
-			r.Operation.Finish(ctx, r.Opctx, r.DBClient, r.Logger, r.Presenter)
-			phases.mark("finish")
-
-			if flushErr != nil {
-				return newErrConcurrentWrite(flushErr)
-			}
-			return nil
-		},
-	)
-	concurrent := isVitError(err, types.ErrConcurrentWrite)
-	if attrEntry != nil {
-		if err != nil && !concurrent {
-			recordAborted(ctx, r, attrEntry)
-		}
+// updateBlob executes the blob plan of the operation, skipped (with its progress bar) when there is
+// nothing to copy or write.
+func updateBlob(ctx context.Context, r Request) error {
+	plan, err := r.Operation.PlanBlobUpdate(ctx, r.Opctx)
+	if err != nil {
 		return err
 	}
-	if err != nil && !concurrent {
-		return err
+	if plan.IsEmpty() {
+		return nil
+	}
+	return blob.UpdateBlob(ctx, r.Progress, plan)
+}
+
+// flush writes the pool and releases its write locks. A lock lost before the write fails the
+// operation, nothing written. A lock or the transaction lost during the write leaves the data
+// written: it is returned as a concurrent write, reported once the operation finished.
+func flush(r Request, tx *activeTransaction) (concurrentErr error, err error) {
+	flushErr := r.Opctx.JSONPool.FlushForWrite()
+	switch {
+	case errors.Is(flushErr, fsutil.ErrLockLost):
+		return nil, newErrTransactionLost(flushErr)
+	case errors.Is(flushErr, fsutil.ErrConcurrentWrite):
+		r.Opctx.JSONPool.ReleaseWriteLocks()
+		return newErrConcurrentWrite(flushErr), nil
+	case flushErr != nil:
+		return nil, flushErr
 	}
 
-	// 5. Record the operation in the activity log — after a successful flush,
-	//    outside the repo transaction lock, best-effort
-	//    (attribute changes are recorded before the flush, by recordAttrEntry)
-	phases.mark("release")
-	recordHistory(context.WithoutCancel(ctx), r, tids, concurrent)
-	phases.mark("history")
-	return err
+	lostErr := tx.ensureStillValid()
+	r.Opctx.JSONPool.ReleaseWriteLocks()
+	if lostErr != nil {
+		return newErrConcurrentWrite(lostErr), nil
+	}
+	return nil, nil
 }
 
 type phaseTimer struct {
@@ -172,296 +181,13 @@ func (p *phaseTimer) mark(phase string) {
 	p.last = now
 }
 
-type preparer interface {
-	Prepare(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client) error
-}
-
-// historyDescriber is optionally implemented by operations that want to add a
-// command-specific summary to their activity-log entry.
-type historyDescriber interface {
-	HistorySummary() string
-}
-
-type historyAttrs interface {
-	HistoryAttrs() (nodeID string, changes []types.AttrChange)
-}
-
-func recordHistory(ctx context.Context, r Request, tids []TransactionID, concurrent bool) {
-	e := newHistoryEntry(r, tids)
-	if concurrent {
-		e.Details = strings.TrimSpace(e.Details + " (concurrent write detected)")
-	}
-	if err := history.Record(ctx, r.RepoPath, r.Opctx.Site(), e); err != nil {
-		r.Logger.Warn("history: failed to record entry", "command", r.Command, "err", err)
-	}
-}
-
-func recordAttrEntry(ctx context.Context, r Request, tids []TransactionID, token string) (*types.HistoryEntry, error) {
-	a, ok := r.Operation.(historyAttrs)
-	if !ok {
-		return nil, nil
-	}
-	nodeID, changes := a.HistoryAttrs()
-	if len(changes) == 0 {
-		return nil, nil
-	}
-	e := newHistoryEntry(r, tids)
-	e.UID = fsutil.GenerateUID(8)
-	e.NodeID, e.Attrs = nodeID, changes
-	e.Tx = token
-	if err := history.Record(ctx, r.RepoPath, r.Opctx.Site(), e); err != nil {
-		return nil, newErrHistoryRecord(err)
-	}
-	return &e, nil
-}
-
-func recordAborted(ctx context.Context, r Request, e *types.HistoryEntry) {
-	abort := types.HistoryEntry{Command: e.Command, AssetPath: e.AssetPath, User: e.User, Aborted: e.UID}
-	if err := history.Record(context.WithoutCancel(ctx), r.RepoPath, r.Opctx.Site(), abort); err != nil {
-		r.Logger.Warn("history: failed to record an aborted entry", "command", r.Command, "err", err)
-	}
-}
-
-func newHistoryEntry(r Request, tids []TransactionID) types.HistoryEntry {
-	subject := r.Ref
-	if subject == nil && len(tids) > 0 {
-		subject = tids[0].Ref
-	}
-	e := types.HistoryEntry{
-		Command:   r.Command,
-		Message:   r.Message,
-		User:      r.User,
-		Timestamp: r.Timestamp,
-	}
-	if subject != nil {
-		e.Ref = subject
-		e.AssetPath = subject.AssetPath
-	}
-	if d, ok := r.Operation.(historyDescriber); ok {
-		e.Details = d.HistorySummary()
-	}
-	return e
-}
-
-// withTransaction run a vit operation() within a transaction lock.
-// Transactions is a layer added to prevent high level operation concurrency on a vit repo.
-// (basic concurrency is handled through lockfiles in fsutil)
-// This layer is "buiseness logic" awared and prevent conflicting operation such as:
-//   - committing on a branch while someone else is already tagging it.
-//   - moving an asset someone is currently committing on
-//
-// Vit (for now) has no queue system: either there is no conflicting operation going on
-// Or it fails and user has to wait and retry.
-//
-// It works by declaring all the object that will be modified (using tids TransactionIDs): the
-// transaction writes its files first, then scans for conflicting ones and backs off on any. Of two
-// conflicting transactions, the one that scans last sees the other's files: they cannot both go on.
-// The files are kept alive while validate() then operation() run, serving as defacto lockfile
-// seen by the conflict scan of other transactions.
-func withTransaction(
-	ctx context.Context,
-	tids []TransactionID,
-	command types.VitCommand,
-	user string,
-	timestamp time.Time,
-	validate func(now time.Time) error,
-	operation func(ctx context.Context, tx *activeTransaction) error,
-) error {
-	token := fsutil.GenerateUID(8)
-
-	// 1. Stake our tids, then scan for conflicting ones. No lock: of two conflicting transactions,
-	//    the one that scans last sees the other's tids. On a conflict, back off; when the other one
-	//    turns out to have backed off too (a start racing ours), try again.
-	transactionFiles, err := stakeAndScan(ctx, tids, token, &transactionPayload{
-		Command:  command,
-		User:     user,
-		Modified: timestamp,
-	})
-	if err != nil {
-		return err
-	}
-
-	// 3. Keep transaction files alive while operating.
-	opCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	done := make(chan struct{})
-	go touchFilesLoop(opCtx, transactionFiles, done, cancel)
-
-	tx := &activeTransaction{files: transactionFiles, stop: func() { close(done) }, token: token}
-	defer tx.finish()
-
-	// 4. Validate: our tids are staked, so a conflicting transaction can no longer start, and none
-	//    was running when we scanned. A failure removes our tids (finish).
-	if err := validate(serverNow(transactionFiles[0])); err != nil {
-		return err
-	}
-
-	// 5. Do the actual work.
-	if err := operation(opCtx, tx); err != nil {
-		if lost := transactionLostCause(opCtx); lost != nil && !isVitError(err, types.ErrConcurrentWrite) {
-			return lost
-		}
-		return err
-	}
-	return nil
-}
-
-const (
-	maxStartAttempts = 3
-	minStartBackoff  = 20 * time.Millisecond
-	maxStartBackoff  = 100 * time.Millisecond
-)
-
-var scanFn = scanForConflicts
-
-func stakeAndScan(ctx context.Context, tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
-	for attempt := 1; ; attempt++ {
-		files, err := stake(tids, token, payload)
-		if err == nil {
-			err = scanFn(tids, token)
-		}
-		if err == nil {
-			return files, nil
-		}
-		for _, f := range files {
-			_ = os.Remove(f)
-		}
-		if !isVitError(err, types.ErrTransactionConflict) || attempt == maxStartAttempts {
-			return nil, err
-		}
-		wait := minStartBackoff + rand.N(maxStartBackoff-minStartBackoff)
-		select {
-		case <-ctx.Done():
-			return nil, err
-		case <-time.After(wait):
-		}
-		if still := scanFn(tids, token); still != nil {
-			return nil, still
-		}
-	}
-}
-
-func stake(tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
-	var files []string
-	for _, tid := range tids {
-		f := fsutil.PathOS(shardDir(tid.Ref.RepoPath, types.TransactionShardPrefix(tid.Ref.AssetPath)), tid.fileName(token))
-		p := *payload
-		p.AssetPath, p.Operation = tid.Ref.AssetPath, tid.Operation
-		if err := writeTransactionFile(f, &p); err != nil {
-			return files, err
-		}
-		files = append(files, f)
-	}
-	return files, nil
-}
-
-// serverNow is the time the server gave our transaction file when we staked it.
-func serverNow(tidFile string) time.Time {
-	info, err := os.Stat(tidFile)
-	if err != nil {
-		return time.Now()
-	}
-	return fsutil.ServerTimeOf(info)
-}
-
-func writeTransactionFile(path string, payload *transactionPayload) error {
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(fsutil.DirOS(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
-}
-
-type transactionPayload struct {
-	AssetPath string               `json:"asset_path"`
-	Operation TransactionOperation `json:"operation"`
-	Command   types.VitCommand     `json:"command"`
-	User      string               `json:"user"`
-	Modified  time.Time            `json:"modified"`
-}
-
-func touchFilesLoop(
-	ctx context.Context,
-	files []string,
-	done chan struct{},
-	cancel context.CancelCauseFunc,
-) {
-	ticker := time.NewTicker(fsutil.KeepaliveInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-done:
-			return
-		case <-ticker.C:
-			for _, f := range files {
-				if err := fsutil.TouchNow(f); fsutil.IsNotExist(err) {
-					cancel(newErrTransactionLost(err))
-					return
-				}
-			}
-		}
-	}
-}
-
-type activeTransaction struct {
-	files []string
-	stop  func()
-	token string
-}
-
-func (t *activeTransaction) ensureStillValid() error {
-	for _, f := range t.files {
-		if _, err := os.Stat(f); err != nil {
-			return newErrTransactionLost(err)
-		}
-	}
-	return nil
-}
-
-func (t *activeTransaction) finish() {
-	if t.stop != nil {
-		t.stop()
-	}
-	for _, f := range t.files {
-		_ = os.Remove(f) // TODO(fsutil) atomic remove
-	}
-}
-
-func transactionLostCause(ctx context.Context) error {
-	if cause := context.Cause(ctx); isVitError(cause, types.ErrTransactionLost) {
-		return cause
-	}
-	return nil
+func (p *phaseTimer) log(r Request) {
+	r.Logger.Debug("transaction phases", append([]any{"command", r.Command}, p.attrs...)...)
 }
 
 func isVitError(err error, name string) bool {
 	var verr *types.VitError
 	return errors.As(err, &verr) && verr.Name == name
-}
-
-func newErrTransactionLost(err error) error {
-	return types.NewVitError(
-		types.ErrTransactionLost,
-		[]string{
-			"transaction lost: another process took it over after this one stalled",
-			"nothing was recorded, retry the command",
-		},
-		[]any{"err", err.Error()},
-	)
-}
-
-func newErrHistoryRecord(err error) error {
-	return types.NewVitError(
-		types.ErrHistoryInternal,
-		[]string{"could not record the change in the activity log, nothing was changed"},
-		[]any{"err", err.Error()},
-	)
 }
 
 func newErrConcurrentWrite(err error) error {

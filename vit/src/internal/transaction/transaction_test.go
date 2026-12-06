@@ -732,23 +732,24 @@ func TestConflictingTransactionsNeverRunTogether(t *testing.T) {
 			defer wg.Done()
 			for i := range 15 {
 				tid := paths[(g+i*7)%len(paths)]
-				_ = withTransaction(context.Background(), []TransactionID{tid}, "test", "u", time.Now(), func(time.Time) error { return nil },
-					func(context.Context, *activeTransaction) error {
-						mu.Lock()
-						for _, r := range running {
-							if checkConflict(tid, r) {
-								overlaps++
-							}
-						}
-						running = append(running, tid)
-						ran++
-						mu.Unlock()
-						time.Sleep(time.Millisecond)
-						mu.Lock()
-						running = slices.DeleteFunc(running, func(r TransactionID) bool { return r.Ref == tid.Ref && r.Operation == tid.Operation })
-						mu.Unlock()
-						return nil
-					})
+				tx, err := beginTransaction(context.Background(), []TransactionID{tid}, transactionPayload{Command: "test", User: "u", Modified: time.Now()})
+				if err != nil {
+					continue
+				}
+				mu.Lock()
+				for _, r := range running {
+					if checkConflict(tid, r) {
+						overlaps++
+					}
+				}
+				running = append(running, tid)
+				ran++
+				mu.Unlock()
+				time.Sleep(time.Millisecond)
+				mu.Lock()
+				running = slices.DeleteFunc(running, func(r TransactionID) bool { return r.Ref == tid.Ref && r.Operation == tid.Operation })
+				mu.Unlock()
+				tx.end()
 			}
 		}()
 	}
