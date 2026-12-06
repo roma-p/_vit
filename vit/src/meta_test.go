@@ -105,7 +105,7 @@ func TestMeta_isRecordedInTheHistory(t *testing.T) {
 	must(env.MetaRm(ctx, branchPath, []string{"fps"}))
 
 	var details []string
-	for _, e := range must(history.ReadAllSites(env.repoPath)) {
+	for _, e := range history.DropOutcomes(must(history.ReadAllSites(env.repoPath))) {
 		if e.Command == types.CommandMetaSet || e.Command == types.CommandMetaRm {
 			details = append(details, string(e.Command)+" "+e.Details)
 		}

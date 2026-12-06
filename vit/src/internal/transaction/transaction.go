@@ -14,34 +14,47 @@ import (
 	"vit/internal/workspace"
 )
 
-// Run runs an operation within its transaction: prepare, open the transaction on the objects the
-// operation changes, validate, execute, close the transaction, then record the activity log.
+// Run runs an operation within its transaction, step by step below.
 func Run(ctx context.Context, r Request) error {
+	// 1. Prepare, before any transaction: read only, it gathers what Locks needs to declare.
 	if err := r.Operation.Prepare(ctx, r.Opctx, r.DBClient); err != nil {
 		return err
 	}
+
+	// 2. Open the transaction on the objects the operation declares it changes: one transaction file
+	//    per object, refused while a conflicting operation runs. An operation declaring nothing runs
+	//    no transaction.
 	tids := transactionIDsOf(r.Operation.Locks())
 	if len(tids) == 0 {
 		return nil
 	}
-
 	phases := newPhaseTimer()
 	defer phases.log(r)
-
 	tx, err := beginTransaction(ctx, tids, transactionPayload{Command: r.Command, User: r.User, Modified: r.Timestamp})
 	if err != nil {
 		return err
 	}
 	defer tx.close()
 
+	// 3. Validate, read only: no conflicting operation can run anymore; the operation is dated by the
+	//    server clock.
 	if err := startAndValidate(ctx, &r, tx.serverNow(), phases); err != nil {
 		return err
 	}
-	attrEntry, err := executeTransaction(tx.ctx, r, tids, tx, phases)
+
+	// 4 to 8. Execute: blob copy, database update, intents, write, presentation (executeTransaction).
+	//    A transaction another process took over meanwhile makes the operation fail as lost.
+	intents, err := executeTransaction(tx.ctx, r, tids, tx, phases)
 	err = tx.lostOr(err)
+
+	// 9. Close the transaction: its files are removed, conflicting operations may start again.
 	tx.close()
 
-	return recordHistoryAfter(ctx, r, tids, attrEntry, err, phases)
+	// 10. Record the outcome of each intent, done or aborted, outside the transaction, best effort.
+	phases.mark("release")
+	recordOutcomes(ctx, r, intents, err)
+	phases.mark("outcome")
+	return err
 }
 
 type Request struct {
@@ -98,21 +111,21 @@ func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *ph
 	return nil
 }
 
-// executeTransaction runs a validated operation: the heavy blob update, then the database update and its flush,
-// then the best-effort finish. The write locks of the database are held from DBUpdate to the flush
-// only.
+// executeTransaction runs a validated operation within its transaction (steps 4 to 8 of Run).
 func executeTransaction(
 	ctx context.Context,
 	r Request,
 	tids []TransactionID,
 	tx *activeTransaction,
 	phases *phaseTimer,
-) (*types.HistoryEntry, error) {
+) ([]intent, error) {
+	// 4. Blob update: the heavy copy, minutes maybe, with no lock on the database.
 	if err := updateBlob(ctx, r); err != nil {
 		return nil, err
 	}
 	phases.mark("blob")
 
+	// 5. Database update, in memory: the files it changes are locked, nothing is written yet.
 	if err := r.Operation.DBUpdate(ctx, r.Opctx, r.DBClient); err != nil {
 		return nil, err
 	}
@@ -120,20 +133,26 @@ func executeTransaction(
 	if err := tx.ensureStillValid(); err != nil {
 		return nil, err
 	}
-	attrEntry, err := recordAttrEntry(ctx, r, tids, tx.token)
+
+	// 6. Intents: before anything is written, one intent per repo the write changes. If one cannot be
+	//    recorded, the operation fails and nothing is written.
+	intents, err := recordIntents(ctx, r, tids, tx.token)
 	if err != nil {
-		return nil, err
+		return intents, err
 	}
-	phases.mark("history_entry")
+	phases.mark("intent")
+
+	// 7. Write: the database changes on disk, then its locks are released.
 	concurrent, err := flush(r, tx)
 	if err != nil {
-		return attrEntry, err
+		return intents, err
 	}
 	phases.mark("flush")
 
+	// 8. Finish: the presentation in the workspace, best effort: what fails here fails no operation.
 	r.Operation.Finish(ctx, r.Opctx, r.DBClient, r.Logger, r.Presenter)
 	phases.mark("finish")
-	return attrEntry, concurrent
+	return intents, concurrent
 }
 
 // updateBlob executes the blob plan of the operation, skipped (with its progress bar) when there is

@@ -249,7 +249,12 @@ func rawAttrEntries(t *testing.T, env *locksEnv) []types.HistoryEntry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.DeleteFunc(entries, func(e types.HistoryEntry) bool { return e.Command != types.CommandAttrSet })
+	return slices.DeleteFunc(entries, func(e types.HistoryEntry) bool {
+		if e.IsOutcome() {
+			return true
+		}
+		return e.Command != types.CommandAttrSet
+	})
 }
 
 func second[T any](_ T, err error) error { return err }
@@ -283,7 +288,7 @@ func TestAddSetsTheAttributesOfTheNewAsset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
+	for _, e := range history.DropOutcomes(entries) {
 		if e.Command == types.CommandAdd && e.AssetPath == "seq20/sh010" {
 			adds = append(adds, e)
 		}
@@ -293,7 +298,7 @@ func TestAddSetsTheAttributesOfTheNewAsset(t *testing.T) {
 	}
 }
 
-func TestAddWithoutAttributesRecordsAPlainEntry(t *testing.T) {
+func TestAddWithoutAttributesRecordsAnIntentWithoutAttributes(t *testing.T) {
 	env := newLocksEnv(t)
 	env.add("seq20/sh010")
 
@@ -301,8 +306,13 @@ func TestAddWithoutAttributesRecordsAPlainEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Command != types.CommandAdd || entries[0].Tx != "" || len(entries[0].Attrs) != 0 {
-		t.Fatalf("entries = %+v", entries)
+	intents := history.DropOutcomes(entries)
+	if len(entries) != 2 || len(intents) != 1 {
+		t.Fatalf("want an intent and its outcome: %+v", entries)
+	}
+	add := intents[0]
+	if add.Command != types.CommandAdd || add.NodeID != "" || len(add.Attrs) != 0 || len(add.Changes) == 0 {
+		t.Fatalf("intent = %+v", add)
 	}
 }
 

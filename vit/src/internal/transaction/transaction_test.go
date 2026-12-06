@@ -24,7 +24,7 @@ import (
 
 func TestTransactionLostAfterReclaim(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	op := &docOperation{path: doc, value: "after", duringDBUpdate: func() {
@@ -47,7 +47,7 @@ func TestTransactionLostAfterReclaim(t *testing.T) {
 
 func TestTransactionLostCancelsTheOperation(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	op := &docOperation{path: doc, value: "after", waitForCancel: true, duringDBUpdate: func() {
@@ -70,11 +70,11 @@ func TestTransactionLostCancelsTheOperation(t *testing.T) {
 
 func TestTransactionLostWhenTheDocLockIsStolen(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	op := &docOperation{path: doc, value: "after", duringDBUpdate: func() {
-		lockDir := filepath.Join(repo, ".asset.json.lock")
+		lockDir := testDocLock(repo)
 		if err := os.Remove(lockDir); err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestTransactionLostWhenTheDocLockIsStolen(t *testing.T) {
 
 func TestValidateRunsStakedButOutsideTheScanLock(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	lockDir := filepath.Join(repo, ".vit", ".transaction.lock.lock")
@@ -127,7 +127,7 @@ func TestValidateRunsStakedButOutsideTheScanLock(t *testing.T) {
 
 func TestConflictDetectedWhileTheOtherValidates(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	var second error
 	first := &docOperation{path: doc, value: "first", duringValidate: func() {
@@ -147,7 +147,7 @@ func TestConflictDetectedWhileTheOtherValidates(t *testing.T) {
 
 func TestValidateFailureRemovesTheTids(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	err := runDoc(t, repo, &docOperation{path: doc, value: "after", validateErr: errors.New("refused")})
@@ -172,7 +172,7 @@ func TestConcurrentWriteDetectedAfterTheWrite(t *testing.T) {
 			}
 		},
 		"doc lock": func(repo string) {
-			lockDir := filepath.Join(repo, ".asset.json.lock")
+			lockDir := testDocLock(repo)
 			if err := os.Remove(lockDir); err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +184,7 @@ func TestConcurrentWriteDetectedAfterTheWrite(t *testing.T) {
 	for name, steal := range cases {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
-			doc := filepath.Join(repo, "asset.json")
+			doc := testDoc(repo)
 			writeDoc(t, doc, "before")
 
 			op := &docOperation{path: doc, value: "after", duringWrite: func() { steal(repo) }}
@@ -204,7 +204,8 @@ func TestConcurrentWriteDetectedAfterTheWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(entries) != 1 || !strings.Contains(entries[0].Details, "concurrent write") {
+			in, outcome := intentAndOutcome(t, entries)
+			if outcome.Done != in.UID || !strings.Contains(outcome.Details, "concurrent write") {
 				t.Fatalf("history: %+v", entries)
 			}
 		})
@@ -213,7 +214,7 @@ func TestConcurrentWriteDetectedAfterTheWrite(t *testing.T) {
 
 func TestTransactionLostKeepsTheOtherTid(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	var other string
@@ -239,7 +240,7 @@ func TestTransactionLostKeepsTheOtherTid(t *testing.T) {
 
 func TestTransactionWritesWhileValid(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	if err := runDoc(t, repo, &docOperation{path: doc, value: "after"}); err != nil {
@@ -255,7 +256,7 @@ func TestTransactionWritesWhileValid(t *testing.T) {
 
 func TestPrepareRunsBeforeTheScanLock(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 
 	lockDir := filepath.Join(repo, ".vit", ".transaction.lock.lock")
@@ -293,7 +294,7 @@ func TestTransactionIDFromNameIgnoresToken(t *testing.T) {
 
 func TestAttrEntryIsRecordedBeforeTheWrite(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	var atWrite []types.HistoryEntry
 	var tidsAtWrite []string
@@ -319,17 +320,18 @@ func TestAttrEntryIsRecordedBeforeTheWrite(t *testing.T) {
 	if err := json.Unmarshal(payloadAtWrite, &payload); err != nil || payload.AssetPath != "asset" || payload.User != "tester" {
 		t.Fatalf("transaction file = %s (%v)", payloadAtWrite, err)
 	}
-	if entries, _ := history.ReadAll(repo, ""); len(entries) != 1 {
+	entries, _ := history.ReadAll(repo, "")
+	if in, outcome := intentAndOutcome(t, entries); in.UID != atWrite[0].UID || outcome.Done != in.UID {
 		t.Fatalf("history after: %+v", entries)
 	}
 }
 
 func TestAttrEntryIsAbortedWhenTheWriteFails(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	op := &attrDocOperation{&docOperation{path: doc, value: "after", duringDBUpdate: func() {
-		lockDir := filepath.Join(repo, ".asset.json.lock")
+		lockDir := testDocLock(repo)
 		if err := os.Remove(lockDir); err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +362,7 @@ func TestAttrEntryIsAbortedWhenTheWriteFails(t *testing.T) {
 
 func TestAnOperationIsDatedByTheServerClockOfItsTransactionFile(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	opctx := &opcontext.OperationContext{
 		User:      "tester",
@@ -393,14 +395,17 @@ func TestAnOperationIsDatedByTheServerClockOfItsTransactionFile(t *testing.T) {
 		t.Fatalf("the operation is dated %v, its transaction file %v", seen, staked)
 	}
 	entries, err := history.ReadAllSites(repo)
-	if err != nil || len(entries) != 1 || !entries[0].Timestamp.Equal(staked) {
-		t.Fatalf("history dated %v, want %v (%v)", entries, staked, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := intentAndOutcome(t, entries); !in.Timestamp.Equal(staked) {
+		t.Fatalf("history dated %v, want %v", entries, staked)
 	}
 }
 
 func TestTransactionLogsItsPhases(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	var logs bytes.Buffer
 	opctx := &opcontext.OperationContext{User: "tester", TimeStamp: time.Now(), JSONPool: fsutil.NewJSONHandlerPool()}
@@ -424,7 +429,7 @@ func TestTransactionLogsItsPhases(t *testing.T) {
 			_ = json.Unmarshal([]byte(l), &line)
 		}
 	}
-	for _, phase := range []string{"start", "validate", "blob", "db_update", "history_entry", "flush", "finish"} {
+	for _, phase := range []string{"start", "validate", "blob", "db_update", "intent", "flush", "finish", "outcome"} {
 		if _, ok := line[phase+"_ms"].(float64); !ok {
 			t.Errorf("no %s_ms in %v", phase, line)
 		}
@@ -440,6 +445,7 @@ type docOperation struct {
 	validateErr    error
 	duringDBUpdate func()
 	duringWrite    func()
+	repo           string
 	duringFinish   func()
 	waitForCancel  bool
 	finished       bool
@@ -450,7 +456,7 @@ func (o *docOperation) Prepare(context.Context, *opcontext.OperationContext, *db
 }
 
 func (o *docOperation) Locks() Locks {
-	return Locks{Edited: []*types.Ref{types.NewRefEmpty(filepath.Dir(o.path), "asset")}, EditOp: TransactionTag}
+	return Locks{Edited: []*types.Ref{types.NewRefEmpty(o.repoPath(), "asset")}, EditOp: TransactionTag}
 }
 
 func (o *docOperation) Validate(context.Context, *opcontext.OperationContext, *db.Client) error {
@@ -474,7 +480,7 @@ func (o *docOperation) DBUpdate(
 		return err
 	}
 	h.Data.V = o.value
-	h.Data.onWrite = o.duringWrite
+	h.Data.onWrite = atFlush(o.duringWrite)
 	if o.duringDBUpdate != nil {
 		o.duringDBUpdate()
 	}
@@ -590,7 +596,7 @@ func readDoc(t *testing.T, path string) string {
 
 func TestTransactionReapsOrphanedTransactionFiles(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	orphan := filepath.Join(shardDir(repo, "asset"), "asset---Tag---tx=dead")
 	if err := os.MkdirAll(filepath.Dir(orphan), 0o755); err != nil {
@@ -614,9 +620,9 @@ func TestTransactionReapsOrphanedTransactionFiles(t *testing.T) {
 
 func TestDocLocksAreReleasedBeforeFinish(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
-	lock := filepath.Join(repo, ".asset.json.lock")
+	lock := testDocLock(repo)
 	op := &docOperation{path: doc, value: "after", duringFinish: func() {
 		if _, err := os.Stat(lock); !os.IsNotExist(err) {
 			t.Errorf("doc lock held during Finish: %v", err)
@@ -649,7 +655,7 @@ func plantRivalTid(t *testing.T, repo string) string {
 
 func TestAStartRacingOursThatBacksOffLetsOursThrough(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	scans := 0
 	var rival string
@@ -676,7 +682,7 @@ func TestAStartRacingOursThatBacksOffLetsOursThrough(t *testing.T) {
 
 func TestATransactionInProgressMakesOursConflict(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	rival := plantRivalTid(t, repo)
 
@@ -695,7 +701,7 @@ func TestATransactionInProgressMakesOursConflict(t *testing.T) {
 
 func TestHistoryIsRecordedWhenCancelledAfterTheWrite(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "asset.json")
+	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -711,7 +717,8 @@ func TestHistoryIsRecordedWhenCancelledAfterTheWrite(t *testing.T) {
 	if err := runDocCtx(t, ctx, repo, &docOperation{path: doc, value: "after", duringFinish: busy}); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := history.ReadAll(repo, ""); len(entries) != 1 {
+	entries, _ := history.ReadAll(repo, "")
+	if in, outcome := intentAndOutcome(t, entries); outcome.Done != in.UID {
 		t.Fatalf("history after a cancel past the write: %+v", entries)
 	}
 }
@@ -760,5 +767,90 @@ func TestConflictingTransactionsNeverRunTogether(t *testing.T) {
 	wg.Wait()
 	if overlaps != 0 || ran == 0 {
 		t.Fatalf("%d conflicting transactions ran together (%d ran)", overlaps, ran)
+	}
+}
+
+// testDoc is a document of the store of repo: a transaction records what it writes there.
+func testDoc(repo string) string {
+	return fsutil.StorePath(repo, types.StoreKindAsset, fsutil.StoreID("test-asset"), ".json")
+}
+
+func testDocLock(repo string) string {
+	doc := testDoc(repo)
+	return filepath.Join(filepath.Dir(doc), "."+filepath.Base(doc)+".lock")
+}
+
+func (o *docOperation) repoPath() string {
+	if o.repo != "" {
+		return o.repo
+	}
+	obj, _ := fsutil.StoreObjectOf(o.path)
+	return obj.RepoPath
+}
+
+// atFlush runs fn when the flush encodes the document, not when the transaction first encodes it to
+// tell whether it changed.
+func atFlush(fn func()) func() {
+	if fn == nil {
+		return nil
+	}
+	encodings := 0
+	return func() {
+		encodings++
+		isTheFlush := encodings == 2
+		if isTheFlush {
+			fn()
+		}
+	}
+}
+
+// intentAndOutcome splits the history of a transaction: its intent, then the outcome following it.
+func intentAndOutcome(t *testing.T, entries []types.HistoryEntry) (types.HistoryEntry, types.HistoryEntry) {
+	t.Helper()
+	var intents, outcomes []types.HistoryEntry
+	for _, e := range entries {
+		if e.IsOutcome() {
+			outcomes = append(outcomes, e)
+			continue
+		}
+		intents = append(intents, e)
+	}
+	if len(intents) != 1 || len(outcomes) != 1 {
+		t.Fatalf("want one intent and one outcome: %+v", entries)
+	}
+	return intents[0], outcomes[0]
+}
+
+func TestAWriteOutsideTheStoreFailsBeforeAnyWrite(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "asset.json")
+	writeDoc(t, doc, "before")
+	op := &docOperation{path: doc, value: "after"}
+	op.repo = repo
+
+	err := runDoc(t, repo, op)
+
+	if !isVitError(err, types.ErrHistoryInternal) {
+		t.Fatalf("want %s, got %v", types.ErrHistoryInternal, err)
+	}
+	if got := readDoc(t, doc); got != "before" {
+		t.Fatalf("doc written: %q", got)
+	}
+	if entries, _ := history.ReadAllSites(repo); len(entries) != 0 {
+		t.Fatalf("history: %+v", entries)
+	}
+}
+
+func TestATransactionThatChangesNothingRecordsNothing(t *testing.T) {
+	repo := t.TempDir()
+	doc := testDoc(repo)
+	writeDoc(t, doc, "same")
+
+	if err := runDoc(t, repo, &docOperation{path: doc, value: "same"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if entries, _ := history.ReadAllSites(repo); len(entries) != 0 {
+		t.Fatalf("history: %+v", entries)
 	}
 }
