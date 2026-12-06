@@ -15,7 +15,7 @@ import (
 )
 
 // Run runs an operation within its transaction: prepare, open the transaction on the objects the
-// operation changes, validate, apply, end the transaction, then record the activity log.
+// operation changes, validate, execute, close the transaction, then record the activity log.
 func Run(ctx context.Context, r Request) error {
 	if err := r.Operation.Prepare(ctx, r.Opctx, r.DBClient); err != nil {
 		return err
@@ -32,14 +32,14 @@ func Run(ctx context.Context, r Request) error {
 	if err != nil {
 		return err
 	}
-	defer tx.end()
+	defer tx.close()
 
 	if err := startAndValidate(ctx, &r, tx.serverNow(), phases); err != nil {
 		return err
 	}
-	attrEntry, err := apply(tx.ctx, r, tids, tx, phases)
+	attrEntry, err := executeTransaction(tx.ctx, r, tids, tx, phases)
 	err = tx.lostOr(err)
-	tx.end()
+	tx.close()
 
 	return recordHistoryAfter(ctx, r, tids, attrEntry, err, phases)
 }
@@ -59,6 +59,12 @@ type Request struct {
 
 	Ref     *types.Ref
 	Message string
+}
+
+// isVitError tells whether err is a vit error of that name.
+func isVitError(err error, name string) bool {
+	var verr *types.VitError
+	return errors.As(err, &verr) && verr.Name == name
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
@@ -92,10 +98,10 @@ func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *ph
 	return nil
 }
 
-// apply runs a validated operation: the heavy blob update, then the database update and its flush,
+// executeTransaction runs a validated operation: the heavy blob update, then the database update and its flush,
 // then the best-effort finish. The write locks of the database are held from DBUpdate to the flush
 // only.
-func apply(
+func executeTransaction(
 	ctx context.Context,
 	r Request,
 	tids []TransactionID,
@@ -181,11 +187,6 @@ func (p *phaseTimer) mark(phase string) {
 
 func (p *phaseTimer) log(r Request) {
 	r.Logger.Debug("transaction phases", append([]any{"command", r.Command}, p.attrs...)...)
-}
-
-func isVitError(err error, name string) bool {
-	var verr *types.VitError
-	return errors.As(err, &verr) && verr.Name == name
 }
 
 func newErrConcurrentWrite(err error) error {

@@ -753,7 +753,7 @@ func TestConflictingTransactionsNeverRunTogether(t *testing.T) {
 				mu.Lock()
 				running = slices.DeleteFunc(running, func(r TransactionID) bool { return r.Ref == tid.Ref && r.Operation == tid.Operation })
 				mu.Unlock()
-				tx.end()
+				tx.close()
 			}
 		}()
 	}

@@ -19,7 +19,7 @@ import (
 //
 // A transaction writes one file per object it changes (its tids), then scans for conflicting files
 // and backs off on any: of two conflicting transactions, the one that scans last sees the other's
-// files, so they cannot both go on. The files are kept alive until end, the lockfiles every conflict
+// files, so they cannot both go on. The files are kept alive until close, the lockfiles every conflict
 // scan sees. A file found missing means another process took the transaction over after this one
 // stalled: the transaction context is then cancelled with ErrTransactionLost.
 func beginTransaction(ctx context.Context, tids []TransactionID, payload transactionPayload) (*activeTransaction, error) {
@@ -43,6 +43,79 @@ func beginTransaction(ctx context.Context, tids []TransactionID, payload transac
 		token:  token,
 	}, nil
 }
+
+type activeTransaction struct {
+	ctx    context.Context // cancelled with ErrTransactionLost when another process took the transaction over
+	cancel context.CancelCauseFunc
+	files  []string
+	stop   func()
+	token  string
+	closed bool
+}
+
+// serverNow is the time the server gave our first transaction file when we wrote it.
+func (t *activeTransaction) serverNow() time.Time {
+	return serverNow(t.files[0])
+}
+
+func (t *activeTransaction) ensureStillValid() error {
+	for _, f := range t.files {
+		if _, err := os.Stat(f); err != nil {
+			return newErrTransactionLost(err)
+		}
+	}
+	return nil
+}
+
+// lostOr returns err, unless the transaction was lost meanwhile: the operation then failed because of
+// that. A concurrent write reports the loss itself, after the data was written.
+func (t *activeTransaction) lostOr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isVitError(err, types.ErrConcurrentWrite) {
+		return err
+	}
+	if cause := context.Cause(t.ctx); isVitError(cause, types.ErrTransactionLost) {
+		return cause
+	}
+	return err
+}
+
+// close stops keeping the transaction files alive and removes them: conflicting operations may
+// start again. Closing twice does nothing.
+func (t *activeTransaction) close() {
+	if t.closed {
+		return
+	}
+	t.closed = true
+	t.stop()
+	for _, f := range t.files {
+		_ = os.Remove(f) // TODO(fsutil) atomic remove
+	}
+	t.cancel(nil)
+}
+
+type transactionPayload struct {
+	AssetPath string               `json:"asset_path"`
+	Operation TransactionOperation `json:"operation"`
+	Command   types.VitCommand     `json:"command"`
+	User      string               `json:"user"`
+	Modified  time.Time            `json:"modified"`
+}
+
+func newErrTransactionLost(err error) error {
+	return types.NewVitError(
+		types.ErrTransactionLost,
+		[]string{
+			"transaction lost: another process took it over after this one stalled",
+			"nothing was recorded, retry the command",
+		},
+		[]any{"err", err.Error()},
+	)
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
 
 const (
 	maxStartAttempts = 3
@@ -117,14 +190,6 @@ func writeTransactionFile(path string, payload *transactionPayload) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-type transactionPayload struct {
-	AssetPath string               `json:"asset_path"`
-	Operation TransactionOperation `json:"operation"`
-	Command   types.VitCommand     `json:"command"`
-	User      string               `json:"user"`
-	Modified  time.Time            `json:"modified"`
-}
-
 func touchFilesLoop(
 	ctx context.Context,
 	files []string,
@@ -149,66 +214,4 @@ func touchFilesLoop(
 			}
 		}
 	}
-}
-
-type activeTransaction struct {
-	ctx    context.Context // cancelled with ErrTransactionLost when another process took the transaction over
-	cancel context.CancelCauseFunc
-	files  []string
-	stop   func()
-	token  string
-	ended  bool
-}
-
-// serverNow is the time the server gave our first transaction file when we wrote it.
-func (t *activeTransaction) serverNow() time.Time {
-	return serverNow(t.files[0])
-}
-
-func (t *activeTransaction) ensureStillValid() error {
-	for _, f := range t.files {
-		if _, err := os.Stat(f); err != nil {
-			return newErrTransactionLost(err)
-		}
-	}
-	return nil
-}
-
-// lostOr returns err, unless the transaction was lost meanwhile: the operation then failed because of
-// that. A concurrent write reports the loss itself, after the data was written.
-func (t *activeTransaction) lostOr(err error) error {
-	if err == nil {
-		return nil
-	}
-	if isVitError(err, types.ErrConcurrentWrite) {
-		return err
-	}
-	if cause := context.Cause(t.ctx); isVitError(cause, types.ErrTransactionLost) {
-		return cause
-	}
-	return err
-}
-
-// end stops keeping the transaction files alive and removes them. Ending twice does nothing.
-func (t *activeTransaction) end() {
-	if t.ended {
-		return
-	}
-	t.ended = true
-	t.stop()
-	for _, f := range t.files {
-		_ = os.Remove(f) // TODO(fsutil) atomic remove
-	}
-	t.cancel(nil)
-}
-
-func newErrTransactionLost(err error) error {
-	return types.NewVitError(
-		types.ErrTransactionLost,
-		[]string{
-			"transaction lost: another process took it over after this one stalled",
-			"nothing was recorded, retry the command",
-		},
-		[]any{"err", err.Error()},
-	)
 }

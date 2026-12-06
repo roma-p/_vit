@@ -38,16 +38,8 @@ func recordHistoryAfter(
 	return err
 }
 
-func recordHistory(ctx context.Context, r Request, tids []TransactionID, concurrent bool) {
-	e := newHistoryEntry(r, tids)
-	if concurrent {
-		e.Details = strings.TrimSpace(e.Details + " (concurrent write detected)")
-	}
-	if err := history.Record(ctx, r.RepoPath, r.Opctx.Site(), e); err != nil {
-		r.Logger.Warn("history: failed to record entry", "command", r.Command, "err", err)
-	}
-}
-
+// recordAttrEntry records, before the flush, the entry of an attribute change with the token of its
+// transaction: a write that then fails gets an abort entry after it.
 func recordAttrEntry(ctx context.Context, r Request, tids []TransactionID, token string) (*types.HistoryEntry, error) {
 	a, ok := r.Operation.(historyAttrs)
 	if !ok {
@@ -65,6 +57,18 @@ func recordAttrEntry(ctx context.Context, r Request, tids []TransactionID, token
 		return nil, newErrHistoryRecord(err)
 	}
 	return &e, nil
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
+
+func recordHistory(ctx context.Context, r Request, tids []TransactionID, concurrent bool) {
+	e := newHistoryEntry(r, tids)
+	if concurrent {
+		e.Details = strings.TrimSpace(e.Details + " (concurrent write detected)")
+	}
+	if err := history.Record(ctx, r.RepoPath, r.Opctx.Site(), e); err != nil {
+		r.Logger.Warn("history: failed to record entry", "command", r.Command, "err", err)
+	}
 }
 
 func recordAborted(ctx context.Context, r Request, e *types.HistoryEntry) {
