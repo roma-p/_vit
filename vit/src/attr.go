@@ -60,7 +60,6 @@ func (c *Client) AttrLs(ctx context.Context, path string) (*types.AttrResult, er
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		treePath, err := dbClient.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
 		if err != nil {
@@ -204,7 +203,6 @@ func (c *Client) runAttr(
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		treePath, err := dbClient.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
 		if err != nil {

@@ -48,7 +48,6 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		op := &operationCommit{
 			Ref:        ref,

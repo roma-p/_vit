@@ -95,7 +95,6 @@ func (r *vitEnv) branchParents(t *testing.T, assetPath string) map[string]string
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 		ref := types.NewRefBranch(opctx.Repo(), rel, types.DefaultBranchName)
 		a, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
 		if err != nil {

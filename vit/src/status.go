@@ -33,7 +33,6 @@ func (c *Client) Status(ctx context.Context, path string) (*types.StatusResult, 
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		r, err := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 			Opctx:     opctx,

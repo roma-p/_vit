@@ -11,7 +11,6 @@ import (
 type Client struct {
 	TreeIndexPool map[string]*TreeIndex
 	Logger        *slog.Logger
-	TreeStale     map[string]bool
 	AttrIndexPool map[string]*AttrIndex
 }
 
@@ -22,7 +21,6 @@ func NewClient(
 ) (*Client, error) {
 	ret := Client{
 		TreeIndexPool: make(map[string]*TreeIndex),
-		TreeStale:     make(map[string]bool),
 		AttrIndexPool: make(map[string]*AttrIndex),
 		Logger:        logger,
 	}
@@ -33,17 +31,6 @@ func NewClient(
 	}
 
 	return &ret, nil
-}
-
-func (c *Client) Close() {
-	for p, s := range c.TreeStale {
-		if !s {
-			continue
-		}
-		if err := markTreeStale(p); err != nil {
-			c.Logger.Error("Error invalidating tree caches", "repo", p)
-		}
-	}
 }
 
 func (c *Client) GetTreeIndex(
@@ -67,10 +54,6 @@ func (c *Client) GetTreeIndex(
 
 func (c *Client) DropTreeCache() {
 	c.TreeIndexPool = make(map[string]*TreeIndex)
-}
-
-func (c *Client) MarkTreeStale(repoPath string) {
-	c.TreeStale[repoPath] = true
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

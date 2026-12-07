@@ -64,7 +64,6 @@ func (c *Client) SourcePush(
 			if err != nil {
 				return err
 			}
-			defer dbClient.Close()
 
 			return transaction.Run(
 				ctx,

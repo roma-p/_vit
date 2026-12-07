@@ -60,7 +60,6 @@ func (c *Client) Add(
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 		op.Meta = req.Meta

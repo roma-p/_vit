@@ -51,7 +51,6 @@ func (c *Client) Branch(
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		op := &operationBranch{InputRef: ref, BranchNames: req.Names, Meta: req.Meta}
 

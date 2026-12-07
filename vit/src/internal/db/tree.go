@@ -217,8 +217,6 @@ func (c *Client) createAssetTreeNode(
 	}
 	ret.Data.AssetID = assetID
 
-	c.MarkTreeStale(repoRef.Path)
-
 	return ret, nil
 }
 

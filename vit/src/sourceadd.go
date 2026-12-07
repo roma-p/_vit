@@ -65,7 +65,6 @@ func (c *Client) SourceAdd(
 			if err != nil {
 				return err
 			}
-			defer dbClient.Close()
 
 			op := &operationSourceAdd{
 				RefWithNewDep:    refConsumer,

@@ -59,7 +59,6 @@ func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*type
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
 		if err != nil {
@@ -219,7 +218,6 @@ func (c *Client) runMeta(
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		op := &operationMeta{Ref: ref, Set: set, Rm: rm}
 		if err := transaction.Run(

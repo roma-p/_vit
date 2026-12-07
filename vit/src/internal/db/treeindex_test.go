@@ -107,14 +107,23 @@ func TestTreeScanSurvivesLocksComingAndGoing(t *testing.T) {
 	}
 }
 
-func TestTreeIndexKeepsAnInvalidationPostedDuringItsRebuild(t *testing.T) {
+// Nodes created while other processes read the index, each with its intent and outcome, are all in it.
+func TestTreeIndexFollowsNodesCreatedWhileItIsRead(t *testing.T) {
 	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
 	const n = 200
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
 		for i := range n {
 			id := fmt.Sprintf("u%03dabcdef", i)
+			intent := attrIntent(id)
+			if err := history.Record(context.Background(), repo, "", intent); err != nil {
+				t.Error(err)
+				return
+			}
 			data, _ := json.Marshal(types.TreeNode{ID: id, Name: id, Type: types.TreeNodeTypeAsset})
 			path := treeNodeJSONPath(repo, id)
 			if err := os.MkdirAll(fsutil.DirOS(path), 0o755); err != nil {
@@ -125,7 +134,7 @@ func TestTreeIndexKeepsAnInvalidationPostedDuringItsRebuild(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if err := markTreeStale(repo); err != nil {
+			if err := history.Record(context.Background(), repo, "", types.HistoryEntry{Done: intent.UID}); err != nil {
 				t.Error(err)
 				return
 			}
@@ -159,31 +168,6 @@ func TestTreeIndexKeepsAnInvalidationPostedDuringItsRebuild(t *testing.T) {
 
 	if idx := readIndex(); idx == nil || len(idx.IDToPath) != n {
 		t.Fatalf("index has %d of %d nodes", len(idx.IDToPath), n)
-	}
-}
-
-func TestTreeIndexRebuildsOnTheLegacyStaleFile(t *testing.T) {
-	repo := t.TempDir()
-	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
-	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
-	t.Cleanup(opctx.Close)
-	if _, err := getTreeIndex(context.Background(), opctx, repo); err != nil {
-		t.Fatal(err)
-	}
-	writeNode(t, repo, "u2abcdef", types.TreeNodeTypeAsset, nil)
-	if err := os.WriteFile(pathLegacyTreeStale(repo), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	idx, err := getTreeIndex(context.Background(), opctx, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := idx.IDToPath["u2abcdef"]; !ok {
-		t.Fatalf("index = %v", idx.IDToPath)
-	}
-	if _, err := os.Stat(pathLegacyTreeStale(repo)); !os.IsNotExist(err) {
-		t.Fatalf("legacy stale file left: %v", err)
 	}
 }
 
@@ -228,5 +212,110 @@ func TestATreeIndexRebuildKeepsTheHistoryHead(t *testing.T) {
 	}
 	if len(idx.IDToPath) != 1 || !maps.Equal(idx.Cursor, head) || !maps.Equal(stored.Cursor, head) {
 		t.Fatalf("rebuilt %+v, stored cursor %v, want the head %v", idx, stored.Cursor, head)
+	}
+}
+
+// treeNodeUnder writes a node named name under parent (empty: at the root) and records its intent and
+// done outcome, as a transaction would.
+func treeNodeUnder(t *testing.T, repo, id, name, parent string, typ types.TreeNodeType) {
+	t.Helper()
+	writeNodeData(t, repo, &types.TreeNode{ID: id, Name: name, ParentID: parent, Type: typ})
+	recordAttr(t, repo, id)
+}
+
+func refreshedTreeIndex(t *testing.T, repo string) *TreeIndex {
+	t.Helper()
+	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
+	defer opctx.Close()
+	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return idx
+}
+
+func indexedPaths(idx *TreeIndex) map[string]string {
+	paths := map[string]string{}
+	for id, e := range idx.IDToPath {
+		paths[id] = e.Data
+	}
+	return paths
+}
+
+func TestTreeIndexFollowsCreatedNodesUnderNewParents(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	treeNodeUnder(t, repo, "seqaaaaa", "seq", "", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "sh10aaaa", "sh010", "seqaaaaa", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "animaaaa", "anim", "sh10aaaa", types.TreeNodeTypeAsset)
+
+	idx := refreshedTreeIndex(t, repo)
+	want := map[string]string{"seqaaaaa": "seq", "sh10aaaa": "seq/sh010", "animaaaa": "seq/sh010/anim"}
+	if got := indexedPaths(idx); !maps.Equal(got, want) || idx.PathToID["seq/sh010/anim"].Data != "animaaaa" {
+		t.Fatalf("paths %v, want %v", got, want)
+	}
+}
+
+func TestTreeIndexFollowsAMovedNodeAndEverythingUnderIt(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	treeNodeUnder(t, repo, "seqaaaaa", "seq", "", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "libaaaaa", "lib", "", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "sh10aaaa", "sh010", "seqaaaaa", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "animaaaa", "anim", "sh10aaaa", types.TreeNodeTypeAsset)
+	refreshedTreeIndex(t, repo)
+
+	treeNodeUnder(t, repo, "sh10aaaa", "sh010", "libaaaaa", types.TreeNodeTypeDir)
+
+	idx := refreshedTreeIndex(t, repo)
+	if got := indexedPaths(idx); got["sh10aaaa"] != "lib/sh010" || got["animaaaa"] != "lib/sh010/anim" {
+		t.Fatalf("paths after the move: %v", got)
+	}
+	if _, stale := idx.PathToID["seq/sh010/anim"]; stale {
+		t.Fatalf("the former path is still indexed: %v", idx.PathToID)
+	}
+}
+
+func TestTreeIndexForgetsARemovedNodeAndEverythingUnderIt(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	treeNodeUnder(t, repo, "seqaaaaa", "seq", "", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "sh10aaaa", "sh010", "seqaaaaa", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "animaaaa", "anim", "sh10aaaa", types.TreeNodeTypeAsset)
+	refreshedTreeIndex(t, repo)
+
+	if err := os.Remove(treeNodeJSONPath(repo, "sh10aaaa")); err != nil {
+		t.Fatal(err)
+	}
+	recordAttr(t, repo, "sh10aaaa")
+
+	idx := refreshedTreeIndex(t, repo)
+	if got := indexedPaths(idx); !maps.Equal(got, map[string]string{"seqaaaaa": "seq"}) || len(idx.PathToID) != 1 {
+		t.Fatalf("paths after the removal: %v, %v", got, idx.PathToID)
+	}
+}
+
+// A refresh that changes no row does not write the file again.
+func TestTreeIndexUnchangedIsNotWrittenAgain(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	treeNodeUnder(t, repo, "seqaaaaa", "seq", "", types.TreeNodeTypeDir)
+	refreshedTreeIndex(t, repo)
+	before, _ := os.Stat(pathTreeIndex(repo))
+
+	treeNodeUnder(t, repo, "seqaaaaa", "seq", "", types.TreeNodeTypeDir)
+	refreshedTreeIndex(t, repo)
+
+	after, _ := os.Stat(pathTreeIndex(repo))
+	if !os.SameFile(before, after) {
+		t.Fatal("a refresh changing no row wrote the index again")
 	}
 }

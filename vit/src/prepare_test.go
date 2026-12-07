@@ -190,7 +190,6 @@ func withCommitContext(
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 		return fn(ctx, opctx, dbClient, ref)
 	})
 	if err != nil {

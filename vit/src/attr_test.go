@@ -116,19 +116,23 @@ func TestAttrRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestAttrSetDoesNotMarkTheTreeStale(t *testing.T) {
+// An attr set rewrites its node without changing its path: the tree index file is not written again.
+func TestAttrSetDoesNotRewriteTheTreeIndex(t *testing.T) {
 	env := newLocksEnv(t)
 	env.add("seq20/sh010")
 	env.must(env.client.AttrLs(ctx(), env.abs("seq20/sh010")))
-	stale := filepath.Join(env.repoPath, ".vit", "cache", "tree_stale")
-	if markers, _ := os.ReadDir(stale); len(markers) != 0 {
-		t.Fatalf("tree stale before the set: %v", markers)
+	indexPath := filepath.Join(env.repoPath, ".vit", "cache", "tree_index.json")
+	before, err := os.Stat(indexPath)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	env.must(env.client.AttrSet(ctx(), env.abs("seq20/sh010"), map[string]string{"task": "mod"}))
+	env.must(env.client.AttrLs(ctx(), env.abs("seq20/sh010")))
 
-	if markers, _ := os.ReadDir(stale); len(markers) != 0 {
-		t.Fatalf("attr set marked the tree stale: %v", markers)
+	after, err := os.Stat(indexPath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("attr set rewrote the tree index (%v)", err)
 	}
 }
 
@@ -201,6 +205,7 @@ func TestAttrSetWritesOneLogEntry(t *testing.T) {
 func TestAttrSetFailsWhenTheLogCannotBeWritten(t *testing.T) {
 	env := newLocksEnv(t)
 	env.add("seq20/sh010")
+	env.must(env.client.AttrLs(ctx(), env.abs("seq20/sh010")))
 	logDir := filepath.Join(env.repoPath, ".vit", "history")
 	if err := os.RemoveAll(logDir); err != nil {
 		t.Fatal(err)

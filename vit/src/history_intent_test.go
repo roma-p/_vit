@@ -140,3 +140,63 @@ func TestTheAttributeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
 		t.Fatalf("rows %+v and %+v", rebuilt[0].Rows, rebuilt[1].Rows)
 	}
 }
+
+func treeIndexRows(t *testing.T, repo string) []any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repo, ".vit", "cache", "tree_index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Rows []any `json:"rows"`
+	}
+	if err := json.Unmarshal(b, &file); err != nil {
+		t.Fatal(err)
+	}
+	return file.Rows
+}
+
+// After an add, the next command reads the new nodes from the history: it never builds the index
+// whole. A node written outside vit, which only a rebuild would find, stays unknown.
+func TestTheTreeIndexIsNotRebuiltAfterAnAdd(t *testing.T) {
+	env := newVitEnv(t)
+	rogue := filepath.Join(env.repoPath, ".vit", "store", "tree", "ff", "treenode_ff0000000000000000000000000000ff.json")
+	if err := os.MkdirAll(filepath.Dir(rogue), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rogue, []byte(`{"id":"ff0000000000000000000000000000ff","name":"rogue","parent_id":"","type":"dir"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	must(env.Add(ctx, env.abs("seq/sq010/sh010"), types.AddRequest{Src: env.fileSrc("a.txt", "A")}))
+	must(env.Ls(ctx, env.abs("seq/sq010/sh010"), types.LsRequest{}))
+
+	rows := treeIndexRows(t, env.repoPath)
+	if len(rows) != 3 {
+		t.Fatalf("rows %v: want the 3 nodes of the add, not the rogue one", rows)
+	}
+}
+
+// The tree index followed through the history equals the index rebuilt from the nodes, in every repo.
+func TestTheTreeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
+	a := newVitEnv(t)
+	b := a.sibling("repoB")
+	must(a.Add(ctx, a.abs("seq/sq010/sh010/anim"), types.AddRequest{Src: a.fileSrc("a.txt", "A")}))
+	must(a.Add(ctx, a.abs("seq/sq010/sh020/anim"), types.AddRequest{Src: a.fileSrc("a.txt", "A"), Attrs: map[string]string{"task": "anim"}}))
+	must(a.Add(ctx, a.abs("lib/char/hero"), types.AddRequest{Src: a.fileSrc("a.txt", "A")}))
+	must(a.ProductAdd(ctx, a.branchRef("seq/sq010/sh010/anim"), b.abs("render/sq010/beauty"), "render", true))
+	must(a.AttrSet(ctx, a.abs("lib/char/hero"), map[string]string{"type": "char"}))
+
+	for _, env := range []*vitEnv{a, b} {
+		must(env.Ls(ctx, env.repoPath, types.LsRequest{}))
+		fromHistory := treeIndexRows(t, env.repoPath)
+		if err := os.Remove(filepath.Join(env.repoPath, ".vit", "cache", "tree_index.json")); err != nil {
+			t.Fatal(err)
+		}
+		must(env.Ls(ctx, env.repoPath, types.LsRequest{}))
+		rebuilt := treeIndexRows(t, env.repoPath)
+		if !reflect.DeepEqual(fromHistory, rebuilt) || len(rebuilt) == 0 {
+			t.Fatalf("%s: from the history %v\nrebuilt %v", env.repoPath, fromHistory, rebuilt)
+		}
+	}
+}

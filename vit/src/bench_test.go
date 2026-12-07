@@ -152,13 +152,15 @@ func benchRepo(b *testing.B) (*Client, string) {
 			}
 		}
 	}
-	for _, f := range []string{filepath.Join(repo, ".vit", "cache", ".tree_stale"), done} {
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			b.Fatal(err)
-		}
-		if err := os.WriteFile(f, nil, 0o644); err != nil {
-			b.Fatal(err)
-		}
+	if err := os.MkdirAll(filepath.Dir(done), 0o755); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(done, nil, 0o644); err != nil {
+		b.Fatal(err)
+	}
+	// the nodes were written outside vit, with no intent: the tree index is rebuilt from them.
+	if err := os.Remove(filepath.Join(repo, ".vit", "cache", "tree_index.json")); err != nil {
+		b.Fatal(err)
 	}
 	return client, repo
 }

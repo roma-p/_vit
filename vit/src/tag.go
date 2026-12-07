@@ -47,7 +47,6 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		op := &operationTag{
 			InputRef:  ref,

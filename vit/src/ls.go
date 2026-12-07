@@ -31,7 +31,6 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		if strings.Contains(p, "@") {
 			out, err = lsObject(ctx, opctx, dbClient, p, req.Lineage)

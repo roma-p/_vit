@@ -25,7 +25,6 @@ func (c *Client) FuzzyCandidates(ctx context.Context, path, query, selected stri
 		if err != nil {
 			return err
 		}
-		defer dbClient.Close()
 
 		if strings.Contains(query, "@") {
 			assetPath, _, _ := strings.Cut(selected, "@")

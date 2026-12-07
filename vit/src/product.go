@@ -69,7 +69,6 @@ func (c *Client) ProductAdd(
 			if err != nil {
 				return err
 			}
-			defer dbClient.Close()
 
 			op := &operationProductAdd{
 				RefOrigin:   refOrigin,

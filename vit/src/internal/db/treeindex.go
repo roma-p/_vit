@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -53,75 +54,29 @@ func getTreeIndex(
 	opctx *opcontext.OperationContext,
 	repoPath string,
 ) (*TreeIndex, error) {
-	doRebuild, err := istreeCacheToRebuild(ctx, repoPath)
-	if err != nil {
+	// 1. a rebuild in progress is waited for.
+	if err := fsutil.WaitForLockRelease(ctx, pathTreeRebuild(repoPath)); err != nil {
 		return nil, err
 	}
-	if doRebuild {
-		treeIndex, err := buildTreeIndex(ctx, opctx, repoPath)
-		if err != nil {
-			return nil, err
-		} else {
-			return treeIndex, nil
-		}
-	} else {
-		treeIndex, err := readTreeIndex(repoPath)
-		var syntaxErr *json.SyntaxError
-		var typeErr *json.UnmarshalTypeError
-		isUnreadable := errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
-		isOtherFormat := errors.Is(err, errTreeIndexFormat)
-		if isUnreadable || isOtherFormat {
-			if err := markTreeStale(repoPath); err != nil {
-				return nil, newErrDBInternal(err, "failed to invalidate tree index")
-			}
-			treeIndex, err := buildTreeIndex(ctx, opctx, repoPath)
-			return treeIndex, err
-		}
-		if err != nil {
-			return nil, newErrDBInternal(err, "failed to read tree index")
-		}
-		return treeIndex, nil
+
+	// 2. an index missing, unreadable or of another format is rebuilt from the store.
+	treeIndex, err := readTreeIndex(repoPath)
+	if isTreeIndexToRebuild(err) {
+		return buildTreeIndex(ctx, opctx, repoPath)
 	}
-}
-
-// -- FILE LOCAL -------------------------------------------------------------
-
-func istreeCacheToRebuild(
-	ctx context.Context,
-	repoPath string,
-) (bool, error) {
-	// 1. check no rebuild in progress: if so, wait for rebuild to finish
-	if err := fsutil.WaitForLockRelease(ctx, pathTreeRebuild(repoPath)); err != nil {
-		return false, err
-	}
-
-	// 2. otherwise: check for cache staleness OR missing tree index / cache
-	return istreeCacheStale(repoPath)
-}
-
-func istreeCacheStale(repoPath string) (bool, error) {
-	indexPath := pathTreeIndex(repoPath)
-
-	markers, err := treeStaleMarkers(repoPath)
 	if err != nil {
-		return false, err
-	}
-	_, indexErr := os.Stat(indexPath)
-
-	if len(markers) > 0 {
-		return true, nil
+		return nil, newErrDBInternal(err, "failed to read tree index")
 	}
 
-	if fsutil.IsNotExist(indexErr) {
-		return true, nil
+	// 3. otherwise it follows the history from its cursor.
+	if err := refreshTreeIndex(ctx, repoPath, treeIndex); err != nil {
+		return nil, err
 	}
-
-	return false, nil
+	return treeIndex, nil
 }
 
 // buildTreeIndex rebuilds the TreeIndex and writes it on disk, as well as returning it.
-// For now the rebuild mechanism is very naive: it scan the entire database.
-// TODO(cache): incremental rebuild of cache?
+// It reads every tree node: it only repairs an index missing, unreadable or of another format.
 func buildTreeIndex(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -134,21 +89,11 @@ func buildTreeIndex(
 	defer stopFunc()
 
 	// Double-check after acquiring lock: another process may have rebuilt while we waited.
-	doRebuild, err := istreeCacheStale(repoPath)
-	if err != nil {
-		return nil, err
-	}
-	if !doRebuild {
-		idx, err := readTreeIndex(repoPath)
+	if idx, err := readTreeIndex(repoPath); !isTreeIndexToRebuild(err) {
 		if err != nil {
 			return nil, newErrDBInternal(err, "failed to read tree index after rebuild")
 		}
 		return idx, nil
-	}
-
-	markers, err := treeStaleMarkers(repoPath)
-	if err != nil {
-		return nil, err
 	}
 
 	cursor, err := history.Head(repoPath)
@@ -221,10 +166,148 @@ func buildTreeIndex(
 		return nil, newErrDBInternal(err, "failed to write tree index")
 	}
 
-	for _, m := range markers {
-		_ = os.Remove(m)
-	}
 	return treeIndex, nil
+}
+
+// refreshTreeIndex brings the index up to date from its cursor (changedTreeNodes): a node created or
+// moved gets its path from its parent, a node moved renames every path under it, a node gone removes
+// them.
+func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error {
+	// 1. the tree nodes intents changed since the cursor, read again: a node gone removes its path and
+	//    everything under it.
+	changed, err := changedTreeNodes(ctx, repoPath, t.Cursor)
+	if err != nil {
+		return err
+	}
+	read := changed.Nodes
+	rowChanged := false
+	for _, uid := range changed.Gone {
+		entry, isIndexed := t.IDToPath[uid]
+		if !isIndexed {
+			continue
+		}
+		t.removeSubtree(entry.Data)
+		rowChanged = true
+	}
+
+	// 2. the path of each node read is computed from its parent, indexed or read along; nodes are set
+	//    shallowest first, so a move renames the paths under it before they are set themselves.
+	paths := map[string]string{}
+	for uid := range read {
+		if _, err := pathOfReadNode(t, read, paths, uid); err != nil {
+			return err
+		}
+	}
+	byDepth := slices.SortedFunc(maps.Keys(read), func(a, b string) int {
+		return strings.Count(paths[a], "/") - strings.Count(paths[b], "/")
+	})
+	for _, uid := range byDepth {
+		if t.setNode(uid, paths[uid], read[uid]) {
+			rowChanged = true
+		}
+	}
+
+	// 3. the cursor moves; the file is written when a row changed, or when the history to read again
+	//    behind it grew too long.
+	t.Cursor = changed.Next
+	historyBehindIsLong := changed.Read >= treeIndexRewriteLag
+	if rowChanged || historyBehindIsLong {
+		if err := writeTreeIndex(repoPath, t); err != nil {
+			return newErrDBInternal(err, "failed to write tree index")
+		}
+	}
+	return nil
+}
+
+// treeIndexRewriteLag is how many history entries the tree index file may lag behind before it is
+// written though none of its rows changed.
+var treeIndexRewriteLag = 1000
+
+// setNode indexes node at path: a node moved renames every path under its former one. It tells whether a
+// row changed.
+func (t *TreeIndex) setNode(uid, path string, node *types.TreeNode) bool {
+	entry := TreeIndexEntry{Data: path, Type: node.Type, AssetUID: node.AssetID}
+	former, isIndexed := t.IDToPath[uid]
+	if isIndexed && former == entry {
+		return false
+	}
+	isMoved := isIndexed && former.Data != path
+	if isMoved {
+		t.renameSubtree(former.Data, path)
+	}
+	t.IDToPath[uid] = entry
+	t.PathToID[path] = TreeIndexEntry{Data: uid, Type: node.Type, AssetUID: node.AssetID}
+	return true
+}
+
+func (t *TreeIndex) renameSubtree(from, to string) {
+	delete(t.PathToID, from)
+	prefix := from + "/"
+	for path, entry := range t.PathToID {
+		if !strings.HasPrefix(path, prefix) {
+			continue
+		}
+		moved := to + "/" + strings.TrimPrefix(path, prefix)
+		delete(t.PathToID, path)
+		t.PathToID[moved] = entry
+		idEntry := t.IDToPath[entry.Data]
+		idEntry.Data = moved
+		t.IDToPath[entry.Data] = idEntry
+	}
+}
+
+func (t *TreeIndex) removeSubtree(path string) {
+	prefix := path + "/"
+	for p, entry := range t.PathToID {
+		isUnder := p == path || strings.HasPrefix(p, prefix)
+		if !isUnder {
+			continue
+		}
+		delete(t.PathToID, p)
+		delete(t.IDToPath, entry.Data)
+	}
+}
+
+// pathOfReadNode computes the path of a node read again, from its parent: read along, or already
+// indexed.
+func pathOfReadNode(
+	t *TreeIndex,
+	read map[string]*types.TreeNode,
+	paths map[string]string,
+	uid string,
+) (string, error) {
+	if path, ok := paths[uid]; ok {
+		return path, nil
+	}
+	node := read[uid]
+	parentPath := ""
+	switch {
+	case node.ParentID == "":
+	case read[node.ParentID] != nil:
+		p, err := pathOfReadNode(t, read, paths, node.ParentID)
+		if err != nil {
+			return "", err
+		}
+		parentPath = p
+	default:
+		parent, ok := t.IDToPath[node.ParentID]
+		if !ok {
+			return "", newErrDBInternal(nil, "no parent path found for tree node "+uid)
+		}
+		parentPath = parent.Data
+	}
+	path := fsutil.PathInternal(parentPath, node.Name)
+	paths[uid] = path
+	return path, nil
+}
+
+func isTreeIndexToRebuild(err error) bool {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	isMissing := fsutil.IsNotExist(err)
+	isUnreadable := errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
+	isOtherFormat := errors.Is(err, errTreeIndexFormat)
+	return isMissing || isUnreadable || isOtherFormat
 }
 
 func reccBuildIDToPath(
@@ -347,37 +430,6 @@ func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 
 func pathTreeIndex(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "cache", "tree_index.json")
-}
-
-func markTreeStale(repoPath string) error {
-	dir := pathTreeStaleMarkers(repoPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(fsutil.PathOS(dir, fsutil.GenerateUID(16)), nil, 0o644)
-}
-
-func treeStaleMarkers(repoPath string) ([]string, error) {
-	var out []string
-	if _, err := os.Stat(pathLegacyTreeStale(repoPath)); err == nil {
-		out = append(out, pathLegacyTreeStale(repoPath))
-	}
-	entries, err := os.ReadDir(pathTreeStaleMarkers(repoPath))
-	if err != nil && !fsutil.IsNotExist(err) {
-		return nil, newErrDBInternal(err, "failed to list tree stale markers")
-	}
-	for _, e := range entries {
-		out = append(out, fsutil.PathOS(pathTreeStaleMarkers(repoPath), e.Name()))
-	}
-	return out, nil
-}
-
-func pathTreeStaleMarkers(repoPath string) string {
-	return fsutil.PathOS(repoPath, ".vit", "cache", "tree_stale")
-}
-
-func pathLegacyTreeStale(repoPath string) string {
-	return fsutil.PathOS(repoPath, ".vit", "cache", ".tree_stale")
 }
 
 func pathTreeRebuild(repoPath string) string {
