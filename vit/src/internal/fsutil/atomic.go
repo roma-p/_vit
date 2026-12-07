@@ -63,8 +63,9 @@ func WriteFileAtomic(filename string, mode os.FileMode, write func(f *os.File) e
 	return nil
 }
 
-// AppendLine durably appends b + '\n' to an append-only stream (e.g. a JSONL
-// activity log):
+// AppendLine durably appends b as a line of an append-only stream (e.g. a JSONL activity log), in one
+// write: '\n' + b + '\n'. The leading newline ends a line a crash left torn, so the line appended after
+// it stays whole; the empty lines it leaves are for readers to skip.
 // not entrely atomic on nfs...
 func AppendLine(path string, b []byte) error {
 	path = PathOS(path)
@@ -81,7 +82,8 @@ func AppendLine(path string, b []byte) error {
 		return fmt.Errorf("append: failed to open: %w", err)
 	}
 
-	line := make([]byte, 0, len(b)+1) // one write ⇒ the record isn't torn mid-line
+	line := make([]byte, 0, len(b)+2) // one write ⇒ the record isn't torn mid-line
+	line = append(line, '\n')
 	line = append(line, b...)
 	line = append(line, '\n')
 	if _, err := f.Write(line); err != nil {

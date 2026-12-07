@@ -294,3 +294,22 @@ func TestALostLockIsTakenAgainAndTheEntryAppended(t *testing.T) {
 		t.Fatalf("entries = %v", got)
 	}
 }
+
+// A crash in the middle of an append leaves a torn line: the entry appended after it stays whole.
+func TestAnEntryAppendedAfterATornLineIsRead(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a")
+	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"uid":"torn"`)
+	_ = f.Close()
+
+	record(t, repo, "", "b")
+
+	if got, _ := readSince(t, repo, nil); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("got %v", got)
+	}
+}

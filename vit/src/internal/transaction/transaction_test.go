@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -850,6 +851,43 @@ func TestATransactionThatChangesNothingRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if entries, _ := history.ReadAllSites(repo); len(entries) != 0 {
+		t.Fatalf("history: %+v", entries)
+	}
+}
+
+// A cancel while the intents are recorded fails the operation before its write: nothing changed and no
+// intent is left without its outcome.
+func TestACancelWhileRecordingTheIntentsChangesNothing(t *testing.T) {
+	repo := t.TempDir()
+	doc := testDoc(repo)
+	writeDoc(t, doc, "before")
+	var locks []string
+	for stream := range 16 {
+		dir := filepath.Join(repo, ".vit", "history", "local", fmt.Sprintf("%02d", stream))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := fsutil.AcquireExclusiveLock(context.Background(), filepath.Join(dir, ".lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		locks = append(locks, lock)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := runDocCtx(t, ctx, repo, &docOperation{path: doc, value: "after", duringDBUpdate: cancel})
+	for _, lock := range locks {
+		fsutil.ReleaseExclusiveLock(lock)
+	}
+
+	if err == nil {
+		t.Fatal("a cancel while recording the intents did not fail the operation")
+	}
+	if got := readDoc(t, doc); got != "before" {
+		t.Fatalf("doc written: %q", got)
+	}
 	if entries, _ := history.ReadAllSites(repo); len(entries) != 0 {
 		t.Fatalf("history: %+v", entries)
 	}
