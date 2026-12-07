@@ -130,38 +130,21 @@ func (i *AttrIndex) rebuild(ctx context.Context, keys []string) (map[string]*att
 }
 
 func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error {
-	// 1. the tree nodes intents changed since the oldest cursor: they are read again, for every asked
-	//    key.
-	changes, err := history.ChangesSince(i.repoPath, oldestCursor(shards), types.StoreKindTreeNode)
-	if err != nil {
-		return newErrHistoryRead(err)
-	}
-	next := changes.Next
-	touched := map[string]bool{}
-	for _, c := range changes.Objects {
-		touched[c.ID] = true
-	}
-
-	changedKeys := map[string]bool{}
-	askedKeys := slices.Sorted(maps.Keys(shards))
-
-	// 2. read each relevant tree node, side by side
-	uids := slices.Sorted(maps.Keys(touched))
-	nodes := make([]*types.TreeNode, len(uids))
-	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(uids)), func(at int) error {
-		node, err := fsutil.ReadJSONConfirmed[types.TreeNode](treeNodeJSONPath(i.repoPath, uids[at]), readTries(true))
-		if err != nil {
-			return newErrDBInternal(err, "failed to read tree node "+uids[at])
-		}
-		nodes[at] = node
-		return nil
-	})
+	// 1. the tree nodes intents changed since the oldest cursor, read again: each is updated for every
+	//    asked key; a node gone has no value anymore.
+	changed, err := changedTreeNodes(context.Background(), i.repoPath, oldestCursor(shards))
 	if err != nil {
 		return err
 	}
+	next := changed.Next
 
-	for at, uid := range uids {
-		node := nodes[at]
+	changedKeys := map[string]bool{}
+	askedKeys := slices.Sorted(maps.Keys(shards))
+	uids := slices.Concat(slices.Collect(maps.Keys(changed.Nodes)), changed.Gone)
+	slices.Sort(uids)
+
+	for _, uid := range uids {
+		node := changed.Nodes[uid]
 
 		// a deleted asset (nil) or a removed key (tombstone) has no live value
 		live := map[string]types.AttrValue{}
@@ -169,7 +152,7 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 			live = node.LiveAttrs()
 		}
 
-		// 3. update with live value.
+		// 2. update with live value.
 		for _, k := range askedKeys {
 			oldValue, hadValue := shards[k].valueOf(uid)
 			newValue, hasValue := live[k]
@@ -185,9 +168,9 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 		}
 	}
 
-	// 4. move every asked shard to the same cursor; write it only when its values changed or when the
+	// 3. move every asked shard to the same cursor; write it only when its values changed or when the
 	//    history to replay behind its file grew too long.
-	historyBehindIsLong := changes.Read >= attrShardRewriteLag
+	historyBehindIsLong := changed.Read >= attrShardRewriteLag
 	for k, s := range shards {
 		if maps.Equal(s.Cursor, next) {
 			continue

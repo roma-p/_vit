@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -90,6 +91,34 @@ func StoreObjectOf(path string) (StoreObject, bool) {
 		return StoreObject{RepoPath: DirOS(vitDir), Kind: kind, ID: id}, true
 	}
 	return StoreObject{}, false
+}
+
+// ReadStoreObjects reads the objects of a kind by id, in parallel, each absence confirmed by tries
+// reads: the objects read, and the ids of those gone.
+func ReadStoreObjects[T any](ctx context.Context, repoPath string, kind types.StoreKind, ids []string, tries int) (map[string]*T, []string, error) {
+	objects := make([]*T, len(ids))
+	err := ForEach(ctx, IOWorkers, Indices(len(ids)), func(at int) error {
+		path := StorePath(repoPath, kind, ids[at], ".json")
+		object, err := ReadJSONConfirmed[T](path, tries)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		objects[at] = object
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	read := map[string]*T{}
+	var gone []string
+	for at, id := range ids {
+		if objects[at] == nil {
+			gone = append(gone, id)
+			continue
+		}
+		read[id] = objects[at]
+	}
+	return read, gone, nil
 }
 
 func StoreIDOf(kind types.StoreKind, fileName, ext string) (string, bool) {

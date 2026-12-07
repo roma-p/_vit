@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"vit/internal/fsutil"
+	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 )
@@ -124,6 +125,33 @@ func (c *Client) getTreeNode(
 		return nil, newErrNoTreeNode(repoPath, treePath)
 	}
 	return node, nil
+}
+
+// changedTreeNodes reads again the tree nodes intents changed since cursor (history.ChangesSince):
+// the nodes read, the ids of those gone, and the cursor a cache keeps along with them.
+func changedTreeNodes(ctx context.Context, repoPath string, cursor history.Cursor) (*changedNodes, error) {
+	changes, err := history.ChangesSince(repoPath, cursor, types.StoreKindTreeNode)
+	if err != nil {
+		return nil, newErrHistoryRead(err)
+	}
+	ids := make([]string, 0, len(changes.Objects))
+	for _, c := range changes.Objects {
+		ids = append(ids, c.ID)
+	}
+	nodes, gone, err := fsutil.ReadStoreObjects[types.TreeNode](ctx, repoPath, types.StoreKindTreeNode, ids, readTries(true))
+	if err != nil {
+		return nil, newErrDBInternal(err, "failed to read the changed tree nodes")
+	}
+	return &changedNodes{Nodes: nodes, Gone: gone, Next: changes.Next, Read: changes.Read}, nil
+}
+
+// changedNodes is what changedTreeNodes read: the nodes, the ids of those gone, the cursor to keep and
+// how many history entries were read.
+type changedNodes struct {
+	Nodes map[string]*types.TreeNode
+	Gone  []string
+	Next  history.Cursor
+	Read  int
 }
 
 func treeNodeJSONPath(repoPath, uid string) string {
