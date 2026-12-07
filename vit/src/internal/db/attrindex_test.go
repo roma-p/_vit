@@ -467,14 +467,14 @@ func TestAttrIndexRefreshHoldsAnIntentUntilItsOutcome(t *testing.T) {
 	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
 
 	held := mustShards(t, repo, "task")["task"]
-	head, _ := history.Head(repo)
-	if held.Values["mod"] == nil || maps.Equal(held.Cursor, head) {
-		t.Fatalf("an intent without outcome: values %v, cursor %v at the head %v", held.Values, held.Cursor, head)
+	heldHead, _ := history.Head(repo)
+	if held.Values["mod"] == nil || !maps.Equal(held.Cursor, heldHead) {
+		t.Fatalf("an intent without outcome: values %v, cursor %v, want held at %v", held.Values, held.Cursor, heldHead)
 	}
 
 	recordEntry(t, repo, types.HistoryEntry{Done: e.UID})
 	released := mustShards(t, repo, "task")["task"]
-	head, _ = history.Head(repo)
+	head, _ := history.Head(repo)
 	if released.Values["mod"] == nil || !maps.Equal(released.Cursor, head) {
 		t.Fatalf("after its outcome: values %v, cursor %v, head %v", released.Values, released.Cursor, head)
 	}
@@ -491,5 +491,24 @@ func TestAttrIndexRefreshReadsEveryAskedKeyOfAChangedNode(t *testing.T) {
 	got := mustShards(t, repo, "task", "seq")
 	if got["task"].Values["mod"] == nil || got["seq"].Values["20"] == nil {
 		t.Fatalf("task %v seq %v", got["task"].Values, got["seq"].Values)
+	}
+}
+
+// A rebuild reads the nodes as they are: an intent without outcome at that moment may write its node
+// after, so the rebuilt index keeps its cursor before it and sees the change once written.
+func TestAttrIndexRebuildSeesAWriteLandingAfterIt(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
+	e := attrIntent("u1", "task")
+	recordEntry(t, repo, e)
+
+	if got := taskValues(t, repo); got["anim"] == nil {
+		t.Fatalf("rebuilt: %v", got)
+	}
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
+	recordEntry(t, repo, types.HistoryEntry{Done: e.UID})
+
+	if got := taskValues(t, repo); got["mod"] == nil || got["anim"] != nil {
+		t.Fatalf("a write landing after the rebuild was missed: %v", got)
 	}
 }

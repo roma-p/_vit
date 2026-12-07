@@ -152,15 +152,6 @@ func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
 	})
 }
 
-func Head(repoPath string) (Cursor, error) {
-	_, c, err := walkStreams(repoPath, nil, func(st stream) (Position, []Located, error) {
-		last := st.segs[len(st.segs)-1]
-		lines, err := completeLines(fsutil.PathOS(st.dir, last))
-		return Position{Segment: last, Line: len(lines)}, nil, err
-	})
-	return c, err
-}
-
 // -- FILE LOCAL -------------------------------------------------------------
 
 type stream struct {

@@ -63,7 +63,31 @@ type Changes struct {
 	Read    int
 }
 
+// Head is the end of the history a cache can take as its cursor: the end of every stream, but held
+// before an intent whose outcome has not come yet, as ChangesSince holds it, since its write may land
+// after the cache read the store. Only the last two segments of each stream are read.
+func Head(repoPath string) (Cursor, error) {
+	start, err := tailCursor(repoPath, 2)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := ChangesSince(repoPath, start, types.StoreKinds...)
+	if err != nil {
+		return nil, err
+	}
+	return changes.Next, nil
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
+
+// tailCursor is the cursor at the start of the last segments of every stream.
+func tailCursor(repoPath string, segments int) (Cursor, error) {
+	_, c, err := walkStreams(repoPath, nil, func(st stream) (Position, []Located, error) {
+		first := st.segs[max(0, len(st.segs)-segments)]
+		return Position{Segment: first, Line: 0}, nil, nil
+	})
+	return c, err
+}
 
 func changesOfKinds(e types.HistoryEntry, kinds []types.StoreKind) []types.StoreChange {
 	var changes []types.StoreChange
