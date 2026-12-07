@@ -212,6 +212,9 @@ func TestAttrSetFailsWhenTheLogCannotBeWritten(t *testing.T) {
 	if _, err := env.client.AttrSet(ctx(), env.abs("seq20/sh010"), map[string]string{"task": "mod"}); !types.IsErrCode(err, types.ErrHistoryInternal) {
 		t.Fatalf("want %s, got %v", types.ErrHistoryInternal, err)
 	}
+	if err := os.Remove(logDir); err != nil {
+		t.Fatal(err)
+	}
 	if got := attrPairs(t, env, env.abs("seq20/sh010")); len(got) != 0 {
 		t.Fatalf("attrs written without a log entry: %v", got)
 	}

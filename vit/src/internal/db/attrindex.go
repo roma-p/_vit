@@ -135,7 +135,7 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 	//    key.
 	changes, err := history.ChangesSince(i.repoPath, oldestCursor(shards), types.StoreKindTreeNode)
 	if err != nil {
-		return newErrDBInternal(err, "failed to read the history")
+		return newErrHistoryRead(err)
 	}
 	next := changes.Next
 	touched := map[string]bool{}
@@ -263,7 +263,7 @@ func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, erro
 
 	cursor, err := history.Head(repoPath)
 	if err != nil {
-		return nil, newErrDBInternal(err, "failed to read the history head")
+		return nil, newErrHistoryRead(err)
 	}
 	nodePaths, err := scanAllTreeNodeFiles(repoPath)
 	if err != nil {

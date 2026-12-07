@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"vit/internal/fsutil"
+	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 )
@@ -22,6 +23,7 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 	asset := idx.IDToPath["u2"]
 	asset.AssetUID = "a1"
 	idx.IDToPath["u2"] = asset
+	idx.Cursor = history.Cursor{"local/03": {Segment: "seg-000001.jsonl", Line: 2}}
 
 	repo := t.TempDir()
 	if err := writeTreeIndex(repo, idx); err != nil {
@@ -31,14 +33,16 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `[["u1","dir","s20",""],["u2","asset","s20/sh010","a1"]]` + "\n"; string(data) != want {
+	want := `{"format":1,"cursor":{"local/03":{"segment":"seg-000001.jsonl","line":2}},` +
+		`"rows":[["u1","dir","s20",""],["u2","asset","s20/sh010","a1"]]}` + "\n"
+	if string(data) != want {
 		t.Fatalf("encoded = %s", data)
 	}
 	got, err := readTreeIndex(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(got.IDToPath, idx.IDToPath) || got.PathToID["s20/sh010"] != (TreeIndexEntry{Data: "u2", Type: types.TreeNodeTypeAsset, AssetUID: "a1"}) {
+	if !maps.Equal(got.IDToPath, idx.IDToPath) || got.PathToID["s20/sh010"] != (TreeIndexEntry{Data: "u2", Type: types.TreeNodeTypeAsset, AssetUID: "a1"}) || !maps.Equal(got.Cursor, idx.Cursor) {
 		t.Fatalf("decoded = %+v", got)
 	}
 }
@@ -64,7 +68,7 @@ func TestTreeIndexInTheOldFormatIsRebuilt(t *testing.T) {
 	if idx.IDToPath["u1abcdef"].Data != "u1abcdef" {
 		t.Fatalf("index = %+v", idx.IDToPath)
 	}
-	if data, _ := os.ReadFile(pathTreeIndex(repo)); !strings.HasPrefix(string(data), "[[") {
+	if data, _ := os.ReadFile(pathTreeIndex(repo)); !strings.HasPrefix(string(data), `{"format":1,`) {
 		t.Fatalf("rewritten as %s", data)
 	}
 }
@@ -180,5 +184,49 @@ func TestTreeIndexRebuildsOnTheLegacyStaleFile(t *testing.T) {
 	}
 	if _, err := os.Stat(pathLegacyTreeStale(repo)); !os.IsNotExist(err) {
 		t.Fatalf("legacy stale file left: %v", err)
+	}
+}
+
+// A new repo has an empty tree index up to date with its empty history: it is never built whole.
+func TestAnInitialisedTreeIndexIsNotRebuilt(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
+	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
+	t.Cleanup(opctx.Close)
+
+	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.IDToPath) != 0 || idx.Cursor == nil {
+		t.Fatalf("an initialised index was built whole: %+v", idx)
+	}
+}
+
+// A rebuild keeps the head of the history, taken before the nodes are read.
+func TestATreeIndexRebuildKeepsTheHistoryHead(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
+	recordAttr(t, repo, "u1abcdef")
+	head, err := history.Head(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
+	t.Cleanup(opctx.Close)
+
+	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := readTreeIndex(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.IDToPath) != 1 || !maps.Equal(idx.Cursor, head) || !maps.Equal(stored.Cursor, head) {
+		t.Fatalf("rebuilt %+v, stored cursor %v, want the head %v", idx, stored.Cursor, head)
 	}
 }

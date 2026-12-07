@@ -10,13 +10,16 @@ import (
 	"strings"
 
 	"vit/internal/fsutil"
+	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
 type TreeIndex struct {
-	IDToPath map[string]TreeIndexEntry `json:"id_to_path"`
-	PathToID map[string]TreeIndexEntry `json:"path_to_id"`
+	IDToPath map[string]TreeIndexEntry
+	PathToID map[string]TreeIndexEntry
+
+	Cursor history.Cursor
 }
 
 type TreeIndexEntry struct {
@@ -36,6 +39,13 @@ func (t *TreeIndex) AddPath(path, uid string, treeNodeType types.TreeNodeType) {
 	path = fsutil.PathInternal(path)
 	t.IDToPath[uid] = TreeIndexEntry{Data: path, Type: treeNodeType}
 	t.PathToID[path] = TreeIndexEntry{Data: uid, Type: treeNodeType}
+}
+
+func InitTreeIndex(repoPath string) error {
+	if err := writeTreeIndex(repoPath, &TreeIndex{Cursor: history.Cursor{}}); err != nil {
+		return newErrDBInternal(err, "failed to write the tree index")
+	}
+	return nil
 }
 
 func getTreeIndex(
@@ -58,7 +68,9 @@ func getTreeIndex(
 		treeIndex, err := readTreeIndex(repoPath)
 		var syntaxErr *json.SyntaxError
 		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+		isUnreadable := errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
+		isOtherFormat := errors.Is(err, errTreeIndexFormat)
+		if isUnreadable || isOtherFormat {
 			if err := markTreeStale(repoPath); err != nil {
 				return nil, newErrDBInternal(err, "failed to invalidate tree index")
 			}
@@ -139,7 +151,12 @@ func buildTreeIndex(
 		return nil, err
 	}
 
+	cursor, err := history.Head(repoPath)
+	if err != nil {
+		return nil, newErrHistoryRead(err)
+	}
 	treeIndex := NewTreeIndex()
+	treeIndex.Cursor = cursor
 
 	// 0. listing all existing json files in pool
 	preexistingSet := make(map[string]bool)
@@ -248,15 +265,19 @@ func readTreeIndex(repoPath string) (*TreeIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rows [][4]string
-	if err := json.Unmarshal(data, &rows); err != nil {
+	var file treeIndexFile
+	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, err
 	}
-	t := &TreeIndex{
-		IDToPath: make(map[string]TreeIndexEntry, len(rows)),
-		PathToID: make(map[string]TreeIndexEntry, len(rows)),
+	if file.Format != treeIndexFormat {
+		return nil, errTreeIndexFormat
 	}
-	for _, r := range rows {
+	t := &TreeIndex{
+		IDToPath: make(map[string]TreeIndexEntry, len(file.Rows)),
+		PathToID: make(map[string]TreeIndexEntry, len(file.Rows)),
+		Cursor:   file.Cursor,
+	}
+	for _, r := range file.Rows {
 		typ := types.TreeNodeType(r[1])
 		t.IDToPath[r[0]] = TreeIndexEntry{Data: r[2], Type: typ, AssetUID: r[3]}
 		t.PathToID[r[2]] = TreeIndexEntry{Data: r[0], Type: typ, AssetUID: r[3]}
@@ -270,10 +291,23 @@ func writeTreeIndex(repoPath string, t *TreeIndex) error {
 		rows = append(rows, [4]string{id, string(e.Type), e.Data, e.AssetUID})
 	}
 	slices.SortFunc(rows, func(a, b [4]string) int { return strings.Compare(a[2], b[2]) })
+	file := treeIndexFile{Format: treeIndexFormat, Cursor: t.Cursor, Rows: rows}
 	return fsutil.WriteFileAtomic(pathTreeIndex(repoPath), 0o644, func(f *os.File) error {
-		return json.NewEncoder(f).Encode(rows)
+		return json.NewEncoder(f).Encode(file)
 	})
 }
+
+// treeIndexFile is tree_index.json: the index as rows [id, type, path, asset uid], sorted by path,
+// with the history cursor it is up to date with.
+type treeIndexFile struct {
+	Format int            `json:"format"`
+	Cursor history.Cursor `json:"cursor"`
+	Rows   [][4]string    `json:"rows"`
+}
+
+const treeIndexFormat = 1
+
+var errTreeIndexFormat = errors.New("tree index of another format")
 
 func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 	groupDir := fsutil.StoreGroupDir(repoPath, types.StoreKindTreeNode)

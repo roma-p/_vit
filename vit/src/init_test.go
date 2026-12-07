@@ -23,3 +23,13 @@ func TestInitRefusesWithACodePerCase(t *testing.T) {
 	_, err = env.InitRepo(ctx, env.abs("inner"))
 	assertErrCode(t, err, types.ErrNestedRepo)
 }
+
+// A new repo starts with its tree and attribute indexes written, up to date with its empty history.
+func TestInitWritesTheIndexes(t *testing.T) {
+	env := newVitEnv(t)
+	for _, index := range []string{"tree_index.json", filepath.Join("attrindex", "_build.json")} {
+		if _, err := os.Stat(filepath.Join(env.repoPath, ".vit", "cache", index)); err != nil {
+			t.Errorf("%s: %v", index, err)
+		}
+	}
+}
