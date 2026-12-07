@@ -2,6 +2,9 @@ package vit_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -100,5 +103,40 @@ func TestAProductCreatedInAnotherRepoRecordsAnIntentInBoth(t *testing.T) {
 	}
 	if inB[0].AssetPath != "render/beauty" {
 		t.Fatalf("stream of the intent in B: %q", inB[0].AssetPath)
+	}
+}
+
+// The attribute index kept up to date from the history equals the index rebuilt from the nodes.
+func TestTheAttributeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
+	env := newVitEnv(t)
+	all := types.QueryRequest{With: []string{"task"}, Fetch: []string{"seq", "task"}, Asset: true}
+	dccs := types.QueryRequest{With: []string{"dcc"}, Fetch: []string{"dcc"}, Asset: true}
+	must(env.Query(ctx, env.repoPath, all))
+	for i, shot := range []string{"sh010", "sh020", "sh030", "sh040"} {
+		attrs := map[string]string{"seq": "sq01", "task": "anim"}
+		if i%2 == 1 {
+			attrs["dcc"] = "maya"
+		}
+		must(env.Add(ctx, env.abs("seq/sq01/"+shot), types.AddRequest{Src: env.fileSrc("a.txt", "A"), Attrs: attrs}))
+	}
+	must(env.Query(ctx, env.repoPath, all))
+	must(env.AttrSet(ctx, env.abs("seq/sq01/sh010"), map[string]string{"task": "lgt", "dcc": "houdini"}))
+	must(env.AttrRm(ctx, env.abs("seq/sq01/sh020"), []string{"dcc"}))
+	must(env.AttrSet(ctx, env.abs("seq/sq01/sh030"), map[string]string{"seq": "sq02"}))
+	must(env.AttrRm(ctx, env.abs("seq/sq01/sh040"), []string{"task"}))
+
+	fromHistory := []*types.QueryResult{must(env.Query(ctx, env.repoPath, all)), must(env.Query(ctx, env.repoPath, dccs))}
+	if err := os.RemoveAll(filepath.Join(env.repoPath, ".vit", "cache", "attrindex")); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt := []*types.QueryResult{must(env.Query(ctx, env.repoPath, all)), must(env.Query(ctx, env.repoPath, dccs))}
+
+	for at := range rebuilt {
+		if !reflect.DeepEqual(fromHistory[at].Rows, rebuilt[at].Rows) {
+			t.Fatalf("from the history %+v\nrebuilt %+v", fromHistory[at].Rows, rebuilt[at].Rows)
+		}
+	}
+	if len(rebuilt[0].Rows) != 3 || len(rebuilt[1].Rows) != 2 {
+		t.Fatalf("rows %+v and %+v", rebuilt[0].Rows, rebuilt[1].Rows)
 	}
 }

@@ -271,36 +271,6 @@ func TestAttrIndexInTheOldFormatIsRebuilt(t *testing.T) {
 	}
 }
 
-func TestAttrIndexRefreshWaitsForTheWriteOfALiveTransaction(t *testing.T) {
-	repo := t.TempDir()
-	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
-	mustShards(t, repo, "task")
-	tidFile := fsutil.PathOS(repo, ".vit", "transaction", types.TransactionShardName("lib/u1"), "lib%2Fu1---Attr"+types.TransactionTokenSeparator+"tok1")
-	if err := os.MkdirAll(fsutil.DirOS(tidFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tidFile, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	e := attrEntry("u1", "task")
-	e.AssetPath, e.Tx = "lib/u1", "tok1"
-	if err := history.Record(context.Background(), repo, "", e); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := mustShards(t, repo, "task")["task"].Values; !maps.EqualFunc(got, map[string][]string{"anim": {"u1"}}, slices.Equal) {
-		t.Fatalf("before the write: %v", got)
-	}
-	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
-	if err := os.Remove(tidFile); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := mustShards(t, repo, "task")["task"].Values; !maps.EqualFunc(got, map[string][]string{"mod": {"u1"}}, slices.Equal) {
-		t.Fatalf("after the write: %v", got)
-	}
-}
-
 func TestAttrIndexRebuildsALostShardInsteadOfEmptyingIt(t *testing.T) {
 	repo := t.TempDir()
 	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod", "seq": "20"})
@@ -409,55 +379,36 @@ func mustShards(t *testing.T, repo string, keys ...string) map[string]*attrShard
 	return shards
 }
 
+// recordAttr records the intent of an attribute change on node uid, followed by its done outcome.
 func recordAttr(t *testing.T, repo, uid string, keys ...string) {
 	t.Helper()
-	if err := history.Record(context.Background(), repo, "", attrEntry(uid, keys...)); err != nil {
-		t.Fatal(err)
-	}
+	e := attrIntent(uid, keys...)
+	recordEntry(t, repo, e)
+	recordEntry(t, repo, types.HistoryEntry{Done: e.UID})
 }
 
-func attrEntry(uid string, keys ...string) types.HistoryEntry {
-	e := types.HistoryEntry{NodeID: uid}
+func attrIntent(uid string, keys ...string) types.HistoryEntry {
+	e := types.HistoryEntry{
+		UID:     fsutil.GenerateUID(8),
+		NodeID:  uid,
+		Changes: []types.StoreChange{{Kind: types.StoreKindTreeNode, ID: uid}},
+	}
 	for _, k := range keys {
 		e.Attrs = append(e.Attrs, types.AttrChange{Key: k})
 	}
 	return e
 }
 
-func TestAttrIndexRefreshIgnoresAnOrphanedTransaction(t *testing.T) {
-	repo := t.TempDir()
-	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
-	mustShards(t, repo, "task")
-	tidFile := fsutil.PathOS(repo, ".vit", "transaction", types.TransactionShardName("lib/u1"), "lib%2Fu1---Attr"+types.TransactionTokenSeparator+"tok1")
-	if err := os.MkdirAll(fsutil.DirOS(tidFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tidFile, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-2 * fsutil.LockAcquireTimeout)
-	if err := os.Chtimes(tidFile, old, old); err != nil {
-		t.Fatal(err)
-	}
-	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
-	e := attrEntry("u1", "task")
-	e.AssetPath, e.Tx = "lib/u1", "tok1"
+func recordEntry(t *testing.T, repo string, e types.HistoryEntry) {
+	t.Helper()
 	if err := history.Record(context.Background(), repo, "", e); err != nil {
 		t.Fatal(err)
 	}
-	mustShards(t, repo, "task")
+}
 
-	shard, err := readAttrShard(repo, "task", 1)
-	if err != nil || shard == nil {
-		t.Fatalf("shard %v %v", shard, err)
-	}
-	head, err := history.Head(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !maps.Equal(shard.Cursor, head) {
-		t.Fatalf("an orphan holds the cursor: %v, head %v", shard.Cursor, head)
-	}
+func taskValues(t *testing.T, repo string) map[string][]string {
+	t.Helper()
+	return mustShards(t, repo, "task")["task"].Values
 }
 
 // A shard whose values did not change keeps its file and its older cursor: rewriting ~2 MB at 50k assets
@@ -502,5 +453,43 @@ func TestAttrIndexRefreshRewritesAShardLaggingTooFar(t *testing.T) {
 	disk, err := readAttrShard(repo, "task", 1)
 	if err != nil || maps.Equal(disk.Cursor, built) || !maps.Equal(disk.Cursor, head) {
 		t.Fatalf("a shard lagging too far was not rewritten: %+v %v", disk, err)
+	}
+}
+
+// An intent without outcome may still be writing: its node is read anyway, and the cursor stays before
+// it until its outcome comes.
+func TestAttrIndexRefreshHoldsAnIntentUntilItsOutcome(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
+	mustShards(t, repo, "task")
+	e := attrIntent("u1", "task")
+	recordEntry(t, repo, e)
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
+
+	held := mustShards(t, repo, "task")["task"]
+	head, _ := history.Head(repo)
+	if held.Values["mod"] == nil || maps.Equal(held.Cursor, head) {
+		t.Fatalf("an intent without outcome: values %v, cursor %v at the head %v", held.Values, held.Cursor, head)
+	}
+
+	recordEntry(t, repo, types.HistoryEntry{Done: e.UID})
+	released := mustShards(t, repo, "task")["task"]
+	head, _ = history.Head(repo)
+	if released.Values["mod"] == nil || !maps.Equal(released.Cursor, head) {
+		t.Fatalf("after its outcome: values %v, cursor %v, head %v", released.Values, released.Cursor, head)
+	}
+}
+
+// Every asked key of a changed node is read again, not only the keys its intent names.
+func TestAttrIndexRefreshReadsEveryAskedKeyOfAChangedNode(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim", "seq": "10"})
+	mustShards(t, repo, "task", "seq")
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod", "seq": "20"})
+	recordAttr(t, repo, "u1")
+
+	got := mustShards(t, repo, "task", "seq")
+	if got["task"].Values["mod"] == nil || got["seq"].Values["20"] == nil {
+		t.Fatalf("task %v seq %v", got["task"].Values, got["seq"].Values)
 	}
 }

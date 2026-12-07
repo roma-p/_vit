@@ -131,42 +131,22 @@ func (i *AttrIndex) rebuild(ctx context.Context, keys []string) (map[string]*att
 }
 
 func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error {
-	// 1. read the history once from the oldest cursor.
-	located, next, err := history.ReadSinceAt(i.repoPath, oldestCursor(shards))
+	// 1. the tree nodes intents changed since the oldest cursor: they are read again, for every asked
+	//    key.
+	changes, err := history.ChangesSince(i.repoPath, oldestCursor(shards), types.StoreKindTreeNode)
 	if err != nil {
 		return newErrDBInternal(err, "failed to read the history")
 	}
-
-	// 2. keep the cursor before an entry whose transaction still runs: its node may not be written yet.
-	live, err := liveTransactionTokens(context.Background(), i.repoPath, located)
-	if err != nil {
-		return err
-	}
-	held := map[string]bool{}
-	for _, l := range located {
-		if l.Entry.Tx != "" && live[l.Entry.Tx] && !held[l.Stream] {
-			held[l.Stream] = true
-			next[l.Stream] = l.At
-		}
+	next := changes.Next
+	touched := map[string]bool{}
+	for _, c := range changes.Objects {
+		touched[c.ID] = true
 	}
 
 	changedKeys := map[string]bool{}
+	askedKeys := slices.Sorted(maps.Keys(shards))
 
-	// 3. collect each touched uid with the asked keys it touches
-	touched := map[string][]string{}
-	for _, l := range located {
-		e := l.Entry
-		if len(e.NodeID) < 2 {
-			continue
-		}
-		for _, c := range e.Attrs {
-			if shards[c.Key] != nil && !slices.Contains(touched[e.NodeID], c.Key) {
-				touched[e.NodeID] = append(touched[e.NodeID], c.Key)
-			}
-		}
-	}
-
-	// 4. read each relevant tree node, side by side
+	// 2. read each relevant tree node, side by side
 	uids := slices.Sorted(maps.Keys(touched))
 	nodes := make([]*types.TreeNode, len(uids))
 	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(uids)), func(at int) error {
@@ -180,7 +160,6 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 
 	for at, uid := range uids {
 		node := nodes[at]
-		keys := touched[uid]
 
 		// a deleted asset (nil) or a removed key (tombstone) has no live value
 		live := map[string]types.AttrValue{}
@@ -188,8 +167,8 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 			live = node.LiveAttrs()
 		}
 
-		// 5. update with live value.
-		for _, k := range keys {
+		// 3. update with live value.
+		for _, k := range askedKeys {
 			oldValue, hadValue := shards[k].valueOf(uid)
 			newValue, hasValue := live[k]
 			isUnchanged := hadValue == hasValue && oldValue == newValue.Value
@@ -204,9 +183,9 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 		}
 	}
 
-	// 6. move every asked shard to the same cursor; write it only when its values changed or when the
+	// 4. move every asked shard to the same cursor; write it only when its values changed or when the
 	//    history to replay behind its file grew too long.
-	historyBehindIsLong := len(located) >= attrShardRewriteLag
+	historyBehindIsLong := changes.Read >= attrShardRewriteLag
 	for k, s := range shards {
 		if maps.Equal(s.Cursor, next) {
 			continue
@@ -217,48 +196,6 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 		}
 	}
 	return nil
-}
-
-// liveTransactionTokens lists the shards of the transactions the entries were recorded by: a token
-// is live while a file of it is kept alive there.
-func liveTransactionTokens(ctx context.Context, repoPath string, located []history.Located) (map[string]bool, error) {
-	shards := map[string]bool{}
-	for _, l := range located {
-		if l.Entry.Tx != "" {
-			shards[types.TransactionShardPrefix(l.Entry.AssetPath)] = true
-		}
-	}
-	dirs := slices.Collect(maps.Keys(shards))
-	tokens := make([][]string, len(dirs))
-	err := fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(dirs)), func(i int) error {
-		dir := fsutil.PathOS(repoPath, ".vit", "transaction", types.TransactionShardName(dirs[i]))
-		entries, err := os.ReadDir(dir)
-		if fsutil.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			token := types.TransactionFileToken(e.Name())
-			if token == "" {
-				continue
-			}
-			if info, err := e.Info(); err == nil && fsutil.NowOn(dir, info).Sub(info.ModTime()) > fsutil.LockAcquireTimeout {
-				continue
-			}
-			tokens[i] = append(tokens[i], token)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, newErrDBInternal(err, "failed to list the transactions")
-	}
-	live := map[string]bool{}
-	for _, t := range slices.Concat(tokens...) {
-		live[t] = true
-	}
-	return live, nil
 }
 
 func (s *attrShard) insert(value, uid string) {
