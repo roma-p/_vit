@@ -140,8 +140,11 @@ func endOfStreams(t *testing.T, repo string) Cursor {
 	t.Helper()
 	_, c, err := walkStreams(repo, nil, func(st stream) (Position, []Located, error) {
 		last := st.segs[len(st.segs)-1]
-		lines, err := completeLines(fsutil.PathOS(st.dir, last))
-		return Position{Segment: last, Line: len(lines)}, nil, err
+		read, err := readSegmentAfter(fsutil.PathOS(st.dir, last), last, Position{Segment: last})
+		if err != nil {
+			return Position{}, nil, err
+		}
+		return read.end, nil, nil
 	})
 	if err != nil {
 		t.Fatal(err)

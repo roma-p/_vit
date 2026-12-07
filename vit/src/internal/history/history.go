@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"net/url"
 	"os"
 	"slices"
@@ -103,6 +104,7 @@ type Cursor map[string]Position
 type Position struct {
 	Segment string `json:"segment"`
 	Line    int    `json:"line"`
+	Offset  int64  `json:"offset,omitempty"` // bytes of the segment read: a reader reads on from there
 }
 
 // Located is an entry with its stream (a Cursor key) and position: At is the cursor that would read
@@ -133,20 +135,16 @@ func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
 			if seg < pos.Segment {
 				continue
 			}
-			lines, err := completeLines(fsutil.PathOS(st.dir, seg))
+			read, err := readSegmentAfter(fsutil.PathOS(st.dir, seg), seg, pos)
 			if err != nil {
 				return Position{}, nil, err
 			}
-			start := 0
-			if seg == pos.Segment {
-				start = min(pos.Line, len(lines))
-			}
-			for i := start; i < len(lines); i++ {
-				if e, ok := parseLine(lines[i]); ok {
-					out = append(out, Located{Entry: e, Stream: st.key, At: Position{Segment: seg, Line: i}})
+			for _, l := range read.lines {
+				if e, ok := parseLine(l.text); ok {
+					out = append(out, Located{Entry: e, Stream: st.key, At: l.at})
 				}
 			}
-			pos = Position{Segment: seg, Line: len(lines)}
+			pos = read.end
 		}
 		return pos, out, nil
 	})
@@ -253,19 +251,106 @@ func readStreams(repoPath string, keep func(site string) bool) ([]types.HistoryE
 	return all, nil
 }
 
-func completeLines(path string) ([]string, error) {
-	data, err := readFileRetry(path)
+// readSegmentAfter reads the complete lines of a segment after the position of a cursor in it (from its
+// start for a later segment): each line with the position before it, and the position after the last.
+// A segment whose size is the offset read already is not read again; a cursor without offset reads the
+// segment from its start and skips its lines.
+func readSegmentAfter(path, seg string, pos Position) (*segmentRead, error) {
+	isCursorSegment := seg == pos.Segment
+	offset, line, skip := int64(0), 0, 0
+	if isCursorSegment {
+		hasOffset := pos.Offset > 0
+		if hasOffset {
+			offset, line = pos.Offset, pos.Line
+		} else {
+			skip = pos.Line
+		}
+	}
+
+	isReadAlready, err := segmentIsReadUpTo(path, offset)
 	if err != nil {
 		return nil, err
 	}
-	all := strings.Split(string(data), "\n")
-	var out []string
-	for _, line := range all[:len(all)-1] {
-		if strings.TrimSpace(line) != "" {
-			out = append(out, line)
-		}
+	if isReadAlready {
+		return &segmentRead{end: Position{Segment: seg, Line: line, Offset: offset}}, nil
 	}
-	return out, nil
+
+	data, err := readFileFrom(path, offset)
+	if err != nil {
+		return nil, err
+	}
+	// a line's position is the end of the line before it: the empty lines between are skipped alike.
+	read := &segmentRead{}
+	consumed := offset
+	afterLastLine := offset
+	for {
+		n := strings.IndexByte(string(data), '\n')
+		isIncomplete := n < 0
+		if isIncomplete {
+			break
+		}
+		text := string(data[:n])
+		data = data[n+1:]
+		consumed += int64(n + 1)
+		isEmpty := strings.TrimSpace(text) == ""
+		if isEmpty {
+			continue
+		}
+		at := Position{Segment: seg, Line: line, Offset: afterLastLine}
+		afterLastLine = consumed
+		line++
+		if skip > 0 {
+			skip--
+			continue
+		}
+		read.lines = append(read.lines, segmentLine{text: text, at: at})
+	}
+	read.end = Position{Segment: seg, Line: line, Offset: afterLastLine}
+	return read, nil
+}
+
+type segmentRead struct {
+	lines []segmentLine
+	end   Position
+}
+
+type segmentLine struct {
+	text string
+	at   Position
+}
+
+// segmentIsReadUpTo tells whether a segment holds nothing after offset: one stat, no read.
+func segmentIsReadUpTo(path string, offset int64) (bool, error) {
+	if offset == 0 {
+		return false, nil
+	}
+	var size int64
+	err := fsutil.RetryTransient(func() error {
+		info, serr := os.Stat(path)
+		if serr == nil {
+			size = info.Size()
+		}
+		return serr
+	})
+	return size == offset, err
+}
+
+func readFileFrom(path string, offset int64) ([]byte, error) {
+	var data []byte
+	err := fsutil.RetryTransient(func() error {
+		f, oerr := os.Open(path)
+		if oerr != nil {
+			return oerr
+		}
+		defer f.Close()
+		if _, serr := f.Seek(offset, io.SeekStart); serr != nil {
+			return serr
+		}
+		var rerr error
+		data, rerr = io.ReadAll(f)
+		return rerr
+	})
+	return data, err
 }
 
 func parseLines(lines []string) []types.HistoryEntry {

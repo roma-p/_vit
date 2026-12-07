@@ -313,3 +313,61 @@ func TestAnEntryAppendedAfterATornLineIsRead(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// A cursor up to date reads no segment: a stat tells nothing was appended.
+func TestReadSinceDoesNotReadASegmentReadAlready(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a")
+	_, c := readSince(t, repo, nil)
+	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	if err := os.Chmod(seg, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(seg, 0o644) })
+
+	got, next := readSince(t, repo, c)
+	if len(got) != 0 || !maps.Equal(next, c) {
+		t.Fatalf("got %v, cursor %v, want %v", got, next, c)
+	}
+}
+
+// After an append, only the entries appended are read, and a torn line counts once complete.
+func TestReadSinceReadsOnlyWhatWasAppended(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a", "b")
+	_, c := readSince(t, repo, nil)
+	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("\n" + `{"uid":"c"`)
+
+	got, c2 := readSince(t, repo, c)
+	if len(got) != 0 || !maps.Equal(c2, c) {
+		t.Fatalf("a torn line was read: %v, cursor %v", got, c2)
+	}
+	_, _ = f.WriteString("}\n")
+	_ = f.Close()
+	record(t, repo, "", "d")
+
+	got, _ = readSince(t, repo, c2)
+	if !slices.Equal(got, []string{"c", "d"}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// A cursor without offset reads its segment from the start and skips the lines it counts.
+func TestReadSinceFollowsACursorWithoutOffset(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a", "b", "c")
+	_, c := readSince(t, repo, nil)
+	old := Cursor{}
+	for k, p := range c {
+		old[k] = Position{Segment: p.Segment, Line: 1}
+	}
+
+	if got, _ := readSince(t, repo, old); !slices.Equal(got, []string{"b", "c"}) {
+		t.Fatalf("got %v", got)
+	}
+}
