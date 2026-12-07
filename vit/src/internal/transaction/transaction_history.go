@@ -19,14 +19,14 @@ type intent struct {
 
 // recordIntents records, before the flush, one intent in each repo the flush changes, listing what it
 // changes there. It blocks: an intent that cannot be recorded fails the operation before any write.
-func recordIntents(ctx context.Context, r Request, tids []TransactionID, token string) ([]intent, error) {
+func recordIntents(ctx context.Context, r Request, tids []TransactionID) ([]intent, error) {
 	changes, err := changesByRepo(r.Opctx.JSONPool)
 	if err != nil {
 		return nil, err
 	}
 	var recorded []intent
 	for _, repoPath := range slices.Sorted(maps.Keys(changes)) {
-		in, err := newIntent(r, tids, token, repoPath, changes[repoPath])
+		in, err := newIntent(r, tids, repoPath, changes[repoPath])
 		if err != nil {
 			return recorded, err
 		}
@@ -81,10 +81,9 @@ func changesByRepo(pool *fsutil.JSONHandlerPool) (map[string][]types.StoreChange
 	return byRepo, nil
 }
 
-func newIntent(r Request, tids []TransactionID, token, repoPath string, changes []types.StoreChange) (intent, error) {
+func newIntent(r Request, tids []TransactionID, repoPath string, changes []types.StoreChange) (intent, error) {
 	e := newHistoryEntry(r, tids)
 	e.UID = fsutil.GenerateUID(8)
-	e.Tx = token
 	e.Changes = changes
 
 	isSubjectRepo := fsutil.PathOS(repoPath) == fsutil.PathOS(r.RepoPath)

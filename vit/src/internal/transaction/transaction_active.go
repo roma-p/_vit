@@ -40,7 +40,6 @@ func beginTransaction(ctx context.Context, tids []TransactionID, payload transac
 		cancel: cancel,
 		files:  files,
 		stop:   func() { close(done) },
-		token:  token,
 	}, nil
 }
 
@@ -49,7 +48,6 @@ type activeTransaction struct {
 	cancel context.CancelCauseFunc
 	files  []string
 	stop   func()
-	token  string
 	closed bool
 }
 

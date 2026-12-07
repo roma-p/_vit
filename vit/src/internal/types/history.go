@@ -27,7 +27,6 @@ type HistoryEntry struct {
 	// Done and Aborted are outcomes: the uid of an intent whose change was written, or failed.
 	Done    string `json:"done,omitempty"`
 	Aborted string `json:"aborted,omitempty"`
-	Tx      string `json:"tx,omitempty"` // token of the transaction, on an entry recorded before its write
 }
 
 // StoreChange is an object of a store an intent changes.

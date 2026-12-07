@@ -310,11 +310,11 @@ func TestAttrEntryIsRecordedBeforeTheWrite(t *testing.T) {
 	if err := runDoc(t, repo, op); err != nil {
 		t.Fatal(err)
 	}
-	if len(atWrite) != 1 || atWrite[0].NodeID != "uid" || atWrite[0].Tx == "" {
+	if len(atWrite) != 1 || atWrite[0].NodeID != "uid" || len(atWrite[0].Changes) == 0 {
 		t.Fatalf("history at write: %+v", atWrite)
 	}
-	if !slices.ContainsFunc(tidsAtWrite, func(f string) bool { return types.TransactionFileToken(filepath.Base(f)) == atWrite[0].Tx }) {
-		t.Fatalf("entry token %q matches no live transaction file: %v", atWrite[0].Tx, tidsAtWrite)
+	if len(tidsAtWrite) == 0 {
+		t.Fatal("no live transaction file at write")
 	}
 	var payload transactionPayload
 	if err := json.Unmarshal(payloadAtWrite, &payload); err != nil || payload.AssetPath != "asset" || payload.User != "tester" {

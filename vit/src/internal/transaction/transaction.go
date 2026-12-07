@@ -136,7 +136,7 @@ func executeTransaction(
 
 	// 6. Intents: before anything is written, one intent per repo the write changes. If one cannot be
 	//    recorded, the operation fails and nothing is written.
-	intents, err := recordIntents(ctx, r, tids, tx.token)
+	intents, err := recordIntents(ctx, r, tids)
 	if err != nil {
 		return intents, err
 	}
