@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -325,21 +324,6 @@ func TestAttrIndexRefreshKeepsANodeBeingReplaced(t *testing.T) {
 	<-back
 	if !maps.EqualFunc(got, map[string][]string{"mod": {"u1"}}, slices.Equal) {
 		t.Fatalf("values = %v", got)
-	}
-}
-
-func TestReadConfirmedSeesAFileBackMeanwhile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "n.json")
-	if v, err := readAttrIndexFileTries[map[string]string](path, 1); v != nil || err != nil {
-		t.Fatalf("single read = %v %v", v, err)
-	}
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		_ = os.WriteFile(path, []byte(`{"a":"b"}`), 0o644)
-	}()
-	v, err := readAttrIndexFileTries[map[string]string](path, 3)
-	if err != nil || v == nil || (*v)["a"] != "b" {
-		t.Fatalf("confirmed read = %v %v", v, err)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"vit/internal/fsutil"
 	"vit/internal/history"
@@ -63,7 +62,7 @@ func InitAttrIndex(repoPath string) error {
 // get resolve shards for given set of attr keys.
 func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrShard, error) {
 	if i.build == nil {
-		build, err := readAttrIndexFile[attrIndexBuild](pathAttrIndexBuild(i.repoPath))
+		build, err := readAttrIndexBuild(pathAttrIndexBuild(i.repoPath))
 		if err != nil {
 			return nil, err
 		}
@@ -150,9 +149,12 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 	uids := slices.Sorted(maps.Keys(touched))
 	nodes := make([]*types.TreeNode, len(uids))
 	err = fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(uids)), func(at int) error {
-		node, err := readAttrIndexFileTries[types.TreeNode](treeNodeJSONPath(i.repoPath, uids[at]), readTries(true))
+		node, err := fsutil.ReadJSONConfirmed[types.TreeNode](treeNodeJSONPath(i.repoPath, uids[at]), readTries(true))
+		if err != nil {
+			return newErrDBInternal(err, "failed to read tree node "+uids[at])
+		}
 		nodes[at] = node
-		return err
+		return nil
 	})
 	if err != nil {
 		return err
@@ -257,7 +259,7 @@ func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, erro
 		return nil, newErrDBInternal(err, "failed to lock the attribute index rebuild")
 	}
 	defer stop()
-	if build, err := readAttrIndexFile[attrIndexBuild](pathAttrIndexBuild(repoPath)); err != nil || build != nil && build.Format == attrIndexFormat {
+	if build, err := readAttrIndexBuild(pathAttrIndexBuild(repoPath)); err != nil || build != nil && build.Format == attrIndexFormat {
 		return build, err
 	}
 
@@ -323,7 +325,7 @@ func removeStaleAttrShards(repoPath string, keep map[string]*attrShard) error {
 
 func readAttrShard(repoPath, key string, tries int) (*attrShard, error) {
 	var data []byte
-	err := retryRead(tries, func() error {
+	err := fsutil.RetryRead(tries, func() error {
 		var rerr error
 		data, rerr = os.ReadFile(pathAttrShard(repoPath, key))
 		return rerr
@@ -357,26 +359,12 @@ func writeAttrShard(repoPath, key string, s *attrShard) error {
 	})
 }
 
-func readAttrIndexFile[T any](path string) (*T, error) {
-	return readAttrIndexFileTries[T](path, 1)
-}
-
-func readAttrIndexFileTries[T any](path string, tries int) (*T, error) {
-	var data *T
-	err := retryRead(tries, func() error {
-		h, rerr := fsutil.NewJSONHandlerFromFile[T](path)
-		if rerr == nil {
-			data = h.Data
-		}
-		return rerr
-	})
-	if fsutil.IsNotExist(err) {
-		return nil, nil
-	}
+func readAttrIndexBuild(path string) (*attrIndexBuild, error) {
+	build, err := fsutil.ReadJSONConfirmed[attrIndexBuild](path, 1)
 	if err != nil {
 		return nil, newErrDBInternal(err, "failed to read "+path)
 	}
-	return data, nil
+	return build, nil
 }
 
 func readTries(confirm bool) int {
@@ -384,19 +372,6 @@ func readTries(confirm bool) int {
 		return 3
 	}
 	return 1
-}
-
-func retryRead(tries int, read func() error) error {
-	var err error
-	for attempt := range tries {
-		if attempt > 0 {
-			time.Sleep(time.Duration(20*attempt*attempt) * time.Millisecond)
-		}
-		if err = read(); err == nil || !fsutil.IsNotExist(err) && !fsutil.IsTransient(err) {
-			return err
-		}
-	}
-	return err
 }
 
 func pathAttrIndex(repoPath string) string {

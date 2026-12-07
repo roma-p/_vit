@@ -310,7 +310,7 @@ func resolveJSONAsset(
 	forWrite bool,
 ) (*JSONAsset, bool, error) {
 	jsonPath := pathJSONAsset(repoRef.Path, uid)
-	err := retryRead(3, func() error {
+	err := fsutil.RetryRead(3, func() error {
 		_, serr := os.Stat(jsonPath)
 		return serr
 	})

@@ -118,6 +118,44 @@ func jsonRead[T any](filename string) (*T, []byte, error) {
 	return nil, nil, fmt.Errorf("failed to read JSON after %d attempts: %w", jsonReadMaxRetries, lastErr)
 }
 
+// ReadJSONConfirmed reads a JSON file with NewJSONHandlerFromFile, retrying a failure NFS may only show
+// for a moment (a lookup missing a file another client is replacing): a file still missing after the
+// tries is reported absent, nil and no error.
+func ReadJSONConfirmed[T any](path string, tries int) (*T, error) {
+	var data *T
+	err := RetryRead(tries, func() error {
+		h, rerr := NewJSONHandlerFromFile[T](path)
+		if rerr == nil {
+			data = h.Data
+		}
+		return rerr
+	})
+	if IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// RetryRead runs read up to tries times while it fails on a missing file or a transient error, with a
+// growing pause between tries.
+func RetryRead(tries int, read func() error) error {
+	var err error
+	for attempt := range tries {
+		if attempt > 0 {
+			time.Sleep(time.Duration(20*attempt*attempt) * time.Millisecond)
+		}
+		err = read()
+		isRetryable := IsNotExist(err) || IsTransient(err)
+		if err == nil || !isRetryable {
+			return err
+		}
+	}
+	return err
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 func (j *JSONHandler[T]) encodeChange() ([]byte, [sha256.Size]byte, bool, error) {
