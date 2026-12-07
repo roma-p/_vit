@@ -38,14 +38,6 @@ func (t *TreeIndex) AddPath(path, uid string, treeNodeType types.TreeNodeType) {
 	t.PathToID[path] = TreeIndexEntry{Data: uid, Type: treeNodeType}
 }
 
-type TreeCache struct {
-	AssetPaths []string `json:"asset_paths"` // does not include subdir
-}
-
-func (t *TreeCache) AddPath(path string) {
-	t.AssetPaths = append(t.AssetPaths, path)
-}
-
 func getTreeIndex(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -56,7 +48,7 @@ func getTreeIndex(
 		return nil, err
 	}
 	if doRebuild {
-		treeIndex, _, err := buildTreeIndexAndCache(ctx, opctx, repoPath)
+		treeIndex, err := buildTreeIndex(ctx, opctx, repoPath)
 		if err != nil {
 			return nil, err
 		} else {
@@ -70,38 +62,13 @@ func getTreeIndex(
 			if err := markTreeStale(repoPath); err != nil {
 				return nil, newErrDBInternal(err, "failed to invalidate tree index")
 			}
-			treeIndex, _, err := buildTreeIndexAndCache(ctx, opctx, repoPath)
+			treeIndex, err := buildTreeIndex(ctx, opctx, repoPath)
 			return treeIndex, err
 		}
 		if err != nil {
 			return nil, newErrDBInternal(err, "failed to read tree index")
 		}
 		return treeIndex, nil
-	}
-}
-
-func getTreeCache(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	repoPath string,
-) (*TreeCache, error) {
-	doRebuild, err := istreeCacheToRebuild(ctx, repoPath)
-	if err != nil {
-		return nil, err
-	}
-	if doRebuild {
-		_, treeCache, err := buildTreeIndexAndCache(ctx, opctx, repoPath)
-		if err != nil {
-			return nil, err
-		} else {
-			return treeCache, nil
-		}
-	} else {
-		handler, err := fsutil.NewJSONHandlerFromFile[TreeCache](pathAssetList(repoPath))
-		if err != nil {
-			return nil, newErrDBInternal(err, "failed to read tree cache")
-		}
-		return handler.Data, nil
 	}
 }
 
@@ -122,65 +89,57 @@ func istreeCacheToRebuild(
 
 func istreeCacheStale(repoPath string) (bool, error) {
 	indexPath := pathTreeIndex(repoPath)
-	assetListPath := pathAssetList(repoPath)
 
 	markers, err := treeStaleMarkers(repoPath)
 	if err != nil {
 		return false, err
 	}
 	_, indexErr := os.Stat(indexPath)
-	_, assetListErr := os.Stat(assetListPath)
 
 	if len(markers) > 0 {
 		return true, nil
 	}
 
-	if fsutil.IsNotExist(indexErr) || fsutil.IsNotExist(assetListErr) {
+	if fsutil.IsNotExist(indexErr) {
 		return true, nil
 	}
 
 	return false, nil
 }
 
-// buildTreeIndexAndCache rebuild TreeIndex and treeCache and write them on disk
-// as well as returning an in-memory version of them.
+// buildTreeIndex rebuilds the TreeIndex and writes it on disk, as well as returning it.
 // For now the rebuild mechanism is very naive: it scan the entire database.
 // TODO(cache): incremental rebuild of cache?
-func buildTreeIndexAndCache(
+func buildTreeIndex(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath string,
-) (*TreeIndex, *TreeCache, error) {
+) (*TreeIndex, error) {
 	stopFunc, err := fsutil.AcquireExclusiveLockWithKeepalive(ctx, pathTreeRebuild(repoPath))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer stopFunc()
 
 	// Double-check after acquiring lock: another process may have rebuilt while we waited.
 	doRebuild, err := istreeCacheStale(repoPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !doRebuild {
 		idx, err := readTreeIndex(repoPath)
 		if err != nil {
-			return nil, nil, newErrDBInternal(err, "failed to read tree index after rebuild")
+			return nil, newErrDBInternal(err, "failed to read tree index after rebuild")
 		}
-		cache, err := fsutil.NewJSONHandlerFromFile[TreeCache](pathAssetList(repoPath))
-		if err != nil {
-			return nil, nil, newErrDBInternal(err, "failed to read tree cache after rebuild")
-		}
-		return idx, cache.Data, nil
+		return idx, nil
 	}
 
 	markers, err := treeStaleMarkers(repoPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	treeIndex := NewTreeIndex()
-	treeCache := &TreeCache{}
 
 	// 0. listing all existing json files in pool
 	preexistingSet := make(map[string]bool)
@@ -191,7 +150,7 @@ func buildTreeIndexAndCache(
 	// 1. scanning all tree node files.
 	treeNodePaths, err := scanAllTreeNodeFiles(repoPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// 2. Reading all of them and storing them in a map: the ones this command holds through the pool,
@@ -205,13 +164,13 @@ func buildTreeIndexAndCache(
 		}
 		treenode, err := fsutil.ResolveHandler[types.TreeNode](ctx, opctx.JSONPool, path, false, nil)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		idToTreeNode[treenode.Data.ID] = *treenode.Data
 	}
 	nodes, err := readTreeNodes(ctx, onDisk)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, n := range nodes {
 		idToTreeNode[n.ID] = *n
@@ -240,29 +199,15 @@ func buildTreeIndexAndCache(
 		}
 	}
 
-	// 4. Building treeCache (asset list) from resolved paths
-	for id, treenode := range idToTreeNode {
-		if treenode.Type == types.TreeNodeTypeAsset {
-			if entry, ok := treeIndex.IDToPath[id]; ok {
-				treeCache.AssetPaths = append(treeCache.AssetPaths, entry.Data)
-			}
-		}
-	}
-
-	// 5. Write to disk.
+	// 4. Write to disk.
 	if err := writeTreeIndex(repoPath, treeIndex); err != nil {
-		return nil, nil, newErrDBInternal(err, "failed to write tree index")
-	}
-
-	cachePath := pathAssetList(repoPath)
-	if err := fsutil.NewJSONHandlerFromPath(cachePath, treeCache).Write(); err != nil {
-		return nil, nil, newErrDBInternal(err, "failed to write tree cache")
+		return nil, newErrDBInternal(err, "failed to write tree index")
 	}
 
 	for _, m := range markers {
 		_ = os.Remove(m)
 	}
-	return treeIndex, treeCache, nil
+	return treeIndex, nil
 }
 
 func reccBuildIDToPath(
@@ -368,10 +313,6 @@ func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 
 func pathTreeIndex(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "cache", "tree_index.json")
-}
-
-func pathAssetList(repoPath string) string {
-	return fsutil.PathOS(repoPath, ".vit", "cache", "asset_list.json")
 }
 
 func markTreeStale(repoPath string) error {

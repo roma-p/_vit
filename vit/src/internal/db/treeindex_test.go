@@ -46,7 +46,7 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 func TestTreeIndexInTheOldFormatIsRebuilt(t *testing.T) {
 	repo := t.TempDir()
 	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
-	for path, content := range map[string]string{pathTreeIndex(repo): `{"id_to_path":{},"path_to_id":{}}`, pathAssetList(repo): `{}`} {
+	for path, content := range map[string]string{pathTreeIndex(repo): `{"id_to_path":{},"path_to_id":{}}`} {
 		if err := os.MkdirAll(fsutil.DirOS(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
