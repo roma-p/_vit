@@ -265,3 +265,41 @@ func TestChangedFilesListsWhatTheFlushWillWrite(t *testing.T) {
 		t.Fatalf("ChangedFiles = %v, want %v", got, want)
 	}
 }
+
+func TestAFileIsRemovedByTheFlushOnly(t *testing.T) {
+	dir := t.TempDir()
+	gone, kept := filepath.Join(dir, "gone.json"), filepath.Join(dir, "kept.json")
+	for _, p := range []string{gone, kept} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := NewJSONHandlerPool()
+	pool.RemoveFileOnFlush(gone)
+	pool.RemoveFileOnFlush(kept)
+	pool.WriteFileOnFlush(kept, []byte("rewritten"))
+	pool.RemoveFileOnFlush(filepath.Join(dir, "never.json"))
+
+	if _, err := os.Stat(gone); err != nil {
+		t.Fatal("removed before the flush")
+	}
+	if !pool.IsRemovedOnFlush(gone) || pool.IsRemovedOnFlush(kept) {
+		t.Fatal("IsRemovedOnFlush does not tell the removal held")
+	}
+	if _, held := pool.FileToFlush(gone); held {
+		t.Fatal("a removal reads as data to write")
+	}
+	if changed, err := pool.ChangedFiles(); err != nil || len(changed) != 3 {
+		t.Fatalf("ChangedFiles = %v (%v)", changed, err)
+	}
+
+	if err := pool.FlushForWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatalf("not removed by the flush: %v", err)
+	}
+	if b, err := os.ReadFile(kept); err != nil || string(b) != "rewritten" {
+		t.Fatalf("a write after a removal: %q %v", b, err)
+	}
+}

@@ -15,7 +15,7 @@ type JSONHandlerPool struct {
 	data  map[string]*poolEntry
 	order []string
 
-	fileWrites      map[string][]byte
+	fileWrites      map[string]fileWrite
 	fileWritesOrder []string
 }
 
@@ -30,7 +30,7 @@ type poolEntry struct {
 func NewJSONHandlerPool() *JSONHandlerPool {
 	return &JSONHandlerPool{
 		data:       make(map[string]*poolEntry),
-		fileWrites: make(map[string][]byte),
+		fileWrites: make(map[string]fileWrite),
 	}
 }
 
@@ -42,17 +42,30 @@ func NewJSONHandlerPool() *JSONHandlerPool {
 //   - no lock is taken on path: the caller holds the lock of the JSON file referencing it;
 //   - a second call for the same path replaces the data; the release of the write locks drops them.
 func (p *JSONHandlerPool) WriteFileOnFlush(path string, data []byte) {
-	if _, ok := p.fileWrites[path]; !ok {
-		p.fileWritesOrder = append(p.fileWritesOrder, path)
-	}
-	p.fileWrites[path] = data
+	p.holdFileWrite(path, fileWrite{data: data})
+}
+
+// RemoveFileOnFlush holds the removal of path for the next FlushForWrite, as WriteFileOnFlush holds a
+// write: nothing is removed now, and a later WriteFileOnFlush of the same path replaces the removal.
+func (p *JSONHandlerPool) RemoveFileOnFlush(path string) {
+	p.holdFileWrite(path, fileWrite{remove: true})
 }
 
 // FileToFlush returns the data held for path by WriteFileOnFlush, if any: until the flush the file on
 // disk is the former one, so an operation reads what it is about to write from here.
 func (p *JSONHandlerPool) FileToFlush(path string) ([]byte, bool) {
-	data, ok := p.fileWrites[path]
-	return data, ok
+	held, ok := p.fileWrites[path]
+	if !ok || held.remove {
+		return nil, false
+	}
+	return held.data, true
+}
+
+// IsRemovedOnFlush tells whether path is held for removal by RemoveFileOnFlush: until the flush it is
+// still on disk.
+func (p *JSONHandlerPool) IsRemovedOnFlush(path string) bool {
+	held, ok := p.fileWrites[path]
+	return ok && held.remove
 }
 
 // ResolveHandler returns a typed JSON handler for the given path, caching and
@@ -113,11 +126,7 @@ func (p *JSONHandlerPool) FlushForWrite() error {
 		return fmt.Errorf("flush write failed for %s: %w", path, ErrLockLost)
 	}
 	for _, path := range p.fileWritesOrder {
-		data := p.fileWrites[path]
-		if err := WriteFileAtomic(path, 0o644, func(f *os.File) error {
-			_, err := f.Write(data)
-			return err
-		}); err != nil {
+		if err := p.fileWrites[path].apply(path); err != nil {
 			return fmt.Errorf("flush write failed for %s: %w", path, err)
 		}
 	}
@@ -136,8 +145,9 @@ func (p *JSONHandlerPool) FlushForWrite() error {
 	return nil
 }
 
-// ChangedFiles returns the files the next FlushForWrite will write: the files held by WriteFileOnFlush,
-// then the JSON files resolved for write whose data changed, in the order they are written.
+// ChangedFiles returns the files the next FlushForWrite will write or remove: the files held by
+// WriteFileOnFlush and RemoveFileOnFlush, then the JSON files resolved for write whose data changed, in
+// the order they are written.
 func (p *JSONHandlerPool) ChangedFiles() ([]string, error) {
 	changed := slices.Clone(p.fileWritesOrder)
 	for _, path := range p.order {
@@ -225,9 +235,36 @@ func (p *JSONHandlerPool) ListJSONPath() []string {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
+func (p *JSONHandlerPool) holdFileWrite(path string, w fileWrite) {
+	if _, ok := p.fileWrites[path]; !ok {
+		p.fileWritesOrder = append(p.fileWritesOrder, path)
+	}
+	p.fileWrites[path] = w
+}
+
 func (p *JSONHandlerPool) clearFileWrites() {
-	p.fileWrites = make(map[string][]byte)
+	p.fileWrites = make(map[string]fileWrite)
 	p.fileWritesOrder = nil
+}
+
+// fileWrite is a file held for the flush: data to write, or a removal.
+type fileWrite struct {
+	data   []byte
+	remove bool
+}
+
+func (w fileWrite) apply(path string) error {
+	if w.remove {
+		err := os.Remove(path)
+		if IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return WriteFileAtomic(path, 0o644, func(f *os.File) error {
+		_, err := f.Write(w.data)
+		return err
+	})
 }
 
 func addHandler[T any](
