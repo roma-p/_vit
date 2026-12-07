@@ -95,7 +95,13 @@ func StoreObjectOf(path string) (StoreObject, bool) {
 
 // ReadStoreObjects reads the objects of a kind by id, in parallel, each absence confirmed by tries
 // reads: the objects read, and the ids of those gone.
-func ReadStoreObjects[T any](ctx context.Context, repoPath string, kind types.StoreKind, ids []string, tries int) (map[string]*T, []string, error) {
+func ReadStoreObjects[T any](
+	ctx context.Context,
+	repoPath string,
+	kind types.StoreKind,
+	ids []string,
+	tries int,
+) (map[string]*T, []string, error) {
 	objects := make([]*T, len(ids))
 	err := ForEach(ctx, IOWorkers, Indices(len(ids)), func(at int) error {
 		path := StorePath(repoPath, kind, ids[at], ".json")
