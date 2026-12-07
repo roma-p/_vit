@@ -145,6 +145,13 @@ func (p *JSONHandlerPool) FlushForWrite() error {
 	return nil
 }
 
+// Holds tells whether the pool holds a handler for path: a file the operation created is held before
+// it is on disk.
+func (p *JSONHandlerPool) Holds(path string) bool {
+	_, ok := p.data[path]
+	return ok
+}
+
 // ChangedFiles returns the files the next FlushForWrite will write or remove: the files held by
 // WriteFileOnFlush and RemoveFileOnFlush, then the JSON files resolved for write whose data changed, in
 // the order they are written.

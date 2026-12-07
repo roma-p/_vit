@@ -303,3 +303,18 @@ func TestAFileIsRemovedByTheFlushOnly(t *testing.T) {
 		t.Fatalf("a write after a removal: %q %v", b, err)
 	}
 }
+
+func TestThePoolHoldsAFileItCreatedBeforeItIsOnDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.json")
+	pool := NewJSONHandlerPool()
+	defer pool.ReleaseAll()
+	if pool.Holds(path) {
+		t.Fatal("held before it is resolved")
+	}
+	if _, err := ResolveHandler(context.Background(), pool, path, true, &testData{Name: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) || !pool.Holds(path) {
+		t.Fatalf("a created file is held before it is on disk (stat %v)", err)
+	}
+}
