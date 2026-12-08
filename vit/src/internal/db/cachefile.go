@@ -59,6 +59,16 @@ func writeCacheFile[T any](path string, file *cacheFile[T]) error {
 	})
 }
 
+// forgetCacheFile removes a cache file, so that it is rebuilt by the next reader.
+func forgetCacheFile(path string) error {
+	err := os.Remove(path)
+	isGoneAlready := fsutil.IsNotExist(err)
+	if err != nil && !isGoneAlready {
+		return newErrDBInternal(err, "failed to remove the cache file "+path)
+	}
+	return nil
+}
+
 // rebuildCache rebuilds a cache from the store, once: under the rebuild lock, the cache is read again,
 // since another process may have rebuilt it while this one waited, and built only when it is still to
 // rebuild. The history head is taken before build reads the store: what changes during the read is

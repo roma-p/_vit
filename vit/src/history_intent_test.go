@@ -201,6 +201,26 @@ func TestTheTreeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
 	}
 }
 
+// After the history is reset, the caches whose cursor pointed into it are rebuilt: a change recorded in a
+// stream that starts again shorter than the cursor's position is not missed.
+func TestTheCachesAreRebuiltAfterTheHistoryIsReset(t *testing.T) {
+	env := newVitEnv(t)
+	anim := types.QueryRequest{Eq: map[string]string{"task": "anim"}, Asset: true}
+	for _, shot := range []string{"sh010", "sh020", "sh030"} {
+		must(env.Add(ctx, env.abs("seq/sq010/"+shot+"/anim"), types.AddRequest{Src: env.fileSrc("a.txt", "A"), Attrs: map[string]string{"task": "anim"}}))
+	}
+	must(env.Query(ctx, env.repoPath, anim))
+	if err := os.RemoveAll(filepath.Join(env.repoPath, ".vit", "history")); err != nil {
+		t.Fatal(err)
+	}
+
+	must(env.AttrSet(ctx, env.abs("seq/sq010/sh010/anim"), map[string]string{"task": "lgt"}))
+	if rows := must(env.Query(ctx, env.repoPath, anim)).Rows; len(rows) != 2 {
+		t.Fatalf("query found %d assets, want sh020 and sh030: %v", len(rows), rows)
+	}
+	must(env.Ls(ctx, env.abs("seq/sq010/sh010/anim"), types.LsRequest{}))
+}
+
 // A source add records its reverse edge in the same intent as the source itself.
 func TestASourceAddRecordsItsReverseEdgeInItsIntent(t *testing.T) {
 	env := newVitEnv(t)

@@ -87,7 +87,12 @@ func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrSha
 		}
 		out[k] = s
 	}
-	if err := i.refreshShardsFromHistory(out); err != nil {
+	err := i.refreshShardsFromHistory(out)
+	isCursorLost := errors.Is(err, history.ErrCursorLost)
+	if isCursorLost {
+		return i.rebuild(ctx, keys)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -96,8 +101,8 @@ func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrSha
 // -- FILE LOCAL -------------------------------------------------------------
 
 func (i *AttrIndex) rebuild(ctx context.Context, keys []string) (map[string]*attrShard, error) {
-	if err := os.Remove(pathAttrIndexBuild(i.repoPath)); err != nil && !fsutil.IsNotExist(err) {
-		return nil, newErrDBInternal(err, "failed to invalidate the attribute index")
+	if err := forgetCacheFile(pathAttrIndexBuild(i.repoPath)); err != nil {
+		return nil, err
 	}
 	build, err := buildAttrIndex(ctx, i.repoPath)
 	if err != nil {

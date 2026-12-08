@@ -371,3 +371,34 @@ func TestReadSinceFollowsACursorWithoutOffset(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// A cursor into a history reset or lost cannot be followed: its stream gone, its segment gone, or past
+// the end of its segment.
+func TestACursorIntoAHistoryResetIsLost(t *testing.T) {
+	for name, lose := range map[string]func(repo string, c Cursor){
+		"stream gone": func(repo string, c Cursor) {
+			_ = os.RemoveAll(fsutil.PathOS(repo, ".vit", dirName))
+			record(t, repo, "other-site", "b")
+		},
+		"segment gone": func(repo string, c Cursor) {
+			for key, pos := range c {
+				c[key] = Position{Segment: "seg-000009.jsonl", Line: pos.Line, Offset: pos.Offset}
+			}
+		},
+		"past the end": func(repo string, c Cursor) {
+			_ = os.RemoveAll(fsutil.PathOS(repo, ".vit", dirName))
+			record(t, repo, "", "b")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			record(t, repo, "", "a", "a2", "a3")
+			_, c := readSince(t, repo, nil)
+			lose(repo, c)
+
+			if _, _, err := ReadSinceAt(repo, c); !errors.Is(err, ErrCursorLost) {
+				t.Fatalf("err = %v, want ErrCursorLost", err)
+			}
+		})
+	}
+}

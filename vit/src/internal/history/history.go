@@ -127,10 +127,17 @@ func ReadSince(repoPath string, c Cursor) ([]types.HistoryEntry, Cursor, error) 
 	return out, next, nil
 }
 
+// ReadSinceAt reads every entry after cursor, each with its position. A cursor pointing to a stream or
+// a segment that no longer exists, or past the end of a segment, is ErrCursorLost: the history it
+// followed was reset or lost.
 func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
 	return walkStreams(repoPath, c, func(st stream) (Position, []Located, error) {
 		var out []Located
 		pos := c[st.key]
+		isSegmentGone := pos.Segment != "" && !slices.Contains(st.segs, pos.Segment)
+		if isSegmentGone {
+			return Position{}, nil, ErrCursorLost
+		}
 		for _, seg := range st.segs {
 			if seg < pos.Segment {
 				continue
@@ -152,6 +159,10 @@ func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
+// ErrCursorLost reports a cursor into a history that no longer holds what it pointed to: the caches
+// following it are rebuilt.
+var ErrCursorLost = errors.New("history cursor lost")
+
 type stream struct {
 	key  string
 	dir  string
@@ -167,6 +178,12 @@ func walkStreams(
 	streams, err := listStreams(repoPath, func(string) bool { return true })
 	if err != nil {
 		return nil, nil, err
+	}
+	for key := range c {
+		isStreamGone := !slices.ContainsFunc(streams, func(st stream) bool { return st.key == key })
+		if isStreamGone {
+			return nil, nil, ErrCursorLost
+		}
 	}
 	pos := make([]Position, len(streams))
 	found := make([][]Located, len(streams))
@@ -267,12 +284,19 @@ func readSegmentAfter(path, seg string, pos Position) (*segmentRead, error) {
 		}
 	}
 
-	isReadAlready, err := segmentIsReadUpTo(path, offset)
-	if err != nil {
-		return nil, err
-	}
-	if isReadAlready {
-		return &segmentRead{end: Position{Segment: seg, Line: line, Offset: offset}}, nil
+	if offset > 0 {
+		size, err := segmentSize(path, offset)
+		if err != nil {
+			return nil, err
+		}
+		isPastTheEnd := size < offset
+		if isPastTheEnd {
+			return nil, ErrCursorLost
+		}
+		isReadAlready := size == offset
+		if isReadAlready {
+			return &segmentRead{end: Position{Segment: seg, Line: line, Offset: offset}}, nil
+		}
 	}
 
 	data, err := readFileFrom(path, offset)
@@ -319,11 +343,9 @@ type segmentLine struct {
 	at   Position
 }
 
-// segmentIsReadUpTo tells whether a segment holds nothing after offset: one stat, no read.
-func segmentIsReadUpTo(path string, offset int64) (bool, error) {
-	if offset == 0 {
-		return false, nil
-	}
+// segmentSize is the size of a segment, one stat. A size below offset is confirmed by opening the file:
+// the attribute cache of a network filesystem may show an older size, opening it revalidates it.
+func segmentSize(path string, offset int64) (int64, error) {
 	var size int64
 	err := fsutil.RetryTransient(func() error {
 		info, serr := os.Stat(path)
@@ -332,7 +354,23 @@ func segmentIsReadUpTo(path string, offset int64) (bool, error) {
 		}
 		return serr
 	})
-	return size == offset, err
+	isBelowOffset := err == nil && size < offset
+	if !isBelowOffset {
+		return size, err
+	}
+	err = fsutil.RetryTransient(func() error {
+		f, oerr := os.Open(path)
+		if oerr != nil {
+			return oerr
+		}
+		defer f.Close()
+		info, serr := f.Stat()
+		if serr == nil {
+			size = info.Size()
+		}
+		return serr
+	})
+	return size, err
 }
 
 func readFileFrom(path string, offset int64) ([]byte, error) {

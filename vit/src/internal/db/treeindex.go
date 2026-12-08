@@ -67,8 +67,17 @@ func getTreeIndex(
 		return nil, newErrDBInternal(err, "failed to read tree index")
 	}
 
-	// 3. otherwise it follows the history from its cursor.
-	if err := refreshTreeIndex(ctx, repoPath, treeIndex); err != nil {
+	// 3. otherwise it follows the history from its cursor; an index whose cursor points into a history
+	//    reset or lost is rebuilt too.
+	err = refreshTreeIndex(ctx, repoPath, treeIndex)
+	isCursorLost := errors.Is(err, history.ErrCursorLost)
+	if isCursorLost {
+		if err := forgetCacheFile(pathTreeIndex(repoPath)); err != nil {
+			return nil, err
+		}
+		return buildTreeIndex(ctx, opctx, repoPath)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return treeIndex, nil
