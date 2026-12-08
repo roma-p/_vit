@@ -248,29 +248,27 @@ func discoverPushConsumers(
 	producer *types.Ref,
 	restrict map[string]bool,
 ) ([]*operationSourcePull, error) {
-	g, err := db.GetDependents(ctx, opctx, dbClient, producer)
+	consumers, err := db.GetSourceConsumers(ctx, opctx, dbClient, producer)
 	if err != nil {
 		return nil, err
 	}
 	byConsumer := map[string]*operationSourcePull{}
 	var refs []*types.Ref
-	for i := range g.Edges {
-		e := g.Edges[i]
-		if e.Provider.RelativePath() != producer.RelativePath() {
-			continue // direct consumers only
-		}
-		if e.Consumer.RefType != types.RefTypeBranch {
-			continue // only mutable objects
-		}
-		if len(restrict) > 0 && !restrict[e.Consumer.RelativePath()] {
+	for _, e := range consumers {
+		consumer := e.Peer
+		isMutable := consumer.RefType == types.RefTypeBranch
+		if !isMutable {
 			continue
 		}
-		key := e.Consumer.RelativePath()
+		if len(restrict) > 0 && !restrict[consumer.RelativePath()] {
+			continue
+		}
+		key := consumer.RelativePath()
 		sub, ok := byConsumer[key]
 		if !ok {
-			sub = &operationSourcePull{RefConsumer: e.Consumer}
+			sub = &operationSourcePull{RefConsumer: consumer}
 			byConsumer[key] = sub
-			refs = append(refs, e.Consumer)
+			refs = append(refs, consumer)
 		}
 		sub.SourceNames = append(sub.SourceNames, e.Name)
 	}

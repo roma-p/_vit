@@ -249,10 +249,6 @@ func (o *operationSourcePull) Finish(
 	}
 	var g *types.DepGraph
 	for _, u := range o.Updates {
-		if err := db.MarkDependentsStale(ctx, opctx, dbClient, u.OldTarget); err != nil {
-			logger.Log(ctx, slog.LevelError, "source pull: mark-stale (old pin) failed", "err", err)
-		}
-
 		ng, err := db.UpdateDepGraphForDependency(
 			ctx, opctx, dbClient,
 			db.UpdateDepGraphForDependencyRequest{

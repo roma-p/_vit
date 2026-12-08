@@ -107,7 +107,7 @@ func TestAFormerLayoutCacheIsConverted(t *testing.T) {
 		t.Fatal("former closure lost")
 	}
 	sameGraph(t, got, former)
-	if len(c.Closures) != 1 || len(c.Reverse) != 1 {
-		t.Fatalf("closures %d, reverse %d", len(c.Closures), len(c.Reverse))
+	if len(c.Closures) != 1 {
+		t.Fatalf("closures %d", len(c.Closures))
 	}
 }

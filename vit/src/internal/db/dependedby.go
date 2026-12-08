@@ -117,133 +117,19 @@ func ListReverseEdges(
 	return ret, nil
 }
 
-// MarkDependentsStale drops a per-ASSET reverse-stale marker on every asset whose
-// reverse changed when an edge into targetB was added: targetB and every object it
-// reaches through SOURCE edges (product outputs keep their own consumers).
-func MarkDependentsStale(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	targetB *types.Ref,
-) error {
-	gB, err := GetDependencies(ctx, opctx, dbClient, targetB)
-	if err != nil {
-		return err
-	}
-	marked := map[string]bool{}
-	for _, y := range gB.SourceClosure(targetB) {
-		k := y.RepoUID + "\x00" + y.AssetPath
-		if marked[k] {
-			continue
-		}
-		marked[k] = true
-		repoPath := opctx.RepoRefFor(y.RepoUID).Path
-
-		// the index of the object's OWN repo: the closure may cross repos.
-		idx, err := dbClient.GetTreeIndex(ctx, opctx, repoPath)
-		if err != nil {
-			return err
-		}
-		y = &types.Ref{RepoUID: y.RepoUID, RepoPath: repoPath, AssetPath: y.AssetPath}
-		uid, err := dbClient.assetUIDFromIndex(ctx, opctx, idx, y)
-		if err != nil {
-			return err
-		}
-		if err := touchMarker(pathReverseStale(repoPath, uid)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// GetDependents returns the reverse SOURCE closure of ref's OBJECT — every object
-// that transitively CONSUMES it. It reads only source-typed reverse edges (never
-// producers), so impact ops like source push never pick up producers.
-func GetDependents(
+// GetSourceConsumers returns the objects that read ref's object as a source, directly: the reverse edges
+// recorded at that object.
+func GetSourceConsumers(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	ref *types.Ref,
-) (*types.DepGraph, error) {
+) ([]ReverseEntry, error) {
 	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return nil, err
 	}
-	uid := asset.Data.AssetUID
-	objPath := ref.ObjectPath()
-	cachePath := pathDepGraph(ref.RepoPath, uid)
-	markerPath := pathReverseStale(ref.RepoPath, uid)
-
-	// 1. cache: fresh hit if present and the asset isn't marked stale. The marker is
-	// stat'ed BEFORE the rebuild reads the truth, so a re-mark during it is detected.
-	cache, err := readGraphCache(cachePath, ref)
-	if err != nil {
-		return nil, err
-	}
-	marker, stale := statMarker(markerPath)
-	if cache != nil && !stale {
-		if g, ok := cache.Reverse[objPath]; ok {
-			fillGraphRepoPaths(opctx, g)
-			return g, nil
-		}
-	}
-
-	// 2. rebuild from the reverse index (direct consumers) + recursion into each
-	g := types.NewDepGraph()
-	if _, rootNode, derr := dependenciesForRef(asset.Data, ref); derr == nil {
-		g.AddNode(ref, rootNode)
-	} else {
-		return nil, derr
-	}
-
-	entries, err := ListReverseEdges(opctx, ref.RepoPath, uid, objPath, types.AssetDependencySource)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		cons := e.Peer
-
-		cAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, cons, false)
-		if err != nil {
-			return nil, err
-		}
-		if _, cNode, derr := dependenciesForRef(cAsset.Data, cons); derr == nil {
-			g.AddNode(cons, cNode)
-		} else {
-			return nil, derr
-		}
-
-		g.Edges = append(g.Edges, types.DependencyGraphEdge{
-			Consumer: cons,
-			Provider: ref,
-			Name:     e.Name,
-			Type:     types.AssetDependencySource,
-			RefSpec:  e.RefSpec,
-		})
-
-		childG, err := GetDependents(ctx, opctx, dbClient, cons)
-		if err != nil {
-			return nil, err
-		}
-		g.Merge(childG)
-	}
-
-	if cache == nil {
-		cache = newGraphCache()
-	}
-	if cache.Reverse == nil || stale {
-		cache.Reverse = make(map[string]*types.DepGraph)
-	}
-	cache.Reverse[objPath] = g
-	if err := fsutil.NewJSONHandlerFromPath(cachePath, cache).Write(); err != nil {
-		return nil, newErrDBInternal(err, "could not write reverse graph to dep cache")
-	}
-	if stale {
-		if err := clearMarkerIfUnchanged(markerPath, marker); err != nil {
-			return nil, err
-		}
-	}
-	return g, nil
+	return ListReverseEdges(opctx, ref.RepoPath, asset.Data.AssetUID, ref.ObjectPath(), types.AssetDependencySource)
 }
 
 func listAllReverseEdges(
@@ -417,29 +303,6 @@ func recordProducerEdges(
 	return nil
 }
 
-// markProducersStale marks stale the dependents of each product an object captured: cache only.
-func markProducersStale(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	objRef *types.Ref,
-) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, objRef, false)
-	if err != nil {
-		return err
-	}
-	products, err := capturedProducts(ctx, opctx, dbClient, asset.Data, objRef)
-	if err != nil {
-		return err
-	}
-	for _, p := range products {
-		if err := MarkDependentsStale(ctx, opctx, dbClient, p.target); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 type capturedProduct struct {
 	name           string
 	dep            *types.AssetDependency
@@ -484,37 +347,6 @@ func capturedProducts(
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
-
-func touchMarker(path string) error {
-	if err := fsutil.WriteFileAtomic(path, 0o644, func(*os.File) error { return nil }); err != nil {
-		return newErrDBInternal(err, "could not write reverse-stale marker")
-	}
-	return nil
-}
-
-// statMarker returns the marker's file info and whether it exists.
-func statMarker(path string) (os.FileInfo, bool) {
-	fi, err := os.Stat(path)
-	return fi, err == nil
-}
-
-// clearMarkerIfUnchanged removes the marker only if it is still the file seen by
-// statMarker: touchMarker replaces it atomically (new inode), so a re-mark during
-// the rebuild keeps it even on a coarse-mtime FS (NFS).
-func clearMarkerIfUnchanged(path string, seen os.FileInfo) error {
-	now, ok := statMarker(path)
-	if !ok || !os.SameFile(seen, now) || !now.ModTime().Equal(seen.ModTime()) {
-		return nil
-	}
-	if err := os.Remove(path); err != nil && !fsutil.IsNotExist(err) {
-		return newErrDBInternal(err, "could not clear reverse-stale marker")
-	}
-	return nil
-}
-
-func pathReverseStale(repoPath, assetUID string) string {
-	return fsutil.StorePath(repoPath, types.StoreKindDepGraph, assetUID, ".stale")
-}
 
 // A reverse edge is one file, named by its target asset, object and edge, in the target asset's
 // shard of the rdeps group: listing one shard finds every edge of an asset.

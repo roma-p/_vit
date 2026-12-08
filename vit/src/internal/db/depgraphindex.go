@@ -46,7 +46,6 @@ import (
 type GraphCache struct {
 	Closures map[string]*types.DepGraph `json:"closures,omitempty"`
 	Forward  map[string]*forwardEntry   `json:"forward"`
-	Reverse  map[string]*types.DepGraph `json:"reverse,omitempty"`
 }
 
 type forwardEntry struct {
@@ -139,52 +138,40 @@ func CacheDependencies(
 
 // -- OPERATION API : update the dep graph after a operation -----------------
 
-// UpdateDepGraphForCommit materializes the new commit's forward closure, refreshes the branch head's,
-// and marks stale the dependents of the products it captured: caches only, CommitBranch recorded its
-// producer edges in the transaction.
+// UpdateDepGraphForCommit materializes the new commit's forward closure and refreshes the branch
+// head's: caches only, CommitBranch recorded its producer edges in the transaction.
 func UpdateDepGraphForCommit(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	commitRef, branchRef *types.Ref,
 ) error {
-	if _, err := cacheDependencies(ctx, opctx, dbClient, commitRef, branchRef); err != nil {
-		return err
-	}
-	return markProducersStale(ctx, opctx, dbClient, commitRef)
+	_, err := cacheDependencies(ctx, opctx, dbClient, commitRef, branchRef)
+	return err
 }
 
-// UpdateDepGraphForTag materializes the new tag's forward closure and marks stale the dependents of the
-// products it captured: caches only, TagObject recorded its producer edges in the transaction.
+// UpdateDepGraphForTag materializes the new tag's forward closure: cache only, TagObject recorded its
+// producer edges in the transaction.
 func UpdateDepGraphForTag(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	tagRef *types.Ref,
 ) error {
-	if _, err := CacheDependencies(ctx, opctx, dbClient, tagRef); err != nil {
-		return err
-	}
-	return markProducersStale(ctx, opctx, dbClient, tagRef)
+	_, err := CacheDependencies(ctx, opctx, dbClient, tagRef)
+	return err
 }
 
-// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure and marks the
-// target's dependents stale: caches only, AddSource and AddProduct recorded the reverse edge in the
-// transaction. It returns the dependent's closure so the caller can present it.
+// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure: cache only, AddSource
+// and AddProduct recorded the reverse edge in the transaction. It returns the dependent's closure so the
+// caller can present it.
 func UpdateDepGraphForDependency(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	r UpdateDepGraphForDependencyRequest,
 ) (*types.DepGraph, error) {
-	g, err := CacheDependencies(ctx, opctx, dbClient, r.Dependent)
-	if err != nil {
-		return nil, err
-	}
-	if err := MarkDependentsStale(ctx, opctx, dbClient, r.Target); err != nil {
-		return g, err
-	}
-	return g, nil
+	return CacheDependencies(ctx, opctx, dbClient, r.Dependent)
 }
 
 type UpdateDepGraphForDependencyRequest struct {
@@ -471,14 +458,12 @@ func readGraphCache(path string, owner *types.Ref) (*GraphCache, error) {
 	var file struct {
 		Closures map[string]*types.DepGraph `json:"closures"`
 		Forward  map[string]json.RawMessage `json:"forward"`
-		Reverse  map[string]*types.DepGraph `json:"reverse"`
 	}
 	if err := json.Unmarshal(b, &file); err != nil {
 		return nil, newErrDBInternal(err, "could not read dep graph cache")
 	}
 	cache := newGraphCache()
 	maps.Copy(cache.Closures, file.Closures)
-	cache.Reverse = file.Reverse
 	for obj, raw := range file.Forward {
 		var e forwardEntry
 		if json.Unmarshal(raw, &e) == nil && e.Closure != "" {
