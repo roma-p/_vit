@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -61,7 +60,7 @@ func getTreeIndex(
 
 	// 2. an index missing, unreadable or of another format is rebuilt from the store.
 	treeIndex, err := readTreeIndex(repoPath)
-	if isTreeIndexToRebuild(err) {
+	if errors.Is(err, errCacheToRebuild) {
 		return buildTreeIndex(ctx, opctx, repoPath)
 	}
 	if err != nil {
@@ -89,7 +88,7 @@ func buildTreeIndex(
 	defer stopFunc()
 
 	// Double-check after acquiring lock: another process may have rebuilt while we waited.
-	if idx, err := readTreeIndex(repoPath); !isTreeIndexToRebuild(err) {
+	if idx, err := readTreeIndex(repoPath); !errors.Is(err, errCacheToRebuild) {
 		if err != nil {
 			return nil, newErrDBInternal(err, "failed to read tree index after rebuild")
 		}
@@ -301,15 +300,6 @@ func pathOfReadNode(
 	return path, nil
 }
 
-func isTreeIndexToRebuild(err error) bool {
-	var syntaxErr *json.SyntaxError
-	var typeErr *json.UnmarshalTypeError
-	isMissing := fsutil.IsNotExist(err)
-	isUnreadable := errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
-	isOtherFormat := errors.Is(err, errTreeIndexFormat)
-	return isMissing || isUnreadable || isOtherFormat
-}
-
 func reccBuildIDToPath(
 	idToTreeNode *idToTreeNode,
 	treeIndex *TreeIndex,
@@ -344,23 +334,16 @@ func reccBuildIDToPath(
 type idToTreeNode = map[string]types.TreeNode
 
 func readTreeIndex(repoPath string) (*TreeIndex, error) {
-	data, err := os.ReadFile(pathTreeIndex(repoPath))
+	file, err := readCacheFile[[][4]string](pathTreeIndex(repoPath), treeIndexFormat)
 	if err != nil {
 		return nil, err
 	}
-	var file treeIndexFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		return nil, err
-	}
-	if file.Format != treeIndexFormat {
-		return nil, errTreeIndexFormat
-	}
 	t := &TreeIndex{
-		IDToPath: make(map[string]TreeIndexEntry, len(file.Rows)),
-		PathToID: make(map[string]TreeIndexEntry, len(file.Rows)),
+		IDToPath: make(map[string]TreeIndexEntry, len(file.Data)),
+		PathToID: make(map[string]TreeIndexEntry, len(file.Data)),
 		Cursor:   file.Cursor,
 	}
-	for _, r := range file.Rows {
+	for _, r := range file.Data {
 		typ := types.TreeNodeType(r[1])
 		t.IDToPath[r[0]] = TreeIndexEntry{Data: r[2], Type: typ, AssetUID: r[3]}
 		t.PathToID[r[2]] = TreeIndexEntry{Data: r[0], Type: typ, AssetUID: r[3]}
@@ -368,29 +351,21 @@ func readTreeIndex(repoPath string) (*TreeIndex, error) {
 	return t, nil
 }
 
+// writeTreeIndex writes tree_index.json: the index as rows [id, type, path, asset uid], sorted by path.
 func writeTreeIndex(repoPath string, t *TreeIndex) error {
 	rows := make([][4]string, 0, len(t.IDToPath))
 	for id, e := range t.IDToPath {
 		rows = append(rows, [4]string{id, string(e.Type), e.Data, e.AssetUID})
 	}
 	slices.SortFunc(rows, func(a, b [4]string) int { return strings.Compare(a[2], b[2]) })
-	file := treeIndexFile{Format: treeIndexFormat, Cursor: t.Cursor, Rows: rows}
-	return fsutil.WriteFileAtomic(pathTreeIndex(repoPath), 0o644, func(f *os.File) error {
-		return json.NewEncoder(f).Encode(file)
+	return writeCacheFile(pathTreeIndex(repoPath), &cacheFile[[][4]string]{
+		Format: treeIndexFormat,
+		Cursor: t.Cursor,
+		Data:   rows,
 	})
 }
 
-// treeIndexFile is tree_index.json: the index as rows [id, type, path, asset uid], sorted by path,
-// with the history cursor it is up to date with.
-type treeIndexFile struct {
-	Format int            `json:"format"`
-	Cursor history.Cursor `json:"cursor"`
-	Rows   [][4]string    `json:"rows"`
-}
-
-const treeIndexFormat = 1
-
-var errTreeIndexFormat = errors.New("tree index of another format")
+const treeIndexFormat = 2
 
 func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 	groupDir := fsutil.StoreGroupDir(repoPath, types.StoreKindTreeNode)

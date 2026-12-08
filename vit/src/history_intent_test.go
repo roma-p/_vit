@@ -148,7 +148,7 @@ func treeIndexRows(t *testing.T, repo string) []any {
 		t.Fatal(err)
 	}
 	var file struct {
-		Rows []any `json:"rows"`
+		Rows []any `json:"data"`
 	}
 	if err := json.Unmarshal(b, &file); err != nil {
 		t.Fatal(err)

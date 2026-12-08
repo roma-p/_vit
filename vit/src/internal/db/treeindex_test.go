@@ -33,8 +33,8 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"format":1,"cursor":{"local/03":{"segment":"seg-000001.jsonl","line":2}},` +
-		`"rows":[["u1","dir","s20",""],["u2","asset","s20/sh010","a1"]]}` + "\n"
+	want := `{"format":2,"cursor":{"local/03":{"segment":"seg-000001.jsonl","line":2}},` +
+		`"data":[["u1","dir","s20",""],["u2","asset","s20/sh010","a1"]]}` + "\n"
 	if string(data) != want {
 		t.Fatalf("encoded = %s", data)
 	}
@@ -68,7 +68,7 @@ func TestTreeIndexInTheOldFormatIsRebuilt(t *testing.T) {
 	if idx.IDToPath["u1abcdef"].Data != "u1abcdef" {
 		t.Fatalf("index = %+v", idx.IDToPath)
 	}
-	if data, _ := os.ReadFile(pathTreeIndex(repo)); !strings.HasPrefix(string(data), `{"format":1,`) {
+	if data, _ := os.ReadFile(pathTreeIndex(repo)); !strings.HasPrefix(string(data), `{"format":2,`) {
 		t.Fatalf("rewritten as %s", data)
 	}
 }
