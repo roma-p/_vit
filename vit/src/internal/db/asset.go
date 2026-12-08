@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"vit/internal/fsutil"
@@ -608,17 +610,49 @@ func AddBranch(
 
 // CopyBranchDependencies gives branch to the dependencies of branch from, declared since its last commit
 // included (a product or a source added and not snapshotted yet).
-func CopyBranchDependencies(a *types.Asset, from, to string) error {
-	src, err := GetBranchCommit(a, from)
+// CopyBranchDependencies gives a new branch of the asset the dependencies of the branch it comes from,
+// and records the reverse edge of each source it copies: the new branch reads them too, and source push
+// moves it with the others.
+func CopyBranchDependencies(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r CopyBranchDependenciesRequest,
+) error {
+	src, err := GetBranchCommit(r.Asset, r.From)
 	if err != nil {
 		return err
 	}
-	dst, err := GetBranchCommit(a, to)
+	dst, err := GetBranchCommit(r.Asset, r.To)
 	if err != nil {
 		return err
 	}
 	dst.Dependencies = *deepCopyDependencies(&src.Dependencies)
+
+	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.To)
+	for _, name := range slices.Sorted(maps.Keys(dst.Dependencies)) {
+		dep := dst.Dependencies[name]
+		isSource := dep.Type == types.AssetDependencySource
+		if !isSource {
+			continue
+		}
+		if err := recordReverseEdge(ctx, opctx, dbClient, dep.RefResolved, ReverseEntry{
+			Type:    types.AssetDependencySource,
+			Peer:    branchRef,
+			Name:    name,
+			RefSpec: dep.RefSpec,
+			Commit:  dep.Commit,
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+type CopyBranchDependenciesRequest struct {
+	Asset *types.Asset
+	From  string // the branch the new one comes from
+	To    string // the new branch
 }
 
 func addTag(a *types.Asset, tag *types.AssetTag, tagFamily, siteUID string) (string, error) {

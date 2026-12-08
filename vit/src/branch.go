@@ -341,7 +341,11 @@ func (o *operationBranch) DBUpdate(
 		}
 
 		if o.InputRef.RefType == types.RefTypeBranch {
-			if err := db.CopyBranchDependencies(asset.Data, o.InputRef.BranchName, name); err != nil {
+			if err := db.CopyBranchDependencies(ctx, opctx, dbClient, db.CopyBranchDependenciesRequest{
+				Asset: asset.Data,
+				From:  o.InputRef.BranchName,
+				To:    name,
+			}); err != nil {
 				return err
 			}
 		}

@@ -114,3 +114,25 @@ func TestSourceAdd_marksOnlySourceClosureStale(t *testing.T) {
 		t.Fatalf("expected only shot/lgt marked stale, got %d markers: %v", len(m), m)
 	}
 }
+
+// A branch made with branch add inherits the sources of its source branch: source push moves them too.
+func TestSourcePush_movesTheSourcesABranchInherited(t *testing.T) {
+	env := newVitEnv(t)
+	rigB := must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")})).String
+	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig v1 approved"}))
+	must(env.Add(ctx, env.abs("seq/shot0010/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a")}))
+	must(env.SourceAdd(ctx, env.branchRef("seq/shot0010/anim"), env.abs("asset/rig")+"@tag=approved", "rig"))
+	must(env.Branch(ctx, env.branchRef("seq/shot0010/anim"), types.BranchRequest{Names: []string{"wip"}}))
+	wip := filepath.Join(env.abs("seq/shot0010/anim"), "branches", "branch-wip")
+	testutils.AssertEqual(t, env.read(filepath.Join(wip, "rig", "rig.ma")), "rig v1")
+
+	env.editFile(filepath.Join(rigB, "rig.ma"), "rig v2")
+	must(env.Snapshot(ctx, env.branchRef("asset/rig"), types.SnapshotRequest{Message: "rig v2"}))
+	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig v2 approved"}))
+	res := must(env.SourcePush(ctx, env.abs("asset/rig")+"@tag=approved", nil))
+
+	if len(res.Consumers) != 2 {
+		t.Fatalf("pushed %d consumers, want base and wip: %+v", len(res.Consumers), res.Consumers)
+	}
+	testutils.AssertEqual(t, env.read(filepath.Join(wip, "rig", "rig.ma")), "rig v2")
+}
