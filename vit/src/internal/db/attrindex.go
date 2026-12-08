@@ -2,7 +2,7 @@ package db
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -30,30 +30,25 @@ type attrShard struct {
 	Values map[string][]string `json:"values"`
 }
 
+// attrIndexBuild is what the last full build of the index left: its history cursor and the keys it
+// wrote a shard for.
 type attrIndexBuild struct {
-	Cursor history.Cursor `json:"cursor"`
-	Format int            `json:"format"`
-	Keys   []string       `json:"keys"`
+	Cursor history.Cursor
+	Keys   []string
 }
 
-const attrIndexFormat = 2
+const attrIndexFormat = 1
 
 // attrShardRewriteLag is how many history entries a shard file may lag behind before it is rewritten
 // though none of its values changed.
 var attrShardRewriteLag = 1000
-
-type attrShardFile struct {
-	Cursor history.Cursor `json:"cursor"`
-	Values [][]string     `json:"values"`
-}
 
 func NewAttrIndex(repoPath string) *AttrIndex {
 	return &AttrIndex{repoPath: repoPath, shards: map[string]*attrShard{}}
 }
 
 func InitAttrIndex(repoPath string) error {
-	build := &attrIndexBuild{Cursor: history.Cursor{}, Format: attrIndexFormat}
-	if err := fsutil.NewJSONHandlerFromPath(pathAttrIndexBuild(repoPath), build).Write(); err != nil {
+	if err := writeAttrIndexBuild(repoPath, &attrIndexBuild{Cursor: history.Cursor{}}); err != nil {
 		return newErrDBInternal(err, "failed to write the attribute index build")
 	}
 	return nil
@@ -62,14 +57,12 @@ func InitAttrIndex(repoPath string) error {
 // get resolve shards for given set of attr keys.
 func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrShard, error) {
 	if i.build == nil {
-		build, err := readAttrIndexBuild(pathAttrIndexBuild(i.repoPath))
+		build, err := readAttrIndexBuild(i.repoPath)
+		if errors.Is(err, errCacheToRebuild) {
+			build, err = buildAttrIndex(ctx, i.repoPath)
+		}
 		if err != nil {
 			return nil, err
-		}
-		if build == nil || build.Format != attrIndexFormat {
-			if build, err = buildAttrIndex(ctx, i.repoPath); err != nil {
-				return nil, err
-			}
 		}
 		i.build = build
 	}
@@ -79,10 +72,16 @@ func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrSha
 		if s == nil {
 			built := slices.Contains(i.build.Keys, k)
 			var err error
-			if s, err = readAttrShard(i.repoPath, k, readTries(built)); err != nil {
+			s, err = readAttrShard(i.repoPath, k, readTries(built))
+			isUnreadable := errors.Is(err, errCacheToRebuild)
+			if isUnreadable {
+				return i.rebuild(ctx, keys)
+			}
+			if err != nil {
 				return nil, err
 			}
-			if s == nil && built {
+			isLost := s == nil && built
+			if isLost {
 				return i.rebuild(ctx, keys)
 			}
 			if s == nil {
@@ -242,7 +241,7 @@ func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, erro
 		return nil, newErrDBInternal(err, "failed to lock the attribute index rebuild")
 	}
 	defer stop()
-	if build, err := readAttrIndexBuild(pathAttrIndexBuild(repoPath)); err != nil || build != nil && build.Format == attrIndexFormat {
+	if build, err := readAttrIndexBuild(repoPath); !errors.Is(err, errCacheToRebuild) {
 		return build, err
 	}
 
@@ -282,8 +281,8 @@ func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, erro
 	if err := removeStaleAttrShards(repoPath, shards); err != nil {
 		return nil, err
 	}
-	build := &attrIndexBuild{Cursor: cursor, Format: attrIndexFormat, Keys: slices.Sorted(maps.Keys(shards))}
-	if err := fsutil.NewJSONHandlerFromPath(pathAttrIndexBuild(repoPath), build).Write(); err != nil {
+	build := &attrIndexBuild{Cursor: cursor, Keys: slices.Sorted(maps.Keys(shards))}
+	if err := writeAttrIndexBuild(repoPath, build); err != nil {
 		return nil, newErrDBInternal(err, "failed to write the attribute index build")
 	}
 	return build, nil
@@ -306,25 +305,18 @@ func removeStaleAttrShards(repoPath string, keep map[string]*attrShard) error {
 	return nil
 }
 
+// readAttrShard reads the shard of key, confirming a missing file by tries reads: a shard missing is
+// nil, one unreadable or of another format errCacheToRebuild.
 func readAttrShard(repoPath, key string, tries int) (*attrShard, error) {
-	var data []byte
-	err := fsutil.RetryRead(tries, func() error {
-		var rerr error
-		data, rerr = os.ReadFile(pathAttrShard(repoPath, key))
-		return rerr
-	})
-	if fsutil.IsNotExist(err) {
+	file, err := readCacheFile[[][]string](pathAttrShard(repoPath, key), attrIndexFormat, tries)
+	if errors.Is(err, errCacheMissing) {
 		return nil, nil
 	}
-	var f attrShardFile
-	if err == nil {
-		err = json.Unmarshal(data, &f)
-	}
 	if err != nil {
-		return nil, newErrDBInternal(err, "failed to read attribute shard "+key)
+		return nil, err
 	}
-	s := &attrShard{Cursor: f.Cursor, Values: make(map[string][]string, len(f.Values))}
-	for _, row := range f.Values {
+	s := &attrShard{Cursor: file.Cursor, Values: make(map[string][]string, len(file.Data))}
+	for _, row := range file.Data {
 		if len(row) > 1 {
 			s.Values[row[0]] = row[1:]
 		}
@@ -332,22 +324,35 @@ func readAttrShard(repoPath, key string, tries int) (*attrShard, error) {
 	return s, nil
 }
 
+// writeAttrShard writes the shard of key: rows [value, uids...], sorted by value.
 func writeAttrShard(repoPath, key string, s *attrShard) error {
-	f := attrShardFile{Cursor: s.Cursor, Values: make([][]string, 0, len(s.Values))}
+	rows := make([][]string, 0, len(s.Values))
 	for _, v := range slices.Sorted(maps.Keys(s.Values)) {
-		f.Values = append(f.Values, append([]string{v}, s.Values[v]...))
+		rows = append(rows, append([]string{v}, s.Values[v]...))
 	}
-	return fsutil.WriteFileAtomic(pathAttrShard(repoPath, key), 0o644, func(file *os.File) error {
-		return json.NewEncoder(file).Encode(f)
+	return writeCacheFile(pathAttrShard(repoPath, key), &cacheFile[[][]string]{
+		Format: attrIndexFormat,
+		Cursor: s.Cursor,
+		Data:   rows,
 	})
 }
 
-func readAttrIndexBuild(path string) (*attrIndexBuild, error) {
-	build, err := fsutil.ReadJSONConfirmed[attrIndexBuild](path, 1)
+// readAttrIndexBuild reads what the last full build left: missing, unreadable or of another format is
+// errCacheToRebuild.
+func readAttrIndexBuild(repoPath string) (*attrIndexBuild, error) {
+	file, err := readCacheFile[[]string](pathAttrIndexBuild(repoPath), attrIndexFormat, 1)
 	if err != nil {
-		return nil, newErrDBInternal(err, "failed to read "+path)
+		return nil, err
 	}
-	return build, nil
+	return &attrIndexBuild{Cursor: file.Cursor, Keys: file.Data}, nil
+}
+
+func writeAttrIndexBuild(repoPath string, build *attrIndexBuild) error {
+	return writeCacheFile(pathAttrIndexBuild(repoPath), &cacheFile[[]string]{
+		Format: attrIndexFormat,
+		Cursor: build.Cursor,
+		Data:   build.Keys,
+	})
 }
 
 func readTries(confirm bool) int {

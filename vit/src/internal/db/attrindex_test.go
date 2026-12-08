@@ -238,7 +238,7 @@ func TestAttrShardIsStoredAsSortedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"cursor":{"paris":{"segment":"seg-000001.jsonl","line":2}},"values":[["anim","u2"],["cfx","u6"],["lay","u5"],["mod","u1","u3"],["rig","u4"]]}` + "\n"; string(data) != want {
+	if want := `{"format":1,"cursor":{"paris":{"segment":"seg-000001.jsonl","line":2}},"data":[["anim","u2"],["cfx","u6"],["lay","u5"],["mod","u1","u3"],["rig","u4"]]}` + "\n"; string(data) != want {
 		t.Fatalf("stored = %s", data)
 	}
 	got, err := readAttrShard(repo, "task", 1)
@@ -263,6 +263,19 @@ func TestAttrIndexInTheOldFormatIsRebuilt(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	if got := mustShards(t, repo, "task")["task"].Values; !maps.EqualFunc(got, map[string][]string{"mod": {"u1abcdef"}}, slices.Equal) {
+		t.Fatalf("values = %v", got)
+	}
+}
+
+func TestAttrIndexRebuildsAnUnreadableShard(t *testing.T) {
+	repo := t.TempDir()
+	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
+	mustShards(t, repo, "task")
+	if err := os.WriteFile(pathAttrShard(repo, "task"), []byte(`{"format":1,`), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	if got := mustShards(t, repo, "task")["task"].Values; !maps.EqualFunc(got, map[string][]string{"mod": {"u1abcdef"}}, slices.Equal) {

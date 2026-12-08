@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 
 	"vit/internal/fsutil"
@@ -18,15 +19,23 @@ type cacheFile[T any] struct {
 }
 
 // errCacheToRebuild reports a cache file to rebuild from the store: missing, unreadable or of another
-// format.
-var errCacheToRebuild = errors.New("cache to rebuild")
+// format. errCacheMissing is the missing case, for a cache whose files may lawfully not exist yet.
+var (
+	errCacheToRebuild = errors.New("cache to rebuild")
+	errCacheMissing   = fmt.Errorf("%w: missing", errCacheToRebuild)
+)
 
-// readCacheFile reads a cache file of format: one missing, unreadable or of another format is
-// errCacheToRebuild.
-func readCacheFile[T any](path string, format int) (*cacheFile[T], error) {
-	data, err := os.ReadFile(path)
+// readCacheFile reads a cache file of format, confirming a missing file by tries reads: one missing is
+// errCacheMissing, one unreadable or of another format errCacheToRebuild.
+func readCacheFile[T any](path string, format int, tries int) (*cacheFile[T], error) {
+	var data []byte
+	err := fsutil.RetryRead(tries, func() error {
+		var rerr error
+		data, rerr = os.ReadFile(path)
+		return rerr
+	})
 	if fsutil.IsNotExist(err) {
-		return nil, errCacheToRebuild
+		return nil, errCacheMissing
 	}
 	if err != nil {
 		return nil, err

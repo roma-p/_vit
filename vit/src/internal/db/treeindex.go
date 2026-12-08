@@ -334,7 +334,7 @@ func reccBuildIDToPath(
 type idToTreeNode = map[string]types.TreeNode
 
 func readTreeIndex(repoPath string) (*TreeIndex, error) {
-	file, err := readCacheFile[[][4]string](pathTreeIndex(repoPath), treeIndexFormat)
+	file, err := readCacheFile[[][4]string](pathTreeIndex(repoPath), treeIndexFormat, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +365,7 @@ func writeTreeIndex(repoPath string, t *TreeIndex) error {
 	})
 }
 
-const treeIndexFormat = 2
+const treeIndexFormat = 1
 
 func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
 	groupDir := fsutil.StoreGroupDir(repoPath, types.StoreKindTreeNode)
