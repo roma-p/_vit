@@ -19,7 +19,8 @@ import (
 //	-> for tag: from a floating tag ref, set all sources to the latest version.
 //	-> for branch: update to the latest commit on branch
 //
-// Under the hood, this is a bulk source pull operation.
+// Under the hood, this is a bulk source pull operation. consumers, when given, restrict the push to them:
+// each names its repo by its UID, since two repos may hold the same asset path.
 func (c *Client) SourcePush(
 	ctx context.Context,
 	path string,
@@ -37,7 +38,7 @@ func (c *Client) SourcePush(
 
 	restrict := map[string]bool{}
 	for _, r := range consumers {
-		restrict[r.RelativePath()] = true
+		restrict[r.Key()] = true
 	}
 
 	op := &operationSourcePush{restrict: restrict}
@@ -89,7 +90,7 @@ func (c *Client) SourcePush(
 
 	res := &types.SourcePushResult{Producer: op.Producer}
 	for _, s := range op.subOps {
-		if op.failed[s.RefConsumer.RelativePath()] {
+		if op.failed[s.RefConsumer.Key()] {
 			continue
 		}
 		res.Consumers = append(res.Consumers, types.SourcePullResult{
@@ -107,7 +108,7 @@ type operationSourcePush struct {
 	Producer *types.Ref
 	restrict map[string]bool
 	subOps   []*operationSourcePull
-	failed   map[string]bool // consumer RelativePath -> failed
+	failed   map[string]bool // consumer Key -> failed
 	errs     []pushConsumerErr
 }
 
@@ -187,7 +188,7 @@ func (o *operationSourcePush) DBUpdate(
 	o.failed = make(map[string]bool)
 	for _, s := range o.subOps {
 		if err := s.DBUpdate(ctx, opctx, dbClient); err != nil {
-			o.failed[s.RefConsumer.RelativePath()] = true
+			o.failed[s.RefConsumer.Key()] = true
 			o.errs = append(o.errs, pushConsumerErr{consumer: s.RefConsumer, err: err})
 		}
 	}
@@ -202,7 +203,7 @@ func (o *operationSourcePush) Finish(
 	p workspace.Presenter,
 ) {
 	for _, s := range o.subOps {
-		if o.failed[s.RefConsumer.RelativePath()] {
+		if o.failed[s.RefConsumer.Key()] {
 			continue // don't present if dbupdate failed for that consumer.
 		}
 		s.Finish(ctx, opctx, dbClient, logger, p)
@@ -260,10 +261,10 @@ func discoverPushConsumers(
 		if !isMutable {
 			continue
 		}
-		if len(restrict) > 0 && !restrict[consumer.RelativePath()] {
+		if len(restrict) > 0 && !restrict[consumer.Key()] {
 			continue
 		}
-		key := consumer.RelativePath()
+		key := consumer.Key()
 		sub, ok := byConsumer[key]
 		if !ok {
 			sub = &operationSourcePull{RefConsumer: consumer}
@@ -274,7 +275,7 @@ func discoverPushConsumers(
 	}
 	var subOps []*operationSourcePull
 	for _, r := range refs {
-		subOps = append(subOps, byConsumer[r.RelativePath()])
+		subOps = append(subOps, byConsumer[r.Key()])
 	}
 	return subOps, nil
 }

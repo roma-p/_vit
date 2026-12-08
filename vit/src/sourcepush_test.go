@@ -75,3 +75,25 @@ func TestSourcePush_movesTheSourcesABranchInherited(t *testing.T) {
 	}
 	testutils.AssertEqual(t, env.read(filepath.Join(wip, "rig", "rig.ma")), "rig v2")
 }
+
+// Two repos may hold the same asset path: source push moves the consumer of each.
+func TestSourcePush_movesTheConsumersOfTwoReposWithTheSamePath(t *testing.T) {
+	a := newVitEnv(t)
+	b := a.sibling("repoB")
+	rigB := must(a.Add(ctx, a.abs("asset/rig"), types.AddRequest{Src: a.fileSrc("rig.ma", "rig v1")})).String
+	must(a.Tag(ctx, a.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig v1"}))
+	animA := must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("anim.ma", "a")})).String
+	animB := must(b.Add(ctx, b.abs("shot/anim"), types.AddRequest{Src: b.fileSrc("anim.ma", "b")})).String
+	must(a.SourceAdd(ctx, a.branchRef("shot/anim"), a.abs("asset/rig")+"@tag=approved", "rig"))
+	must(b.SourceAdd(ctx, b.branchRef("shot/anim"), a.abs("asset/rig")+"@tag=approved", "rig"))
+
+	a.editFile(filepath.Join(rigB, "rig.ma"), "rig v2")
+	must(a.Tag(ctx, a.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "rig v2"}))
+	res := must(a.SourcePush(ctx, a.abs("asset/rig")+"@tag=approved", nil))
+
+	if len(res.Consumers) != 2 {
+		t.Fatalf("pushed %d consumers, want the anim of each repo", len(res.Consumers))
+	}
+	testutils.AssertEqual(t, a.read(filepath.Join(animA, "rig", "rig.ma")), "rig v2")
+	testutils.AssertEqual(t, b.read(filepath.Join(animB, "rig", "rig.ma")), "rig v2")
+}

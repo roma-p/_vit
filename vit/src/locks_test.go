@@ -87,7 +87,8 @@ func TestOperationLocks(t *testing.T) {
 			name: "source push restricted to one consumer",
 			path: env.abs("asset/rig") + "@tag=approved",
 			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
-				return &operationSourcePush{Producer: ref, restrict: map[string]bool{"seq/b/anim@branch=base": true}}
+				consumer := types.NewRefBranch(ref.RepoRef(), "seq/b/anim", types.DefaultBranchName)
+				return &operationSourcePush{Producer: ref, restrict: map[string]bool{consumer.Key(): true}}
 			},
 			want: []string{"Branch seq/b/anim@branch=base"},
 		},

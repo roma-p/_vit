@@ -534,7 +534,7 @@ func closureEdgeKey(e types.DependencyGraphEdge) string {
 		if r == nil {
 			return ""
 		}
-		return r.RepoUID + ":" + r.RelativePath()
+		return r.Key()
 	}
 	return ref(e.Consumer) + "\x00" + ref(e.Provider) + "\x00" + ref(e.RefSpec) + "\x00" + e.Name + "\x00" + string(e.Type)
 }

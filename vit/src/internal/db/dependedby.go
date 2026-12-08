@@ -175,7 +175,7 @@ func GetProducedBy(
 		if p == nil {
 			continue
 		}
-		k := usedByKey(p)
+		k := p.Key()
 		if seen[k] {
 			continue
 		}
@@ -210,10 +210,6 @@ func producerEntries(
 	)
 }
 
-func usedByKey(ref *types.Ref) string {
-	return ref.RepoUID + "\x00" + ref.AssetPath + "\x00" + ref.ObjectPath()
-}
-
 func walkUsedBy(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -222,10 +218,10 @@ func walkUsedBy(
 	visited map[string]bool,
 	out *[]*types.Ref,
 ) error {
-	if visited[usedByKey(ref)] {
+	if visited[ref.Key()] {
 		return nil
 	}
-	visited[usedByKey(ref)] = true
+	visited[ref.Key()] = true
 
 	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
@@ -248,7 +244,7 @@ func walkUsedBy(
 		if e.Peer.RefType != types.RefTypeBranch {
 			continue
 		}
-		if visited[usedByKey(e.Peer)] {
+		if visited[e.Peer.Key()] {
 			continue
 		}
 		*out = append(*out, e.Peer)

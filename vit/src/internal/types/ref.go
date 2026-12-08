@@ -220,6 +220,11 @@ func (r *Ref) RepoRef() *RepoRef {
 	return &RepoRef{UID: r.RepoUID, Path: r.RepoPath, Site: r.Site}
 }
 
+// Key identifies the object a ref names across repos: two repos may hold the same asset path.
+func (r *Ref) Key() string {
+	return r.RepoUID + "\x00" + r.RelativePath()
+}
+
 func (r *Ref) RelativePath() string {
 	return fmt.Sprintf("%s%s", r.AssetPath, r.ObjectPath())
 }

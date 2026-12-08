@@ -33,7 +33,7 @@ func GetLineage(
 	// lineage. Marked done so an ancestry walk reaching it does not re-expand it.
 	closure := fwd.SourceClosure(ref)
 	for _, n := range closure {
-		w.done[usedByKey(n)] = 0
+		w.done[n.Key()] = 0
 	}
 	for _, n := range closure {
 		if err := w.addProducers(w.withRepoPath(n), 1); err != nil {
@@ -90,11 +90,11 @@ func (w *lineageWalker) addProducers(obj *types.Ref, gen int) error {
 // walkAncestor expands a producer (or one of its sources): its sources, then its
 // own producers.
 func (w *lineageWalker) walkAncestor(obj *types.Ref, gen int) error {
-	walkedAt, alreadyWalked := w.done[usedByKey(obj)]
+	walkedAt, alreadyWalked := w.done[obj.Key()]
 	if alreadyWalked && walkedAt <= gen {
 		return nil
 	}
-	w.done[usedByKey(obj)] = gen
+	w.done[obj.Key()] = gen
 
 	if err := w.addNode(obj); err != nil {
 		return err
