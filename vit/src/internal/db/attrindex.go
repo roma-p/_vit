@@ -39,10 +39,6 @@ type attrIndexBuild struct {
 
 const attrIndexFormat = 1
 
-// attrShardRewriteLag is how many history entries a shard file may lag behind before it is rewritten
-// though none of its values changed.
-var attrShardRewriteLag = 1000
-
 func NewAttrIndex(repoPath string) *AttrIndex {
 	return &AttrIndex{repoPath: repoPath, shards: map[string]*attrShard{}}
 }
@@ -169,13 +165,12 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 
 	// 3. move every asked shard to the same cursor; write it only when its values changed or when the
 	//    history to replay behind its file grew too long.
-	historyBehindIsLong := changed.Read >= attrShardRewriteLag
 	for k, s := range shards {
 		if maps.Equal(s.Cursor, next) {
 			continue
 		}
 		s.Cursor = next
-		if changedKeys[k] || historyBehindIsLong {
+		if cacheMustBeWritten(changedKeys[k], changed.Read) {
 			storeAttrShard(i.repoPath, k, s)
 		}
 	}
@@ -235,20 +230,17 @@ func storeAttrShard(repoPath, key string, s *attrShard) {
 	_ = writeAttrShard(repoPath, key, s)
 }
 
+// buildAttrIndex rebuilds every shard of the index from the tree nodes, and the build record.
 func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, error) {
-	stop, err := fsutil.AcquireExclusiveLockWithKeepalive(ctx, pathAttrIndexRebuild(repoPath))
-	if err != nil {
-		return nil, newErrDBInternal(err, "failed to lock the attribute index rebuild")
-	}
-	defer stop()
-	if build, err := readAttrIndexBuild(repoPath); !errors.Is(err, errCacheToRebuild) {
-		return build, err
-	}
+	return rebuildCache(ctx, repoPath, pathAttrIndexRebuild(repoPath),
+		func() (*attrIndexBuild, error) { return readAttrIndexBuild(repoPath) },
+		func(head history.Cursor) (*attrIndexBuild, error) { return scanAttrIndex(ctx, repoPath, head) },
+	)
+}
 
-	cursor, err := history.Head(repoPath)
-	if err != nil {
-		return nil, newErrHistoryRead(err)
-	}
+// scanAttrIndex writes every shard of the index from the tree nodes of the store, up to date with
+// cursor, then the build record.
+func scanAttrIndex(ctx context.Context, repoPath string, cursor history.Cursor) (*attrIndexBuild, error) {
 	nodePaths, err := scanAllTreeNodeFiles(repoPath)
 	if err != nil {
 		return nil, err

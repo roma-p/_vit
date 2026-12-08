@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -39,5 +40,24 @@ func TestACacheFileMissingUnreadableOrOfAnotherFormatIsToRebuild(t *testing.T) {
 		if _, err := readCacheFile[[]string](path, 1, 1); !errors.Is(err, errCacheToRebuild) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestACacheRebuiltWhileWaitingForTheLockIsNotBuiltAgain(t *testing.T) {
+	repo := t.TempDir()
+	lock := filepath.Join(repo, "rebuild.lock")
+	built := 0
+	build := func(history.Cursor) (string, error) {
+		built++
+		return "built", nil
+	}
+
+	got, err := rebuildCache(context.Background(), repo, lock, func() (string, error) { return "", errCacheToRebuild }, build)
+	if err != nil || got != "built" || built != 1 {
+		t.Fatalf("to rebuild: got %q, built %d times (%v)", got, built, err)
+	}
+	got, err = rebuildCache(context.Background(), repo, lock, func() (string, error) { return "rebuilt by another", nil }, build)
+	if err != nil || got != "rebuilt by another" || built != 1 {
+		t.Fatalf("rebuilt meanwhile: got %q, built %d times (%v)", got, built, err)
 	}
 }

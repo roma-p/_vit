@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,4 +57,49 @@ func writeCacheFile[T any](path string, file *cacheFile[T]) error {
 	return fsutil.WriteFileAtomic(path, 0o644, func(f *os.File) error {
 		return json.NewEncoder(f).Encode(file)
 	})
+}
+
+// rebuildCache rebuilds a cache from the store, once: under the rebuild lock, the cache is read again,
+// since another process may have rebuilt it while this one waited, and built only when it is still to
+// rebuild. The history head is taken before build reads the store: what changes during the read is
+// replayed after.
+func rebuildCache[T any](
+	ctx context.Context,
+	repoPath string,
+	lockPath string,
+	readBack func() (T, error),
+	build func(head history.Cursor) (T, error),
+) (T, error) {
+	var none T
+	stop, err := fsutil.AcquireExclusiveLockWithKeepalive(ctx, lockPath)
+	if err != nil {
+		return none, newErrDBInternal(err, "failed to lock the cache rebuild "+lockPath)
+	}
+	defer stop()
+
+	rebuilt, err := readBack()
+	isStillToRebuild := errors.Is(err, errCacheToRebuild)
+	if !isStillToRebuild {
+		if err != nil {
+			return none, newErrDBInternal(err, "failed to read the cache of "+lockPath)
+		}
+		return rebuilt, nil
+	}
+
+	head, err := history.Head(repoPath)
+	if err != nil {
+		return none, newErrHistoryRead(err)
+	}
+	return build(head)
+}
+
+// cacheRewriteLag is how many history entries a cache file may lag behind before it is rewritten though
+// none of its data changed.
+var cacheRewriteLag = 1000
+
+// cacheMustBeWritten tells whether a cache file is written after following the history: when its data
+// changed, or when the history to read again behind it grew too long.
+func cacheMustBeWritten(dataChanged bool, entriesRead int) bool {
+	historyBehindIsLong := entriesRead >= cacheRewriteLag
+	return dataChanged || historyBehindIsLong
 }

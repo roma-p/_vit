@@ -81,24 +81,19 @@ func buildTreeIndex(
 	opctx *opcontext.OperationContext,
 	repoPath string,
 ) (*TreeIndex, error) {
-	stopFunc, err := fsutil.AcquireExclusiveLockWithKeepalive(ctx, pathTreeRebuild(repoPath))
-	if err != nil {
-		return nil, err
-	}
-	defer stopFunc()
+	return rebuildCache(ctx, repoPath, pathTreeRebuild(repoPath),
+		func() (*TreeIndex, error) { return readTreeIndex(repoPath) },
+		func(head history.Cursor) (*TreeIndex, error) { return scanTreeIndex(ctx, opctx, repoPath, head) },
+	)
+}
 
-	// Double-check after acquiring lock: another process may have rebuilt while we waited.
-	if idx, err := readTreeIndex(repoPath); !errors.Is(err, errCacheToRebuild) {
-		if err != nil {
-			return nil, newErrDBInternal(err, "failed to read tree index after rebuild")
-		}
-		return idx, nil
-	}
-
-	cursor, err := history.Head(repoPath)
-	if err != nil {
-		return nil, newErrHistoryRead(err)
-	}
+// scanTreeIndex builds the TreeIndex from every tree node of the store, up to date with cursor.
+func scanTreeIndex(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	repoPath string,
+	cursor history.Cursor,
+) (*TreeIndex, error) {
 	treeIndex := NewTreeIndex()
 	treeIndex.Cursor = cursor
 
@@ -209,18 +204,13 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 	// 3. the cursor moves; the file is written when a row changed, or when the history to read again
 	//    behind it grew too long.
 	t.Cursor = changed.Next
-	historyBehindIsLong := changed.Read >= treeIndexRewriteLag
-	if rowChanged || historyBehindIsLong {
+	if cacheMustBeWritten(rowChanged, changed.Read) {
 		if err := writeTreeIndex(repoPath, t); err != nil {
 			return newErrDBInternal(err, "failed to write tree index")
 		}
 	}
 	return nil
 }
-
-// treeIndexRewriteLag is how many history entries the tree index file may lag behind before it is
-// written though none of its rows changed.
-var treeIndexRewriteLag = 1000
 
 // setNode indexes node at path: a node moved renames every path under its former one. It tells whether a
 // row changed.

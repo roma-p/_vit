@@ -430,12 +430,12 @@ func TestAttrIndexRefreshKeepsTheFileOfAnUnchangedShard(t *testing.T) {
 	}
 }
 
-// Past attrShardRewriteLag entries behind, the file is rewritten anyway, so the replay stays short.
+// Past cacheRewriteLag entries behind, the file is rewritten anyway, so the replay stays short.
 func TestAttrIndexRefreshRewritesAShardLaggingTooFar(t *testing.T) {
 	repo := t.TempDir()
-	lag := attrShardRewriteLag
-	attrShardRewriteLag = 3
-	t.Cleanup(func() { attrShardRewriteLag = lag })
+	lag := cacheRewriteLag
+	cacheRewriteLag = 3
+	t.Cleanup(func() { cacheRewriteLag = lag })
 	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
 	built := mustShards(t, repo, "task")["task"].Cursor
 	for range 3 {
