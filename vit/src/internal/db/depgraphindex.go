@@ -139,10 +139,9 @@ func CacheDependencies(
 
 // -- OPERATION API : update the dep graph after a operation -----------------
 
-// UpdateDepGraphForCommit materializes the new commit's forward closure, refreshes
-// the branch head's, and records the commit's producer edges (produced-by on the
-// products it captured). Source reverse edges are the live-branch index, owned by
-// `source add`, not recorded per-commit.
+// UpdateDepGraphForCommit materializes the new commit's forward closure, refreshes the branch head's,
+// and marks stale the dependents of the products it captured: caches only, CommitBranch recorded its
+// producer edges in the transaction.
 func UpdateDepGraphForCommit(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -152,12 +151,11 @@ func UpdateDepGraphForCommit(
 	if _, err := cacheDependencies(ctx, opctx, dbClient, commitRef, branchRef); err != nil {
 		return err
 	}
-	return recordProducerEdges(ctx, opctx, dbClient, commitRef)
+	return markProducersStale(ctx, opctx, dbClient, commitRef)
 }
 
-// UpdateDepGraphForTag materializes the new tag's forward closure and records
-// the producer edges that make the tagged products' produced-by resolve to this
-// tag (the tag carries its own product deps).
+// UpdateDepGraphForTag materializes the new tag's forward closure and marks stale the dependents of the
+// products it captured: caches only, TagObject recorded its producer edges in the transaction.
 func UpdateDepGraphForTag(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -167,15 +165,12 @@ func UpdateDepGraphForTag(
 	if _, err := CacheDependencies(ctx, opctx, dbClient, tagRef); err != nil {
 		return err
 	}
-	return recordProducerEdges(ctx, opctx, dbClient, tagRef)
+	return markProducersStale(ctx, opctx, dbClient, tagRef)
 }
 
-// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure
-// and records the reverse edge on the target (+ marks the target's dependents
-// stale). It returns the dependent's closure so the caller can present it. This
-// is the single incremental edge-creation path for BOTH directions:
-//   - `source add`  => Type=source,  Dependent = the consumer
-//   - `product add` => Type=product, Dependent = the origin
+// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure and marks the
+// target's dependents stale: caches only, AddSource and AddProduct recorded the reverse edge in the
+// transaction. It returns the dependent's closure so the caller can present it.
 func UpdateDepGraphForDependency(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -185,22 +180,6 @@ func UpdateDepGraphForDependency(
 	g, err := CacheDependencies(ctx, opctx, dbClient, r.Dependent)
 	if err != nil {
 		return nil, err
-	}
-	targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, r.Target, false)
-	if err != nil {
-		return g, err
-	}
-	if err := AddReverseEdge(
-		r.Target.RepoPath, targetAsset.Data.AssetUID, r.Target.ObjectPath(),
-		ReverseEntry{
-			Type:    r.Type,
-			Peer:    r.Dependent,
-			Name:    r.Name,
-			RefSpec: r.Spec,
-			Commit:  r.Commit,
-		},
-	); err != nil {
-		return g, err
 	}
 	if err := MarkDependentsStale(ctx, opctx, dbClient, r.Target); err != nil {
 		return g, err

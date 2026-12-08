@@ -13,8 +13,14 @@ import (
 
 type JSONAsset = fsutil.JSONHandler[types.Asset]
 
-func TagObject(r TagObjectRequest) (string, error) {
-	return addTag(
+// TagObject tags a commit of the asset, and records the reverse edges of the products the tag captured.
+func TagObject(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r TagObjectRequest,
+) (string, error) {
+	tagName, err := addTag(
 		r.Asset,
 		&types.AssetTag{
 			Message:      r.Message,
@@ -25,6 +31,14 @@ func TagObject(r TagObjectRequest) (string, error) {
 		},
 		r.TagFamily, r.SiteUID,
 	)
+	if err != nil {
+		return "", err
+	}
+	tagRef := types.NewRefTag(r.Asset.RepoRef(), r.Asset.AssetPath, r.TagFamily, tagName, r.SiteUID)
+	if err := recordProducerEdges(ctx, opctx, dbClient, r.Asset, tagRef); err != nil {
+		return "", err
+	}
+	return tagName, nil
 }
 
 type TagObjectRequest struct {
@@ -40,7 +54,14 @@ type TagObjectRequest struct {
 	Dependencies types.AssetDependencies
 }
 
-func CommitBranch(r CommitBranchRequest) (string, error) {
+// CommitBranch commits a branch of the asset, and records the reverse edges of the products the commit
+// captured.
+func CommitBranch(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r CommitBranchRequest,
+) (string, error) {
 	branchCommit, err := GetBranchCommit(r.Asset, r.BranchName)
 	if err != nil {
 		return "", err
@@ -74,6 +95,11 @@ func CommitBranch(r CommitBranchRequest) (string, error) {
 	}
 	branchCommit.Parent = newCommitID
 	branchCommit.Timestamp = r.TimeStamp
+
+	commitRef := types.NewRefCommit(r.Asset.RepoRef(), r.Asset.AssetPath, newCommitID)
+	if err := recordProducerEdges(ctx, opctx, dbClient, r.Asset, commitRef); err != nil {
+		return "", err
+	}
 	return newCommitID, nil
 }
 
@@ -225,7 +251,14 @@ func ResolveCommitForDependency(a *types.Asset, ref *types.Ref) (*types.Ref, str
 	return outRef, commitID, nil
 }
 
-func AddSource(r AddSourceRequest) error {
+// AddSource adds a source to a branch of the asset, or pins it again, and records its reverse edge on
+// the version it reads.
+func AddSource(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r AddSourceRequest,
+) error {
 	branchCommit, err := GetBranchCommit(r.Asset, r.BranchName)
 	if err != nil {
 		return err
@@ -240,7 +273,14 @@ func AddSource(r AddSourceRequest) error {
 		RefResolved: r.RefResolved,
 		Commit:      r.CommitID,
 	}
-	return nil
+	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.BranchName)
+	return recordReverseEdge(ctx, opctx, dbClient, r.RefResolved, ReverseEntry{
+		Type:    types.AssetDependencySource,
+		Peer:    branchRef,
+		Name:    r.SourceName,
+		RefSpec: r.RefSpec,
+		Commit:  r.CommitID,
+	})
 }
 
 type AddSourceRequest = struct {
@@ -252,7 +292,39 @@ type AddSourceRequest = struct {
 	CommitID    string
 }
 
-func AddProduct(r AddProductRequest) error {
+// RepinSource pins a source of a branch of the asset on a new version: its reverse edge moves from the
+// former version to the new one, in the same flush.
+func RepinSource(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r RepinSourceRequest,
+) error {
+	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.BranchName)
+	RemoveReverseEdge(
+		opctx,
+		r.FormerTarget.RepoPath,
+		r.FormerTargetAssetUID,
+		r.FormerTarget.ObjectPath(),
+		types.AssetDependencySource,
+		branchRef,
+	)
+	return AddSource(ctx, opctx, dbClient, r.AddSourceRequest)
+}
+
+type RepinSourceRequest struct {
+	AddSourceRequest
+	FormerTarget         *types.Ref
+	FormerTargetAssetUID string
+}
+
+// AddProduct adds a product to a branch of the asset, and records its reverse edge on the product.
+func AddProduct(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r AddProductRequest,
+) error {
 	branchCommit, err := GetBranchCommit(r.Asset, r.BranchName)
 	if err != nil {
 		return err
@@ -265,7 +337,55 @@ func AddProduct(r AddProductRequest) error {
 		Type:    types.AssetDependencyProduct,
 		RefSpec: r.RefSpec,
 	}
+	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.BranchName)
+	return recordReverseEdge(ctx, opctx, dbClient, r.RefSpec, ReverseEntry{
+		Type:    types.AssetDependencyProduct,
+		Peer:    branchRef,
+		Name:    r.ProductName,
+		RefSpec: r.RefSpec,
+	})
+}
+
+// MirrorProductsOnBranch points each product of a new branch of the asset at the product's branch of
+// the same name (its mirror, created with it), forgets the product versions the source branch had
+// captured, and records their reverse edges.
+func MirrorProductsOnBranch(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	r MirrorProductsOnBranchRequest,
+) error {
+	branch, err := GetBranchCommit(r.Asset, r.BranchName)
+	if err != nil {
+		return err
+	}
+	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.BranchName)
+	for name, product := range r.Products {
+		dep, ok := branch.Dependencies[name]
+		isProduct := ok && dep.Type == types.AssetDependencyProduct
+		if !isProduct {
+			continue
+		}
+		productBranch := types.NewRefBranch(product.RepoRef(), product.AssetPath, r.BranchName)
+		dep.RefSpec = productBranch
+		dep.RefResolved = nil
+		dep.Commit = ""
+		if err := recordReverseEdge(ctx, opctx, dbClient, productBranch, ReverseEntry{
+			Type:    types.AssetDependencyProduct,
+			Peer:    branchRef,
+			Name:    name,
+			RefSpec: productBranch,
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+type MirrorProductsOnBranchRequest struct {
+	Asset      *types.Asset
+	BranchName string
+	Products   map[string]*types.Ref // product name -> the product asset
 }
 
 type AddProductRequest = struct {
@@ -276,6 +396,22 @@ type AddProductRequest = struct {
 }
 
 // -- USED ACROSS vit.internal.DB --------------------------------------------
+
+// recordReverseEdge records a reverse edge on the target of a dependency: truth, held by the pool and
+// written with the operation's flush.
+func recordReverseEdge(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	target *types.Ref,
+	e ReverseEntry,
+) error {
+	targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, target, false)
+	if err != nil {
+		return err
+	}
+	return AddReverseEdge(opctx, target.RepoPath, targetAsset.Data.AssetUID, target.ObjectPath(), e)
+}
 
 func createNewJSONAsset(
 	ctx context.Context,

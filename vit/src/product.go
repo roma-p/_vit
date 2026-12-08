@@ -254,7 +254,7 @@ func (o *operationProductAdd) DBUpdate(
 	if err != nil {
 		return err
 	}
-	return db.AddProduct(db.AddProductRequest{
+	return db.AddProduct(ctx, opctx, dbClient, db.AddProductRequest{
 		Asset:       assetJSON.Data,
 		BranchName:  o.RefOrigin.BranchName,
 		ProductName: o.ProductName,

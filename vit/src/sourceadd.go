@@ -192,7 +192,7 @@ func (o *operationSourceAdd) DBUpdate(
 		return err
 	}
 
-	return db.AddSource(db.AddSourceRequest{
+	return db.AddSource(ctx, opctx, dbClient, db.AddSourceRequest{
 		Asset:       assetJSON.Data,
 		BranchName:  o.RefWithNewDep.BranchName,
 		SourceName:  o.NewDepedencyName,

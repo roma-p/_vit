@@ -252,6 +252,7 @@ func (o *operationCommit) DBUpdate(
 	}
 
 	o.NewCommitID, err = db.CommitBranch(
+		ctx, opctx, dbClient,
 		db.CommitBranchRequest{
 			Asset:              asset.Data,
 			BranchName:         o.Ref.BranchName,

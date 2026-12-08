@@ -219,13 +219,17 @@ func (o *operationSourcePull) DBUpdate(
 	}
 
 	for _, u := range o.Updates {
-		if err := db.AddSource(db.AddSourceRequest{
-			Asset:       assetJSON.Data,
-			BranchName:  o.RefConsumer.BranchName,
-			SourceName:  u.Name,
-			RefSpec:     u.RefSpec,
-			RefResolved: u.NewTarget,
-			CommitID:    u.NewCommit,
+		if err := db.RepinSource(ctx, opctx, dbClient, db.RepinSourceRequest{
+			AddSourceRequest: db.AddSourceRequest{
+				Asset:       assetJSON.Data,
+				BranchName:  o.RefConsumer.BranchName,
+				SourceName:  u.Name,
+				RefSpec:     u.RefSpec,
+				RefResolved: u.NewTarget,
+				CommitID:    u.NewCommit,
+			},
+			FormerTarget:         u.OldTarget,
+			FormerTargetAssetUID: u.SrcUID,
 		}); err != nil {
 			return err
 		}
@@ -245,16 +249,6 @@ func (o *operationSourcePull) Finish(
 	}
 	var g *types.DepGraph
 	for _, u := range o.Updates {
-		if err := db.RemoveReverseEdge(
-			u.OldTarget.RepoPath,
-			u.SrcUID,
-			u.OldTarget.ObjectPath(),
-			types.AssetDependencySource,
-			o.RefConsumer,
-		); err != nil {
-			logger.Log(ctx, slog.LevelError, "source pull: reverse prune failed", "err", err)
-		}
-
 		if err := db.MarkDependentsStale(ctx, opctx, dbClient, u.OldTarget); err != nil {
 			logger.Log(ctx, slog.LevelError, "source pull: mark-stale (old pin) failed", "err", err)
 		}

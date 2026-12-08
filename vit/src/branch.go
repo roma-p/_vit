@@ -346,19 +346,12 @@ func (o *operationBranch) DBUpdate(
 			}
 		}
 
-		// rewire each product dep onto the product's branch of the same name.
-		newBranch, err := db.GetBranchCommit(asset.Data, name)
-		if err != nil {
+		if err := db.MirrorProductsOnBranch(ctx, opctx, dbClient, db.MirrorProductsOnBranchRequest{
+			Asset:      asset.Data,
+			BranchName: name,
+			Products:   o.productAssets(),
+		}); err != nil {
 			return err
-		}
-		for _, pt := range o.productTargets {
-			dep, ok := newBranch.Dependencies[pt.name]
-			if !ok || dep.Type != types.AssetDependencyProduct {
-				continue
-			}
-			dep.RefSpec = types.NewRefBranch(pt.targetRef.RepoRef(), pt.targetRef.AssetPath, name)
-			dep.RefResolved = nil
-			dep.Commit = ""
 		}
 
 		branchRef := types.NewRefBranch(o.InputRef.RepoRef(), o.InputRef.AssetPath, name)
@@ -481,4 +474,12 @@ func checkNewBranchNames(
 		)
 	}
 	return unique, nil
+}
+
+func (o *operationBranch) productAssets() map[string]*types.Ref {
+	products := make(map[string]*types.Ref, len(o.productTargets))
+	for _, pt := range o.productTargets {
+		products[pt.name] = pt.targetRef
+	}
+	return products
 }

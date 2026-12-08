@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"vit/internal/fsutil"
@@ -25,15 +28,19 @@ type ReverseEntry struct {
 // the "live consumers of this tag/branch" index that `source push` reads (it keys
 // off the spec, not the resolved commit). Both copies share the same filename
 // (keyed by type+peer), so a re-pin overwrites the spec copy in place.
+// The edges are truth: they are held by the pool and written with the operation's flush.
 func AddReverseEdge(
+	opctx *opcontext.OperationContext,
 	repoPath, targetAssetUID, targetObjectPath string,
 	e ReverseEntry,
 ) error {
+	data, err := json.Marshal(&e)
+	if err != nil {
+		return newErrDBInternal(err, "could not encode reverse-dep entry")
+	}
 	write := func(objPath string) error {
 		file := pathReverseEdge(repoPath, targetAssetUID, objPath, reverseEdgeFileName(e.Type, e.Peer))
-		if err := fsutil.NewJSONHandlerFromPath(file, &e).Write(); err != nil {
-			return newErrDBInternal(err, "could not write reverse-dep entry")
-		}
+		opctx.JSONPool.WriteFileOnFlush(file, data)
 		return nil
 	}
 
@@ -46,7 +53,7 @@ func AddReverseEdge(
 	return nil
 }
 
-// RemoveReverseEdge deletes a reverse edge at ONE object (targetObjectPath).
+// RemoveReverseEdge deletes a reverse edge at ONE object (targetObjectPath), with the operation's flush.
 //
 // It deliberately does NOT touch the mutable-spec second copy (reverseAlsoAtSpec).
 // Its only caller is `source pull`, which RE-PINS a consumer: it removes the stale
@@ -57,15 +64,13 @@ func AddReverseEdge(
 // source-REMOVE (none exists yet) must clear BOTH copies — use reverseAlsoAtSpec to
 // find the second, exactly as AddReverseEdge does.
 func RemoveReverseEdge(
+	opctx *opcontext.OperationContext,
 	repoPath, targetAssetUID, targetObjectPath string,
 	t types.AssetDependencyType,
 	peer *types.Ref,
-) error {
+) {
 	file := pathReverseEdge(repoPath, targetAssetUID, targetObjectPath, reverseEdgeFileName(t, peer))
-	if err := os.Remove(file); err != nil && !fsutil.IsNotExist(err) {
-		return newErrDBInternal(err, "could not remove reverse-dep entry")
-	}
-	return nil
+	opctx.JSONPool.RemoveFileOnFlush(file)
 }
 
 // reverseAlsoAtSpec returns the SECOND object path a reverse edge is mirrored at —
@@ -75,13 +80,24 @@ func RemoveReverseEdge(
 // the single source of truth for the dual-write predicate, shared by Add (and, when
 // it lands, a true remove).
 func reverseAlsoAtSpec(e ReverseEntry, targetObjectPath string) string {
-	if e.Type == types.AssetDependencySource &&
-		e.Peer != nil && e.Peer.RefType == types.RefTypeBranch &&
-		e.RefSpec != nil && e.RefSpec.IsMutable() &&
-		e.RefSpec.ObjectPath() != targetObjectPath {
-		return e.RefSpec.ObjectPath()
+	isSource := e.Type == types.AssetDependencySource
+	if !isSource {
+		return ""
 	}
-	return ""
+	isReadByABranch := e.Peer != nil && e.Peer.RefType == types.RefTypeBranch
+	if !isReadByABranch {
+		return ""
+	}
+	followsAMovingVersion := e.RefSpec != nil && e.RefSpec.IsMutable()
+	if !followsAMovingVersion {
+		return ""
+	}
+	specObjectPath := e.RefSpec.ObjectPath()
+	isTheTargetItself := specObjectPath == targetObjectPath
+	if isTheTargetItself {
+		return ""
+	}
+	return specObjectPath
 }
 
 // ListReverseEdges returns a target object's reverse edges, filtered by type (pass
@@ -374,7 +390,35 @@ func walkUsedBy(
 	return nil
 }
 
+// recordProducerEdges records, for each product an object of asset captured, the reverse edge that
+// makes the product's produced-by resolve to it: truth, written with the operation's flush.
 func recordProducerEdges(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	asset *types.Asset,
+	objRef *types.Ref,
+) error {
+	products, err := capturedProducts(ctx, opctx, dbClient, asset, objRef)
+	if err != nil {
+		return err
+	}
+	for _, p := range products {
+		if err := AddReverseEdge(opctx, p.target.RepoPath, p.targetAssetUID, p.target.ObjectPath(), ReverseEntry{
+			Type:    types.AssetDependencyProduct,
+			Peer:    objRef,
+			Name:    p.name,
+			RefSpec: p.dep.RefSpec,
+			Commit:  p.dep.Commit,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// markProducersStale marks stale the dependents of each product an object captured: cache only.
+func markProducersStale(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
@@ -384,37 +428,59 @@ func recordProducerEdges(
 	if err != nil {
 		return err
 	}
-	deps, _, err := dependenciesForRef(asset.Data, objRef)
+	products, err := capturedProducts(ctx, opctx, dbClient, asset.Data, objRef)
 	if err != nil {
 		return err
 	}
-	for name, dep := range deps {
-		if dep.Type != types.AssetDependencyProduct || dep.RefResolved == nil {
-			continue
-		}
-		target := dep.RefResolved
-		// resolve the target's asset UID in ITS OWN repo (deps may be cross-repo).
-		targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, target, false)
-		if err != nil {
-			return err
-		}
-		if err := AddReverseEdge(
-			target.RepoPath, targetAsset.Data.AssetUID, target.ObjectPath(),
-			ReverseEntry{
-				Type:    types.AssetDependencyProduct,
-				Peer:    objRef,
-				Name:    name,
-				RefSpec: dep.RefSpec,
-				Commit:  dep.Commit,
-			},
-		); err != nil {
-			return err
-		}
-		if err := MarkDependentsStale(ctx, opctx, dbClient, target); err != nil {
+	for _, p := range products {
+		if err := MarkDependentsStale(ctx, opctx, dbClient, p.target); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type capturedProduct struct {
+	name           string
+	dep            *types.AssetDependency
+	target         *types.Ref
+	targetAssetUID string
+}
+
+// capturedProducts lists the products an object of asset captured, each with the uid of its own asset,
+// looked up in its own repo (dependencies may be cross-repo).
+func capturedProducts(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	asset *types.Asset,
+	objRef *types.Ref,
+) ([]capturedProduct, error) {
+	deps, _, err := dependenciesForRef(asset, objRef)
+	if err != nil {
+		return nil, err
+	}
+	var products []capturedProduct
+	for _, name := range slices.Sorted(maps.Keys(deps)) {
+		dep := deps[name]
+		isCapturedProduct := dep.Type == types.AssetDependencyProduct && dep.RefResolved != nil
+		if !isCapturedProduct {
+			continue
+		}
+		targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, dep.RefResolved, false)
+		if err != nil {
+			return nil, err
+		}
+		products = append(products,
+			capturedProduct{
+				name:           name,
+				dep:            dep,
+				target:         dep.RefResolved,
+				targetAssetUID: targetAsset.Data.AssetUID,
+			},
+		)
+	}
+	return products, nil
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
@@ -453,7 +519,8 @@ func pathReverseStale(repoPath, assetUID string) string {
 // A reverse edge is one file, named by its target asset, object and edge, in the target asset's
 // shard of the rdeps group: listing one shard finds every edge of an asset.
 func pathReverseEdge(repoPath, targetAssetUID, targetObjectPath, edgeName string) string {
-	return fsutil.PathOS(fsutil.StoreShardDir(repoPath, types.StoreKindReverseEdge, targetAssetUID),
+	return fsutil.PathOS(
+		fsutil.StoreShardDir(repoPath, types.StoreKindReverseEdge, targetAssetUID),
 		reverseObjectPrefix(targetAssetUID, targetObjectPath)+fsutil.StoreID(edgeName)+".json")
 }
 

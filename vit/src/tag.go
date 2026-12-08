@@ -246,7 +246,7 @@ func (o *operationTag) DBUpdate(
 		return err
 	}
 
-	tagName, err := db.TagObject(db.TagObjectRequest{
+	tagName, err := db.TagObject(ctx, opctx, dbClient, db.TagObjectRequest{
 		Asset:        asset.Data,
 		Author:       opctx.User,
 		Message:      o.Message,
@@ -340,7 +340,7 @@ func (o *operationTag) tagProducts(
 			continue
 		}
 
-		tagName, err := db.TagObject(db.TagObjectRequest{
+		tagName, err := db.TagObject(ctx, opctx, dbClient, db.TagObjectRequest{
 			Asset:        prodAsset.Data,
 			Author:       opctx.User,
 			Message:      o.Message,
