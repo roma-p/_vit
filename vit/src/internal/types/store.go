@@ -11,6 +11,7 @@ const (
 	StoreKindDepGraph    StoreKind = "depgraph"
 	StoreKindReverseEdge StoreKind = "rdeps"
 	StoreKindMeta        StoreKind = "meta"
+	StoreKindReader      StoreKind = "readers"
 )
 
 var StoreKinds = []StoreKind{
@@ -22,6 +23,7 @@ var StoreKinds = []StoreKind{
 	StoreKindDepGraph,
 	StoreKindReverseEdge,
 	StoreKindMeta,
+	StoreKindReader,
 }
 
 // StoreGroup is the 2 digit hexa named directory that store data.
@@ -33,9 +35,10 @@ const (
 	StoreGroupTree         StoreGroup = "tree"
 	StoreGroupReverseEdges StoreGroup = "rdeps"
 	StoreGroupDocs         StoreGroup = "docs"
+	StoreGroupReaders      StoreGroup = "readers"
 )
 
-var StoreGroups = []StoreGroup{StoreGroupTree, StoreGroupReverseEdges, StoreGroupDocs}
+var StoreGroups = []StoreGroup{StoreGroupTree, StoreGroupReverseEdges, StoreGroupDocs, StoreGroupReaders}
 
 func (k StoreKind) Group() StoreGroup {
 	switch k {
@@ -43,6 +46,8 @@ func (k StoreKind) Group() StoreGroup {
 		return StoreGroupTree
 	case StoreKindReverseEdge:
 		return StoreGroupReverseEdges
+	case StoreKindReader:
+		return StoreGroupReaders
 	}
 	return StoreGroupDocs
 }

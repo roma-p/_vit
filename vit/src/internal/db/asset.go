@@ -275,6 +275,9 @@ func AddSource(
 		RefResolved: r.RefResolved,
 		Commit:      r.CommitID,
 	}
+	if err := addReader(ctx, opctx, dbClient, r.RefResolved, readerOf(r.Asset, types.AssetDependencySource)); err != nil {
+		return err
+	}
 	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.BranchName)
 	return recordReverseEdge(ctx, opctx, dbClient, r.RefResolved, ReverseEntry{
 		Type:    types.AssetDependencySource,
@@ -338,6 +341,9 @@ func AddProduct(
 	branchCommit.Dependencies[r.ProductName] = &types.AssetDependency{
 		Type:    types.AssetDependencyProduct,
 		RefSpec: r.RefSpec,
+	}
+	if err := addReader(ctx, opctx, dbClient, r.RefSpec, readerOf(r.Asset, types.AssetDependencyProduct)); err != nil {
+		return err
 	}
 	branchRef := types.NewRefBranch(r.Asset.RepoRef(), r.Asset.AssetPath, r.BranchName)
 	return recordReverseEdge(ctx, opctx, dbClient, r.RefSpec, ReverseEntry{
