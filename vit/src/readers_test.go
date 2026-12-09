@@ -111,3 +111,29 @@ func TestSourcePushMovesOnlyTheBranchesFollowingThePushedSpec(t *testing.T) {
 		t.Fatalf("consumers %+v: want shot/anim only", res.Consumers)
 	}
 }
+
+// used-by, produced-by and the lineage are found through the readers alone: the reverse edges are not
+// read.
+func TestUsedByProducedByAndLineageGoThroughTheReaders(t *testing.T) {
+	env := newVitEnv(t)
+	ws := env.originWithProduct(t, "shot/lgt", "v1")
+	env.editFile(filepath.Join(ws, "render", "out.exr"), "frame1")
+	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "publish", Message: "render"}))
+	must(env.Add(ctx, env.abs("shot/cmp"), types.AddRequest{Src: env.fileSrc("comp.nk", "c")}))
+	must(env.SourceAdd(ctx, env.branchRef("shot/cmp"), env.abs("render/beauty")+"@tag=publish", "beauty"))
+	if err := os.RemoveAll(filepath.Join(env.repoPath, ".vit", "store", "rdeps")); err != nil {
+		t.Fatal(err)
+	}
+
+	render := must(env.Ls(ctx, env.abs("render/beauty")+"@tag=publish", types.LsRequest{}))
+	if !usedByHas(render, "shot/cmp") || !producedByHas(render, "shot/lgt") {
+		t.Fatalf("render used by %+v, produced by %+v", render.Object.UsedBy, render.Object.ProducedBy)
+	}
+	if !producedByHas(must(env.Ls(ctx, env.branchRef("render/beauty"), types.LsRequest{})), "shot/lgt") {
+		t.Fatal("the render branch is not produced by the lighting branch")
+	}
+	lineage := must(env.Ls(ctx, env.branchRef("shot/cmp"), types.LsRequest{Lineage: -1}))
+	if !lineageHas(lineage, types.AssetDependencyProduct, "shot/lgt", "render/beauty") {
+		t.Fatalf("comp lineage: %+v", lineage.Object.Lineage)
+	}
+}

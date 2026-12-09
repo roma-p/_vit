@@ -59,28 +59,25 @@ func (w *lineageWalker) addProducers(obj *types.Ref, gen int) error {
 	if w.depth > 0 && gen > w.depth {
 		return nil
 	}
-	entries, err := producerEntries(w.ctx, w.opctx, w.dbClient, obj)
+	producers, err := producersOf(w.ctx, w.opctx, w.dbClient, obj)
 	if err != nil {
 		return err
 	}
-	if len(entries) == 0 {
+	if len(producers) == 0 {
 		return nil
 	}
 	if err := w.addNode(obj); err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if e.Peer == nil {
-			continue
-		}
+	for _, p := range producers {
 		w.g.Edges = append(w.g.Edges, types.DependencyGraphEdge{
-			Consumer: e.Peer,
+			Consumer: p.origin,
 			Provider: obj,
-			RefSpec:  e.RefSpec,
-			Name:     e.Name,
+			RefSpec:  p.spec,
+			Name:     p.name,
 			Type:     types.AssetDependencyProduct,
 		})
-		if err := w.walkAncestor(e.Peer, gen); err != nil {
+		if err := w.walkAncestor(p.origin, gen); err != nil {
 			return err
 		}
 	}

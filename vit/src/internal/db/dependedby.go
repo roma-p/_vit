@@ -117,17 +117,6 @@ func ListReverseEdges(
 	return ret, nil
 }
 
-func listAllReverseEdges(
-	opctx *opcontext.OperationContext,
-	repoPath, assetUID string,
-) ([]ReverseEntry, error) {
-	var ret []ReverseEntry
-	if err := readReverseEdges(opctx, repoPath, assetUID, reverseAssetPrefix(assetUID), "", &ret); err != nil {
-		return nil, err
-	}
-	return ret, nil
-}
-
 func GetUsedBy(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -148,18 +137,15 @@ func GetProducedBy(
 	dbClient *Client,
 	ref *types.Ref,
 ) ([]*types.Ref, error) {
-	entries, err := producerEntries(ctx, opctx, dbClient, ref)
+	producers, err := producersOf(ctx, opctx, dbClient, ref)
 	if err != nil {
 		return nil, err
 	}
 
 	seen := map[string]bool{}
 	var out []*types.Ref
-	for i := range entries {
-		p := entries[i].Peer
-		if p == nil {
-			continue
-		}
+	for _, producer := range producers {
+		p := producer.origin
 		k := p.Key()
 		if seen[k] {
 			continue
@@ -170,29 +156,87 @@ func GetProducedBy(
 	return out, nil
 }
 
-func producerEntries(
+// producersOf finds the objects that produced ref, through the readers of its asset that are origins: an
+// origin branch whose product follows ref (a branch), an origin commit or tag that captured ref (a
+// version, a tag standing for its commit).
+func producersOf(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	ref *types.Ref,
-) ([]ReverseEntry, error) {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+) ([]producer, error) {
+	produced := ref
+	if ref.RefType == types.RefTypeTag {
+		asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+		if err != nil {
+			return nil, err
+		}
+		if produced, _, err = ResolveCommitForDependency(asset.Data, ref); err != nil {
+			return nil, err
+		}
+	}
+	origins, _, err := readerAssets(ctx, opctx, dbClient, ref, types.AssetDependencyProduct)
 	if err != nil {
 		return nil, err
 	}
 
-	objPath := ref.ObjectPath()
-	if ref.RefType == types.RefTypeTag {
-		outRef, _, err := ResolveCommitForDependency(asset.Data, ref) // non-floating tag ref
-		if err != nil {
-			return nil, err
+	var producers []producer
+	for _, r := range origins {
+		a := r.asset
+		isABranch := produced.RefType == types.RefTypeBranch
+		if isABranch {
+			for _, name := range slices.Sorted(maps.Keys(a.Branches)) {
+				origin := types.NewRefBranch(r.repo, a.AssetPath, name)
+				producers = append(producers, productsOf(a.Branches[name].Dependencies, origin, func(dep *types.AssetDependency) *types.Ref { return dep.RefSpec }, produced)...)
+			}
+			continue
 		}
-		objPath = outRef.ObjectPath()
+		captured := func(dep *types.AssetDependency) *types.Ref { return dep.RefResolved }
+		for _, id := range slices.Sorted(maps.Keys(a.Commits)) {
+			origin := types.NewRefCommit(r.repo, a.AssetPath, id)
+			producers = append(producers, productsOf(a.Commits[id].Dependencies, origin, captured, produced)...)
+		}
+		for _, family := range slices.Sorted(maps.Keys(a.Tags)) {
+			for _, site := range slices.Sorted(maps.Keys(a.Tags[family])) {
+				for _, name := range slices.Sorted(maps.Keys(a.Tags[family][site])) {
+					origin := types.NewRefTag(r.repo, a.AssetPath, family, name, site)
+					deps, _, err := dependenciesForRef(a, origin)
+					if err != nil {
+						return nil, err
+					}
+					producers = append(producers, productsOf(deps, origin, captured, produced)...)
+				}
+			}
+		}
 	}
+	return producers, nil
+}
 
-	return ListReverseEdges(
-		opctx, ref.RepoPath, asset.Data.AssetUID, objPath, types.AssetDependencyProduct,
-	)
+// producer is an object that produced another one, as its product name, following spec.
+type producer struct {
+	origin *types.Ref
+	name   string
+	spec   *types.Ref
+}
+
+// productsOf returns origin as the producer of each of its products whose ref, picked by refOf, is
+// produced.
+func productsOf(
+	deps types.AssetDependencies,
+	origin *types.Ref,
+	refOf func(*types.AssetDependency) *types.Ref,
+	produced *types.Ref,
+) []producer {
+	var producers []producer
+	for _, name := range slices.Sorted(maps.Keys(deps)) {
+		dep := deps[name]
+		ref := refOf(dep)
+		isProductOfIt := dep.Type == types.AssetDependencyProduct && ref != nil && ref.Key() == produced.Key()
+		if isProductOfIt {
+			producers = append(producers, producer{origin: origin, name: name, spec: dep.RefSpec})
+		}
+	}
+	return producers
 }
 
 func walkUsedBy(
@@ -217,24 +261,23 @@ func walkUsedBy(
 		return err
 	}
 
-	all, err := listAllReverseEdges(opctx, ref.RepoPath, asset.Data.AssetUID)
+	readers, _, err := readerAssets(ctx, opctx, dbClient, ref, types.AssetDependencySource)
 	if err != nil {
 		return err
 	}
-	for i := range all {
-		e := all[i]
-		if e.Type != types.AssetDependencySource || e.Commit != commitID || e.Peer == nil {
-			continue
-		}
-		if e.Peer.RefType != types.RefTypeBranch {
-			continue
-		}
-		if visited[e.Peer.Key()] {
-			continue
-		}
-		*out = append(*out, e.Peer)
-		if err := walkUsedBy(ctx, opctx, dbClient, e.Peer, visited, out); err != nil {
-			return err
+	for _, r := range readers {
+		for _, branchName := range slices.Sorted(maps.Keys(r.asset.Branches)) {
+			if !pinsCommitOf(r.asset.Branches[branchName].Dependencies, ref, commitID) {
+				continue
+			}
+			branch := types.NewRefBranch(r.repo, r.asset.AssetPath, branchName)
+			if visited[branch.Key()] {
+				continue
+			}
+			*out = append(*out, branch)
+			if err := walkUsedBy(ctx, opctx, dbClient, branch, visited, out); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -255,6 +298,18 @@ func walkUsedBy(
 		}
 	}
 	return nil
+}
+
+// pinsCommitOf tells whether one of deps is a source on the asset of ref, pinned on commitID.
+func pinsCommitOf(deps types.AssetDependencies, ref *types.Ref, commitID string) bool {
+	for _, dep := range deps {
+		isSourceOnTheAsset := dep.Type == types.AssetDependencySource && dep.RefSpec != nil &&
+			dep.RefSpec.RepoUID == ref.RepoUID && dep.RefSpec.AssetPath == ref.AssetPath
+		if isSourceOnTheAsset && dep.Commit == commitID {
+			return true
+		}
+	}
+	return false
 }
 
 // recordProducerEdges records, for each product an object of asset captured, the reverse edge that

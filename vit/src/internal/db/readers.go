@@ -25,50 +25,34 @@ type Reader struct {
 	AssetUID string                    `json:"asset_uid"`
 }
 
-// GetSourceConsumers finds the branches whose source follows spec, through the readers of its asset: each
-// reading asset is read again, since it is the truth of what it reads. The readers of a repo that cannot
-// be reached are returned apart.
+// GetSourceConsumers finds the branches whose source follows spec, through the readers of its asset. The
+// readers of a repo that cannot be reached are returned apart.
 func GetSourceConsumers(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	spec *types.Ref,
 ) (*SourceConsumers, error) {
-	// 1. the readers of the asset of spec reading it as a source, grouped by the repo they are in.
-	specAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, spec, false)
+	readers, unreachable, err := readerAssets(ctx, opctx, dbClient, spec, types.AssetDependencySource)
 	if err != nil {
 		return nil, err
 	}
-	readers, err := ListReaders(spec.RepoPath, specAsset.Data.AssetUID)
-	if err != nil {
-		return nil, err
-	}
-	readersByRepo := map[string][]string{}
+	found := &SourceConsumers{Unreachable: unreachable}
 	for _, r := range readers {
-		isSource := r.Type == types.AssetDependencySource
-		if !isSource {
-			continue
+		for _, branchName := range slices.Sorted(maps.Keys(r.asset.Branches)) {
+			dependencies := r.asset.Branches[branchName].Dependencies
+			for _, name := range slices.Sorted(maps.Keys(dependencies)) {
+				dep := dependencies[name]
+				followsSpec := dep.Type == types.AssetDependencySource && dep.RefSpec != nil && dep.RefSpec.Key() == spec.Key()
+				if !followsSpec {
+					continue
+				}
+				found.Branches = append(found.Branches, SourceConsumer{
+					Branch: types.NewRefBranch(r.repo, r.asset.AssetPath, branchName),
+					Name:   name,
+				})
+			}
 		}
-		readersByRepo[r.RepoUID] = append(readersByRepo[r.RepoUID], r.AssetUID)
-	}
-
-	// 2. in each repo that can be reached, the branches of its reading assets that follow spec.
-	found := &SourceConsumers{}
-	for _, repoUID := range slices.Sorted(maps.Keys(readersByRepo)) {
-		assetUIDs := readersByRepo[repoUID]
-		repo := opctx.RepoRefFor(repoUID)
-		if !isReachableRepo(repo.Path) {
-			found.Unreachable = append(found.Unreachable, types.UnreachableReaders{
-				Repo:    repoNameOf(repo),
-				Readers: len(assetUIDs),
-			})
-			continue
-		}
-		consumers, err := sourceConsumersInRepo(ctx, opctx, dbClient, repo, assetUIDs, spec)
-		if err != nil {
-			return nil, err
-		}
-		found.Branches = append(found.Branches, consumers...)
 	}
 	return found, nil
 }
@@ -147,49 +131,86 @@ func readerOf(asset *types.Asset, t types.AssetDependencyType) Reader {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-// sourceConsumersInRepo reads the reading assets of a repo, in parallel, and returns their branches whose
-// source follows spec. A reading asset gone, or that no longer reads spec, gives none.
-func sourceConsumersInRepo(
+// readerAssets reads again the assets reading the asset of target with a dependency of type t, since
+// they are the truth of what they read: in parallel in each repo that can be reached, with their repo
+// and path set. A reading asset gone, or out of its tree, is skipped. The readers of a repo that cannot
+// be reached are returned apart.
+func readerAssets(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	dbClient *Client,
+	target *types.Ref,
+	t types.AssetDependencyType,
+) ([]readerAsset, []types.UnreachableReaders, error) {
+	// 1. the readers of the asset of target, of type t, grouped by the repo they are in.
+	targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, target, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	readers, err := ListReaders(target.RepoPath, targetAsset.Data.AssetUID)
+	if err != nil {
+		return nil, nil, err
+	}
+	readersByRepo := map[string][]string{}
+	for _, r := range readers {
+		if r.Type != t {
+			continue
+		}
+		readersByRepo[r.RepoUID] = append(readersByRepo[r.RepoUID], r.AssetUID)
+	}
+
+	// 2. in each repo that can be reached, its reading assets read in parallel.
+	var found []readerAsset
+	var unreachable []types.UnreachableReaders
+	for _, repoUID := range slices.Sorted(maps.Keys(readersByRepo)) {
+		assetUIDs := readersByRepo[repoUID]
+		repo := opctx.RepoRefFor(repoUID)
+		if !isReachableRepo(repo.Path) {
+			unreachable = append(unreachable, types.UnreachableReaders{Repo: repoNameOf(repo), Readers: len(assetUIDs)})
+			continue
+		}
+		inRepo, err := readerAssetsInRepo(ctx, opctx, dbClient, repo, assetUIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		found = append(found, inRepo...)
+	}
+	return found, unreachable, nil
+}
+
+type readerAsset struct {
+	asset *types.Asset
+	repo  *types.RepoRef
+}
+
+// readerAssetsInRepo reads the assets of a repo, in parallel, sorted by path.
+func readerAssetsInRepo(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	repo *types.RepoRef,
 	assetUIDs []string,
-	spec *types.Ref,
-) ([]SourceConsumer, error) {
+) ([]readerAsset, error) {
 	assets, _, err := fsutil.ReadStoreObjects[types.Asset](ctx, repo.Path, types.StoreKindAsset, assetUIDs, readTries(true))
 	if err != nil {
-		return nil, newErrDBInternal(err, "could not read the readers of "+spec.RelativePath())
+		return nil, newErrDBInternal(err, "could not read the readers in "+repo.Path)
 	}
 	treeIndex, err := dbClient.GetTreeIndex(ctx, opctx, repo.Path)
 	if err != nil {
 		return nil, err
 	}
 	paths := assetPathsOf(treeIndex, assets)
-
-	var consumers []SourceConsumer
-	for _, uid := range slices.Sorted(maps.Keys(assets)) {
+	var found []readerAsset
+	for uid, asset := range assets {
 		path, isInTheTree := paths[uid]
 		if !isInTheTree {
 			continue
 		}
-		asset := assets[uid]
-		for _, branchName := range slices.Sorted(maps.Keys(asset.Branches)) {
-			dependencies := asset.Branches[branchName].Dependencies
-			for _, name := range slices.Sorted(maps.Keys(dependencies)) {
-				dep := dependencies[name]
-				followsSpec := dep.Type == types.AssetDependencySource && dep.RefSpec != nil && dep.RefSpec.Key() == spec.Key()
-				if !followsSpec {
-					continue
-				}
-				consumers = append(consumers, SourceConsumer{
-					Branch: types.NewRefBranch(repo, path, branchName),
-					Name:   name,
-				})
-			}
-		}
+		asset.RepoUID, asset.RepoPath, asset.Site, asset.AssetPath = repo.UID, repo.Path, repo.Site, path
+		found = append(found, readerAsset{asset: asset, repo: repo})
 	}
-	return consumers, nil
+	slices.SortFunc(found, func(a, b readerAsset) int { return strings.Compare(a.asset.AssetPath, b.asset.AssetPath) })
+	return found, nil
 }
 
 // assetPathsOf finds the path of each asset in the tree index of its repo.
