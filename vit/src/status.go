@@ -2,6 +2,8 @@ package vit
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"vit/internal/blob"
 	"vit/internal/db"
@@ -131,6 +133,7 @@ func resolveChangeRecord(
 	lastCommitStat := blob.ContentNodeToDirStat(contentRoot, "") // TODO: do we need root path?
 
 	changes := workspaceDirStat.Diff(lastCommitStat, baseline)
+	changes.Dependencies = dependencyChanges(parentCommit.Dependencies, commitBranch.Dependencies)
 
 	return &resolveChangeRecordResult{
 		ChangeRecord:          changes,
@@ -152,4 +155,53 @@ func sameDiffBase(a, b *types.AssetCommit) bool {
 		}
 	}
 	return true
+}
+
+// dependencyChanges lists what changed between the dependencies of the last commit and those of the
+// branch: a source added, removed, or read at another version or spec; a product added, removed, or
+// following another product. The product versions a commit captured are no change: the branch follows
+// the product, the commit holds what it captured.
+func dependencyChanges(committed, branch types.AssetDependencies) []types.DependencyChange {
+	names := map[string]bool{}
+	for name := range committed {
+		names[name] = true
+	}
+	for name := range branch {
+		names[name] = true
+	}
+	var changes []types.DependencyChange
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		before, after := committed[name], branch[name]
+		switch {
+		case before == nil:
+			changes = append(changes, types.DependencyChange{Name: name, Type: after.Type, Change: types.DependencyChangeAdded, To: readOf(after)})
+		case after == nil:
+			changes = append(changes, types.DependencyChange{Name: name, Type: before.Type, Change: types.DependencyChangeRemoved, From: readOf(before)})
+		case !sameDependency(before, after):
+			changes = append(changes, types.DependencyChange{Name: name, Type: after.Type, Change: types.DependencyChangeChanged, From: readOf(before), To: readOf(after)})
+		}
+	}
+	return changes
+}
+
+// readOf is what a dependency reads: the version of a source, the product followed.
+func readOf(dep *types.AssetDependency) *types.Ref {
+	isSource := dep.Type == types.AssetDependencySource
+	if isSource && dep.RefResolved != nil {
+		return dep.RefResolved
+	}
+	return dep.RefSpec
+}
+
+// sameDependency tells whether two dependencies of the same name read the same: a source the same spec
+// at the same version, a product the same product.
+func sameDependency(a, b *types.AssetDependency) bool {
+	if a.Type != b.Type || (a.RefSpec == nil) != (b.RefSpec == nil) {
+		return false
+	}
+	if a.RefSpec != nil && a.RefSpec.Key() != b.RefSpec.Key() {
+		return false
+	}
+	isSource := a.Type == types.AssetDependencySource
+	return !isSource || a.Commit == b.Commit
 }

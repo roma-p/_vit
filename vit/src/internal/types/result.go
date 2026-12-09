@@ -314,11 +314,21 @@ type StatusResult ChangeRecord
 func (c *StatusResult) HasChange() bool { return (*ChangeRecord)(c).HasChange() }
 
 func (c *StatusResult) ToStringSlice() []string {
-	if len(c.Files) == 0 {
+	if !c.HasChange() {
 		return []string{"Branch clean, no change to commit"}
 	}
 
 	var ret []string
+	if len(c.Dependencies) > 0 {
+		ret = append(ret, "* dependencies:")
+		for _, d := range c.Dependencies {
+			ret = append(ret, fmt.Sprintf("%s %s %s%s", d.Change, d.Type, d.Name, dependencyChangeSides(d)))
+		}
+		ret = append(ret, "")
+	}
+	if len(c.Files) == 0 {
+		return ret
+	}
 
 	var added []string
 	var edited []string
@@ -356,6 +366,19 @@ func (c *StatusResult) ToStringSlice() []string {
 	// TODO: formatter for sequence!
 
 	return ret
+}
+
+// dependencyChangeSides tells what a dependency change moved from and to.
+func dependencyChangeSides(d DependencyChange) string {
+	switch {
+	case d.From != nil && d.To != nil:
+		return ": " + d.From.RelativePath() + " -> " + d.To.RelativePath()
+	case d.To != nil:
+		return ": " + d.To.RelativePath()
+	case d.From != nil:
+		return ": " + d.From.RelativePath()
+	}
+	return ""
 }
 
 // Source Update Result ------------------------------------------------------

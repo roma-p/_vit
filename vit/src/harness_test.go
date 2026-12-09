@@ -102,8 +102,8 @@ func must[T any](v T, err error) T {
 
 func assertClean(t *testing.T, res *types.StatusResult) {
 	t.Helper()
-	if len(res.Files) != 0 {
-		t.Fatalf("expected clean status, got %d change(s): %+v", len(res.Files), res.Files)
+	if res.HasChange() {
+		t.Fatalf("expected clean status, got files %+v, dependencies %+v", res.Files, res.Dependencies)
 	}
 }
 

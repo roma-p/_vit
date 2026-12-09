@@ -192,7 +192,7 @@ func (o *operationBranch) Validate(
 		if cErr != nil {
 			return cErr
 		}
-		if r.ChangeRecord.HasChange() {
+		if r.ChangeRecord.HasFileChange() {
 			return types.NewVitError(
 				types.ErrBranchDirty,
 				[]string{"branch '" + o.InputRef.BranchName + "' has uncommitted changes — snapshot it first, then branch"},

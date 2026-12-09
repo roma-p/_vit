@@ -110,8 +110,8 @@ the scene would not read what was snapshotted with it.
     exist, or is not of the expected kind; check it with `vit ls`.
   - `PathTaken`, `AssetObjectAlreadyExists`, `DependencyAlreadyExists`: it exists already.
   - `NestedRepo`: `vit init` inside an existing repository.
-  - `NoChangeToCommit`: nothing changed since the last snapshot; nothing to retry.
-  - `BranchDirty`: the branch has changes; snapshot it before branching from it.
+  - `NoChangeToCommit`: no file and no dependency changed since the last snapshot; nothing to retry.
+  - `BranchDirty`: files of the branch changed; snapshot it before branching from it.
   - `CircularDependency`: the source would make an asset depend on itself.
   - `ProductTargetNotFound`: `product add` needs `--create` to make the target.
   - `TransactionConflict`: another operation is working on the same object; retry a little later.
@@ -126,7 +126,7 @@ the scene would not read what was snapshotted with it.
 ```sh
 vit add shot/sh010/lgt ./scene --attr seq=sq010,shot=sh010,task=lgt   # new asset, with branch base
 # edit the files of shot/sh010/lgt/branches/branch-base, then:
-vit status shot/sh010/lgt@branch=base                       # what changed
+vit status shot/sh010/lgt@branch=base                       # files and dependencies changed
 vit snapshot shot/sh010/lgt@branch=base "relight" --meta 'frames={"in":1001,"out":1100}'
 vit tag shot/sh010/lgt@branch=base publish "for comp"       # snapshots pending changes, then tags
 
@@ -138,7 +138,7 @@ vit source add shot/sh010/cmp@branch=base :/products/sh010/beauty@tag=publish be
 vit source pull shot/sh010/cmp@branch=base --all            # move to the latest publish
 vit source push :/products/sh010/beauty@tag=publish         # move every consumer of it
 
-vit branch add shot/sh010/lgt@branch=base wip               # a variant of a branch without changes
+vit branch add shot/sh010/lgt@branch=base wip               # a variant of a branch without changed files
 vit meta set shot/sh010/lgt@branch=base fps=24 dcc=houdini  # values: JSON when valid, else a string
 vit meta ls shot/sh010/lgt@branch=base fps
 vit attr set shot/sh010/lgt department=lighting
@@ -152,7 +152,10 @@ vit log                                                     # what happened in t
 
 - Write only in branch folders. Snapshot and tag folders are read-only and shared.
 - Write a product only through its folder in the origin's workspace.
-- Branch from a branch only when it has no changes (`BranchDirty`).
+- `status` lists the files and the dependencies (sources, products) changed since the last snapshot; a
+  snapshot commits a dependency change alone too.
+- Branch from a branch only when none of its files changed (`BranchDirty`); its dependencies changed
+  since the last snapshot are inherited by the new branch.
 - `source push` moves the branches whose source follows the pushed tag family or branch. Readers in a
   repository not mounted on this machine are listed under `unreachable` and not moved: push again from a
   machine that sees both repositories.

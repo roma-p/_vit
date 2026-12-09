@@ -1,9 +1,27 @@
 package types
 
 type ChangeRecord struct {
-	Files        []FileChange `json:"files"`
-	Dependencies []any        `json:"dependencies"` // change this type when dependency management added
+	Files        []FileChange       `json:"files"`
+	Dependencies []DependencyChange `json:"dependencies"`
 }
+
+// DependencyChange is a source or a product of a branch added, removed or changed since its last commit.
+// From and To are the version read before and after (for a source), or the product followed.
+type DependencyChange struct {
+	Name   string               `json:"name"`
+	Type   AssetDependencyType  `json:"type"`
+	Change DependencyChangeType `json:"change"`
+	From   *Ref                 `json:"from,omitempty"`
+	To     *Ref                 `json:"to,omitempty"`
+}
+
+type DependencyChangeType string
+
+const (
+	DependencyChangeAdded   DependencyChangeType = "added"
+	DependencyChangeRemoved DependencyChangeType = "removed"
+	DependencyChangeChanged DependencyChangeType = "changed"
+)
 
 type FileChange struct {
 	Path string         `json:"path"`
@@ -29,5 +47,10 @@ func (c *ChangeRecord) AddChange(path string, changeType FileChangeType, size in
 }
 
 func (c *ChangeRecord) HasChange() bool {
-	return len(c.Files) != 0 || len(c.Dependencies) != 0
+	return c.HasFileChange() || len(c.Dependencies) != 0
+}
+
+// HasFileChange tells whether a file of the branch changed: its dependencies may change or not.
+func (c *ChangeRecord) HasFileChange() bool {
+	return len(c.Files) != 0
 }
