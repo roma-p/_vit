@@ -386,17 +386,12 @@ func resolveJSONAsset(
 	return ret, true, nil
 }
 
+// fillDependencyRepoPaths gives every dependency ref of the asset the path of its repo.
 func fillDependencyRepoPaths(opctx *opcontext.OperationContext, asset *types.Asset) {
-	// repopath is not filled in the json, so we need to feed it from site uid / opctx
-	fill := func(ref *types.Ref) {
-		if ref != nil {
-			ref.RepoPath = opctx.RepoRefFor(ref.RepoUID).Path
-		}
-	}
 	fillDeps := func(deps types.AssetDependencies) {
 		for _, dep := range deps {
-			fill(dep.RefSpec)
-			fill(dep.RefResolved)
+			opctx.FillRepoPath(dep.RefSpec)
+			opctx.FillRepoPath(dep.RefResolved)
 		}
 	}
 	for _, commits := range []map[string]*types.AssetCommit{asset.Commits, asset.Branches} {

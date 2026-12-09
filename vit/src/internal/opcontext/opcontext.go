@@ -86,6 +86,15 @@ func (o *OperationContext) Repo() *types.RepoRef {
 	return o.RepoRefFor(o.CurrRepoUID)
 }
 
+// FillRepoPath gives ref the path of its repo, which a stored ref does not hold, from its repo uid. A ref
+// that has one keeps it; a nil ref is left alone.
+func (o *OperationContext) FillRepoPath(ref *types.Ref) {
+	hasNoRepoPath := ref != nil && ref.RepoPath == ""
+	if hasNoRepoPath {
+		ref.RepoPath = o.RepoRefFor(ref.RepoUID).Path
+	}
+}
+
 // RepoRefFor returns the repo of uid. A uid no loaded config knows makes the loaded configs be checked
 // again once per operation: another process may have registered that repo since they were cached.
 func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {

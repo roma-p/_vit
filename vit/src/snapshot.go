@@ -124,7 +124,7 @@ func (o *operationCommit) Prepare(
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 ) error {
-	products, err := productEdgesForRef(ctx, opctx, dbClient, o.Ref, false)
+	products, err := productEdgesForRef(ctx, opctx, dbClient, o.Ref)
 	if err != nil {
 		return err
 	}
@@ -341,14 +341,12 @@ type originProduct struct {
 	targetRef *types.Ref // the product target's branch ref — what we capture
 }
 
-// productEdgesForRef find products of given ref.
-// if ref is branch : returns either branch proeucts or last commit on branch
+// productEdgesForRef finds the products of ref's object: for a branch, those of its head.
 func productEdgesForRef(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 	ref *types.Ref,
-	committed bool,
 ) ([]originProduct, error) {
 	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
@@ -362,15 +360,7 @@ func productEdgesForRef(
 		if err != nil {
 			return nil, err
 		}
-		if committed {
-			c, err := db.GetCommit(asset.Data, bc.Parent)
-			if err != nil {
-				return nil, err
-			}
-			deps = c.Dependencies
-		} else {
-			deps = bc.Dependencies
-		}
+		deps = bc.Dependencies
 	case types.RefTypeCommit:
 		c, err := db.GetCommit(asset.Data, ref.CommitID)
 		if err != nil {

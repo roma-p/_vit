@@ -182,9 +182,7 @@ func walkUsedBy(
 			continue
 		}
 		prod := *dep.RefResolved
-		if prod.RepoPath == "" {
-			prod.RepoPath = opctx.RepoRefFor(prod.RepoUID).Path
-		}
+		opctx.FillRepoPath(&prod)
 		if err := walkUsedBy(ctx, opctx, dbClient, &prod, visited, out); err != nil {
 			return err
 		}

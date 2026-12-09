@@ -125,7 +125,7 @@ func (o *operationTag) Prepare(
 	dbClient *db.Client,
 ) error {
 	var err error
-	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef, false)
+	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef)
 	if err != nil {
 		return err
 	}

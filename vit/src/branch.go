@@ -118,7 +118,7 @@ func (o *operationBranch) Prepare(
 		return nil
 	}
 	var err error
-	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef, false)
+	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef)
 	if err != nil {
 		return err
 	}

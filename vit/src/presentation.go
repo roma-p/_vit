@@ -123,10 +123,6 @@ func fillProviderRepoPaths(opctx *opcontext.OperationContext, g *types.DepGraph)
 		return
 	}
 	for i := range g.Edges {
-		provider := g.Edges[i].Provider
-		hasNoRepoPath := provider != nil && provider.RepoPath == ""
-		if hasNoRepoPath {
-			provider.RepoPath = opctx.RepoRefFor(provider.RepoUID).Path
-		}
+		opctx.FillRepoPath(g.Edges[i].Provider)
 	}
 }

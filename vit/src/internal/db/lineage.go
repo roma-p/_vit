@@ -142,6 +142,6 @@ func (w *lineageWalker) withRepoPath(ref *types.Ref) *types.Ref {
 		return ref
 	}
 	r := *ref
-	r.RepoPath = w.opctx.RepoRefFor(r.RepoUID).Path
+	w.opctx.FillRepoPath(&r)
 	return &r
 }
