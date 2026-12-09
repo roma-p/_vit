@@ -9,7 +9,7 @@ import (
 
 func TestStoreObjectOfReadsBackStorePath(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	for _, kind := range []types.StoreKind{types.StoreKindTreeNode, types.StoreKindAsset, types.StoreKindMeta, types.StoreKindReverseEdge} {
+	for _, kind := range []types.StoreKind{types.StoreKindTreeNode, types.StoreKindAsset, types.StoreKindMeta, types.StoreKindReader} {
 		id := StoreID(string(kind) + "-object")
 		got, ok := StoreObjectOf(StorePath(repo, kind, id, ".json"))
 		want := StoreObject{RepoPath: repo, Kind: kind, ID: id}

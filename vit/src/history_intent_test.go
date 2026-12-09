@@ -221,8 +221,8 @@ func TestTheCachesAreRebuiltAfterTheHistoryIsReset(t *testing.T) {
 	must(env.Ls(ctx, env.abs("seq/sq010/sh010/anim"), types.LsRequest{}))
 }
 
-// A source add records its reverse edge in the same intent as the source itself.
-func TestASourceAddRecordsItsReverseEdgeInItsIntent(t *testing.T) {
+// A source add records its reader in the same intent as the source itself.
+func TestASourceAddRecordsItsReaderInItsIntent(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("lib/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "R")}))
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
@@ -233,20 +233,20 @@ func TestASourceAddRecordsItsReverseEdgeInItsIntent(t *testing.T) {
 		t.Fatalf("intents: %+v", intents)
 	}
 	got := countChanges(intents[0])
-	if got[types.StoreKindReverseEdge] == 0 || got[types.StoreKindAsset] != 1 {
+	if got[types.StoreKindReader] != 1 || got[types.StoreKindAsset] != 1 {
 		t.Fatalf("changes of a source add: %v", got)
 	}
 }
 
-// A reverse edge that cannot be written fails the source add before anything is written: the source is
-// never recorded without the edge source push follows.
-func TestASourceAddWhoseReverseEdgeCannotBeWrittenChangesNothing(t *testing.T) {
+// A reader that cannot be written fails the source add before anything is written: the source is never
+// recorded without the reader source push follows.
+func TestASourceAddWhoseReaderCannotBeWrittenChangesNothing(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("lib/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "R")}))
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
-	shards, err := filepath.Glob(filepath.Join(env.repoPath, ".vit", "store", "rdeps", "*"))
+	shards, err := filepath.Glob(filepath.Join(env.repoPath, ".vit", "store", "readers", "*"))
 	if err != nil || len(shards) == 0 {
-		t.Fatalf("reverse edge shards %v (%v)", shards, err)
+		t.Fatalf("reader shards %v (%v)", shards, err)
 	}
 	setMode := func(mode os.FileMode) {
 		for _, shard := range shards {
@@ -259,39 +259,11 @@ func TestASourceAddWhoseReverseEdgeCannotBeWrittenChangesNothing(t *testing.T) {
 	t.Cleanup(func() { setMode(0o755) })
 
 	if _, err := env.SourceAdd(ctx, env.branchRef("shot/anim"), env.branchRef("lib/rig"), "rig"); err == nil {
-		t.Fatal("a source add whose reverse edge cannot be written succeeded")
+		t.Fatal("a source add whose reader cannot be written succeeded")
 	}
 	setMode(0o755)
 	deps := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{})).Object.Dependencies
 	if deps != nil && len(deps.Edges) != 0 {
-		t.Fatalf("the source was recorded without its reverse edge: %+v", deps.Edges)
-	}
-}
-
-func reverseEdgeFiles(t *testing.T, repo string) []string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(repo, ".vit", "store", "rdeps", "*", "*.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
-}
-
-// A source pull moves the reverse edge from the former version to the new one: the former one no longer
-// lists the consumer.
-func TestASourcePullMovesTheReverseEdge(t *testing.T) {
-	env := newVitEnv(t)
-	must(env.Add(ctx, env.abs("lib/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "R")}))
-	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
-	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.branchRef("lib/rig"), "rig"))
-	before := reverseEdgeFiles(t, env.repoPath)
-
-	env.editFile(filepath.Join(env.baseWs("lib/rig"), "rig.ma"), "R2")
-	must(env.Snapshot(ctx, env.branchRef("lib/rig"), types.SnapshotRequest{Message: "v2"}))
-	must(env.SourcePull(ctx, env.branchRef("shot/anim"), nil))
-
-	after := reverseEdgeFiles(t, env.repoPath)
-	if len(after) != len(before) || reflect.DeepEqual(after, before) {
-		t.Fatalf("reverse edges before %v\nafter %v: want the same count, moved", before, after)
+		t.Fatalf("the source was recorded without its reader: %+v", deps.Edges)
 	}
 }

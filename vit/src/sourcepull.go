@@ -191,7 +191,6 @@ func (o *operationSourcePull) Validate(
 			OldCommit: dep.Commit,
 			NewTarget: newTarget,
 			NewCommit: newCommit,
-			SrcUID:    srcJSON.Data.AssetUID,
 		})
 	}
 	return nil
@@ -219,17 +218,13 @@ func (o *operationSourcePull) DBUpdate(
 	}
 
 	for _, u := range o.Updates {
-		if err := db.RepinSource(ctx, opctx, dbClient, db.RepinSourceRequest{
-			AddSourceRequest: db.AddSourceRequest{
-				Asset:       assetJSON.Data,
-				BranchName:  o.RefConsumer.BranchName,
-				SourceName:  u.Name,
-				RefSpec:     u.RefSpec,
-				RefResolved: u.NewTarget,
-				CommitID:    u.NewCommit,
-			},
-			FormerTarget:         u.OldTarget,
-			FormerTargetAssetUID: u.SrcUID,
+		if err := db.AddSource(ctx, opctx, dbClient, db.AddSourceRequest{
+			Asset:       assetJSON.Data,
+			BranchName:  o.RefConsumer.BranchName,
+			SourceName:  u.Name,
+			RefSpec:     u.RefSpec,
+			RefResolved: u.NewTarget,
+			CommitID:    u.NewCommit,
 		}); err != nil {
 			return err
 		}

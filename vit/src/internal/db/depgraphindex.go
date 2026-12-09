@@ -139,7 +139,7 @@ func CacheDependencies(
 // -- OPERATION API : update the dep graph after a operation -----------------
 
 // UpdateDepGraphForCommit materializes the new commit's forward closure and refreshes the branch
-// head's: caches only, CommitBranch recorded its producer edges in the transaction.
+// head's: caches only.
 func UpdateDepGraphForCommit(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -150,8 +150,7 @@ func UpdateDepGraphForCommit(
 	return err
 }
 
-// UpdateDepGraphForTag materializes the new tag's forward closure: cache only, TagObject recorded its
-// producer edges in the transaction.
+// UpdateDepGraphForTag materializes the new tag's forward closure: cache only.
 func UpdateDepGraphForTag(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -162,9 +161,8 @@ func UpdateDepGraphForTag(
 	return err
 }
 
-// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure: cache only, AddSource
-// and AddProduct recorded the reverse edge in the transaction. It returns the dependent's closure so the
-// caller can present it.
+// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure: cache only. It returns
+// the dependent's closure so the caller can present it.
 func UpdateDepGraphForDependency(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,

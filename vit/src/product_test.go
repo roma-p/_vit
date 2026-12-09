@@ -21,14 +21,14 @@ func (r *vitEnv) depGraphDir() string {
 	return fsutil.StoreDir(r.repoPath)
 }
 
-// dropDepGraphCache removes the dependency graph cache, forward and reverse.
+// dropDepGraphCache removes the dependency graph cache.
 func (r *vitEnv) dropDepGraphCache(t *testing.T) {
 	t.Helper()
 	err := filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindDepGraph)) || strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindReverseEdge)) {
+		if strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindDepGraph)) {
 			return os.Remove(path)
 		}
 		return nil
@@ -73,34 +73,6 @@ func (r *vitEnv) forwardHasProductEdge(t *testing.T) bool {
 		return nil
 	})
 	return found
-}
-
-type producedByEntry struct {
-	Type string     `json:"type"`
-	Peer *types.Ref `json:"peer"`
-	Name string     `json:"name"`
-}
-
-// readProducedBy collects every product-typed reverse-index entry across the
-// repo's unified .rdeps cache.
-func (r *vitEnv) readProducedBy(t *testing.T) []producedByEntry {
-	t.Helper()
-	var out []producedByEntry
-	_ = filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindReverseEdge)) {
-			return nil
-		}
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil
-		}
-		var e producedByEntry
-		if json.Unmarshal(b, &e) == nil && e.Type == string(types.AssetDependencyProduct) {
-			out = append(out, e)
-		}
-		return nil
-	})
-	return out
 }
 
 func TestProductAdd_createDeliversWritableSymlink(t *testing.T) {
@@ -169,19 +141,9 @@ func TestProductAdd_recordsGraphEdges(t *testing.T) {
 		t.Fatal("expected a product edge in a forward dep-graph cache, found none")
 	}
 
-	// Reverse: a produced_by entry on the target names the origin.
-	prods := env.readProducedBy(t)
-	if len(prods) == 0 {
-		t.Fatal("expected a produced_by entry on the target, found none")
-	}
-	found := false
-	for _, p := range prods {
-		if p.Name == "render" && p.Peer != nil && strings.HasSuffix(p.Peer.AssetPath, "shot/anim") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("produced_by does not name origin shot/anim via 'render': %+v", prods)
+	// Reverse: the target is produced by the origin.
+	if !producedByHas(must(env.Ls(ctx, env.branchRef("render/beauty"), types.LsRequest{})), "shot/anim") {
+		t.Fatal("the target is not produced by the origin shot/anim")
 	}
 }
 

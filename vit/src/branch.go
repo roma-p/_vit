@@ -341,7 +341,7 @@ func (o *operationBranch) DBUpdate(
 		}
 
 		if o.InputRef.RefType == types.RefTypeBranch {
-			if err := db.CopyBranchDependencies(ctx, opctx, dbClient, db.CopyBranchDependenciesRequest{
+			if err := db.CopyBranchDependencies(db.CopyBranchDependenciesRequest{
 				Asset: asset.Data,
 				From:  o.InputRef.BranchName,
 				To:    name,
@@ -350,7 +350,7 @@ func (o *operationBranch) DBUpdate(
 			}
 		}
 
-		if err := db.MirrorProductsOnBranch(ctx, opctx, dbClient, db.MirrorProductsOnBranchRequest{
+		if err := db.MirrorProductsOnBranch(db.MirrorProductsOnBranchRequest{
 			Asset:      asset.Data,
 			BranchName: name,
 			Products:   o.productAssets(),

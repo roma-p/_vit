@@ -53,12 +53,17 @@ func getTreeIndex(
 	opctx *opcontext.OperationContext,
 	repoPath string,
 ) (*TreeIndex, error) {
-	// 1. a rebuild in progress is waited for.
+	// 1. a path holding no repo (a repo not mounted, moved) has no index: nothing is written there.
+	if !fsutil.CheckPathIsVitRepo(repoPath) {
+		return nil, newErrRepoNotMounted(repoPath)
+	}
+
+	// 2. a rebuild in progress is waited for.
 	if err := fsutil.WaitForLockRelease(ctx, pathTreeRebuild(repoPath)); err != nil {
 		return nil, err
 	}
 
-	// 2. an index missing, unreadable or of another format is rebuilt from the store.
+	// 3. an index missing, unreadable or of another format is rebuilt from the store.
 	treeIndex, err := readTreeIndex(repoPath)
 	if errors.Is(err, errCacheToRebuild) {
 		return buildTreeIndex(ctx, opctx, repoPath)
@@ -67,7 +72,7 @@ func getTreeIndex(
 		return nil, newErrDBInternal(err, "failed to read tree index")
 	}
 
-	// 3. otherwise it follows the history from its cursor; an index whose cursor points into a history
+	// 4. otherwise it follows the history from its cursor; an index whose cursor points into a history
 	//    reset or lost is rebuilt too.
 	err = refreshTreeIndex(ctx, repoPath, treeIndex)
 	isCursorLost := errors.Is(err, history.ErrCursorLost)

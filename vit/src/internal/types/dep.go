@@ -7,5 +7,4 @@ type SourceUpdate struct {
 	OldCommit string `json:"old_commit"`
 	NewTarget *Ref   `json:"new_target"`
 	NewCommit string `json:"new_commit"`
-	SrcUID    string `json:"src_uid"`
 }

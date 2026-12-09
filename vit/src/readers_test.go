@@ -48,16 +48,13 @@ func TestACrossRepoSourceAddRecordsItsReaderInTheRepoItReads(t *testing.T) {
 	}
 }
 
-// source push finds its consumers through the readers alone: the reverse edges are not read.
+// source push finds its consumers through the readers.
 func TestSourcePushFindsItsConsumersThroughTheReaders(t *testing.T) {
 	env := newVitEnv(t)
 	rig := must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "rig v1")})).String
 	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "v1"}))
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "a")})).String
 	must(env.SourceAdd(ctx, env.branchRef("shot/anim"), env.abs("asset/rig")+"@tag=approved", "rig"))
-	if err := os.RemoveAll(filepath.Join(env.repoPath, ".vit", "store", "rdeps")); err != nil {
-		t.Fatal(err)
-	}
 
 	env.editFile(filepath.Join(rig, "rig.ma"), "rig v2")
 	must(env.Tag(ctx, env.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "v2"}))
@@ -112,8 +109,7 @@ func TestSourcePushMovesOnlyTheBranchesFollowingThePushedSpec(t *testing.T) {
 	}
 }
 
-// used-by, produced-by and the lineage are found through the readers alone: the reverse edges are not
-// read.
+// used-by, produced-by and the lineage are found through the readers.
 func TestUsedByProducedByAndLineageGoThroughTheReaders(t *testing.T) {
 	env := newVitEnv(t)
 	ws := env.originWithProduct(t, "shot/lgt", "v1")
@@ -121,9 +117,6 @@ func TestUsedByProducedByAndLineageGoThroughTheReaders(t *testing.T) {
 	must(env.Tag(ctx, env.branchRef("shot/lgt"), types.TagRequest{Family: "publish", Message: "render"}))
 	must(env.Add(ctx, env.abs("shot/cmp"), types.AddRequest{Src: env.fileSrc("comp.nk", "c")}))
 	must(env.SourceAdd(ctx, env.branchRef("shot/cmp"), env.abs("render/beauty")+"@tag=publish", "beauty"))
-	if err := os.RemoveAll(filepath.Join(env.repoPath, ".vit", "store", "rdeps")); err != nil {
-		t.Fatal(err)
-	}
 
 	render := must(env.Ls(ctx, env.abs("render/beauty")+"@tag=publish", types.LsRequest{}))
 	if !usedByHas(render, "shot/cmp") || !producedByHas(render, "shot/lgt") {
@@ -135,5 +128,32 @@ func TestUsedByProducedByAndLineageGoThroughTheReaders(t *testing.T) {
 	lineage := must(env.Ls(ctx, env.branchRef("shot/cmp"), types.LsRequest{Lineage: -1}))
 	if !lineageHas(lineage, types.AssetDependencyProduct, "shot/lgt", "render/beauty") {
 		t.Fatalf("comp lineage: %+v", lineage.Object.Lineage)
+	}
+}
+
+// branch add writes nothing in the repo a source of its branch reads: it works with that repo not
+// mounted.
+func TestBranchAddWorksWithTheRepoOfASourceNotMounted(t *testing.T) {
+	lib := newVitEnv(t)
+	shots := lib.sibling("shots")
+	must(lib.Add(ctx, lib.abs("asset/rig"), types.AddRequest{Src: lib.fileSrc("rig.ma", "rig v1")}))
+	must(lib.Tag(ctx, lib.branchRef("asset/rig"), types.TagRequest{Family: "approved", Message: "v1"}))
+	must(shots.Add(ctx, shots.abs("shot/anim"), types.AddRequest{Src: shots.fileSrc("anim.ma", "a")}))
+	must(shots.SourceAdd(ctx, shots.branchRef("shot/anim"), lib.abs("asset/rig")+"@tag=approved", "rig"))
+	if err := os.Rename(lib.repoPath, lib.repoPath+".unmounted"); err != nil {
+		t.Fatal(err)
+	}
+
+	must(shots.Branch(ctx, shots.branchRef("shot/anim"), types.BranchRequest{Names: []string{"wip"}}))
+
+	if _, err := os.Stat(lib.repoPath); err == nil {
+		t.Fatal("branch add wrote in the repo that is not mounted")
+	}
+	if err := os.Rename(lib.repoPath+".unmounted", lib.repoPath); err != nil {
+		t.Fatal(err)
+	}
+	wip := must(shots.Ls(ctx, shots.abs("shot/anim")+"@branch=wip", types.LsRequest{}))
+	if wip.Object == nil || wip.Object.Dependencies == nil || len(wip.Object.Dependencies.Edges) == 0 {
+		t.Fatalf("the new branch lost its source: %+v", wip.Object)
 	}
 }
