@@ -153,6 +153,9 @@ vit log                                                     # what happened in t
 - Write only in branch folders. Snapshot and tag folders are read-only and shared.
 - Write a product only through its folder in the origin's workspace.
 - Branch from a branch only when it has no changes (`BranchDirty`).
+- `source push` moves the branches whose source follows the pushed tag family or branch. Readers in a
+  repository not mounted on this machine are listed under `unreachable` and not moved: push again from a
+  machine that sees both repositories.
 - `ls` of an object shows its provenance only with `--lineage <N|all>` (generations of producers);
   `all` walks the whole history and gets slow on long ones.
 - `--meta` and `meta set` replace the whole value of a key; `meta ls` can read inside a value with a

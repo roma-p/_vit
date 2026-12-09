@@ -117,21 +117,6 @@ func ListReverseEdges(
 	return ret, nil
 }
 
-// GetSourceConsumers returns the objects that read ref's object as a source, directly: the reverse edges
-// recorded at that object.
-func GetSourceConsumers(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	ref *types.Ref,
-) ([]ReverseEntry, error) {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
-	if err != nil {
-		return nil, err
-	}
-	return ListReverseEdges(opctx, ref.RepoPath, asset.Data.AssetUID, ref.ObjectPath(), types.AssetDependencySource)
-}
-
 func listAllReverseEdges(
 	opctx *opcontext.OperationContext,
 	repoPath, assetUID string,

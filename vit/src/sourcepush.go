@@ -88,7 +88,7 @@ func (c *Client) SourcePush(
 		return nil, err
 	}
 
-	res := &types.SourcePushResult{Producer: op.Producer}
+	res := &types.SourcePushResult{Producer: op.Producer, Unreachable: op.unreachable}
 	for _, s := range op.subOps {
 		if op.failed[s.RefConsumer.Key()] {
 			continue
@@ -105,11 +105,12 @@ func (c *Client) SourcePush(
 }
 
 type operationSourcePush struct {
-	Producer *types.Ref
-	restrict map[string]bool
-	subOps   []*operationSourcePull
-	failed   map[string]bool // consumer Key -> failed
-	errs     []pushConsumerErr
+	Producer    *types.Ref
+	restrict    map[string]bool
+	subOps      []*operationSourcePull
+	unreachable []types.UnreachableReaders
+	failed      map[string]bool // consumer Key -> failed
+	errs        []pushConsumerErr
 }
 
 type pushConsumerErr struct {
@@ -148,7 +149,7 @@ func (o *operationSourcePush) Prepare(
 	dbClient *db.Client,
 ) error {
 	var err error
-	o.subOps, err = discoverPushConsumers(ctx, opctx, dbClient, o.Producer, o.restrict)
+	o.subOps, o.unreachable, err = discoverPushConsumers(ctx, opctx, dbClient, o.Producer, o.restrict)
 	if err != nil {
 		return err
 	}
@@ -248,19 +249,15 @@ func discoverPushConsumers(
 	dbClient *db.Client,
 	producer *types.Ref,
 	restrict map[string]bool,
-) ([]*operationSourcePull, error) {
-	consumers, err := db.GetSourceConsumers(ctx, opctx, dbClient, producer)
+) ([]*operationSourcePull, []types.UnreachableReaders, error) {
+	found, err := db.GetSourceConsumers(ctx, opctx, dbClient, producer)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byConsumer := map[string]*operationSourcePull{}
 	var refs []*types.Ref
-	for _, e := range consumers {
-		consumer := e.Peer
-		isMutable := consumer.RefType == types.RefTypeBranch
-		if !isMutable {
-			continue
-		}
+	for _, e := range found.Branches {
+		consumer := e.Branch
 		if len(restrict) > 0 && !restrict[consumer.Key()] {
 			continue
 		}
@@ -277,5 +274,5 @@ func discoverPushConsumers(
 	for _, r := range refs {
 		subOps = append(subOps, byConsumer[r.Key()])
 	}
-	return subOps, nil
+	return subOps, found.Unreachable, nil
 }

@@ -383,8 +383,16 @@ func (r *SourcePullResult) ToStringSlice() []string {
 }
 
 type SourcePushResult struct {
-	Producer  *Ref               `json:"producer"`
-	Consumers []SourcePullResult `json:"consumers"`
+	Producer    *Ref                 `json:"producer"`
+	Consumers   []SourcePullResult   `json:"consumers"`
+	Unreachable []UnreachableReaders `json:"unreachable,omitempty"`
+}
+
+// UnreachableReaders are the assets reading the producer in a repo that cannot be reached: their
+// branches were not moved.
+type UnreachableReaders struct {
+	Repo    string `json:"repo"`
+	Readers int    `json:"readers"`
 }
 
 func (r *SourcePushResult) ToStringSlice() []string {
@@ -394,12 +402,17 @@ func (r *SourcePushResult) ToStringSlice() []string {
 			moved++
 		}
 	}
+	var ret []string
 	if moved == 0 {
-		return []string{fmt.Sprintf("push %s: no consumer updated", r.Producer.RelativePath())}
+		ret = append(ret, fmt.Sprintf("push %s: no consumer updated", r.Producer.RelativePath()))
+	} else {
+		ret = append(ret, fmt.Sprintf("push %s -> %d consumer(s) updated:", r.Producer.RelativePath(), moved))
+		for _, c := range r.Consumers {
+			ret = append(ret, c.ToStringSlice()...)
+		}
 	}
-	ret := []string{fmt.Sprintf("push %s -> %d consumer(s) updated:", r.Producer.RelativePath(), moved)}
-	for _, c := range r.Consumers {
-		ret = append(ret, c.ToStringSlice()...)
+	for _, u := range r.Unreachable {
+		ret = append(ret, fmt.Sprintf("  %d reader(s) in %s not reachable: not moved", u.Readers, u.Repo))
 	}
 	return ret
 }

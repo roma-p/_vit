@@ -105,6 +105,9 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 	return &types.RepoRef{UID: uid}
 }
 
+// knownRepoRef finds the repo of uid in the loaded configs, or at the path another repo registered for
+// it. A repo registered at a path holding no repo anymore (not mounted, moved) is returned with that
+// path and no config loaded.
 func (o *OperationContext) knownRepoRef(uid string) (*types.RepoRef, bool) {
 	if c, ok := o.RefConfigs[uid]; ok {
 		return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}, true
@@ -116,11 +119,16 @@ func (o *OperationContext) knownRepoRef(uid string) (*types.RepoRef, bool) {
 			break
 		}
 	}
-	if path != "" {
-		if _, err := o.AddRepoConfig(path); err == nil {
-			if c, ok := o.RefConfigs[uid]; ok {
-				return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}, true
-			}
+	if path == "" {
+		return nil, false
+	}
+	isMounted := fsutil.CheckPathIsVitRepo(path)
+	if !isMounted {
+		return &types.RepoRef{UID: uid, Path: path}, true
+	}
+	if _, err := o.AddRepoConfig(path); err == nil {
+		if c, ok := o.RefConfigs[uid]; ok {
+			return &types.RepoRef{UID: uid, Path: c.RepoPath, Site: c.CurrentSite}, true
 		}
 	}
 	return nil, false
