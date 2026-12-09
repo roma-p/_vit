@@ -72,7 +72,7 @@ func commitPresentation(
 	logger *slog.Logger,
 	c *operationCommit,
 ) *presentation {
-	ref, graph := c.updateDepGraph(ctx, opctx, dbClient, logger)
+	ref, graph := c.dependencyGraph(ctx, opctx, dbClient, logger)
 	fillProviderRepoPaths(opctx, graph)
 	return &presentation{
 		kind: presentationCommit,
@@ -88,7 +88,7 @@ func commitPresentation(
 	}
 }
 
-// tagPresentation updates the dependency graph of a new tag version, then readies its presentation.
+// tagPresentation readies the presentation of a new tag version, with its dependency graph.
 func tagPresentation(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -97,9 +97,6 @@ func tagPresentation(
 	ref *types.Ref,
 	content *types.ContentNode,
 ) *presentation {
-	if err := db.UpdateDepGraphForTag(ctx, opctx, dbClient, ref); err != nil {
-		logger.Log(ctx, slog.LevelError, "tag: dep graph update failed", "err", err)
-	}
 	graph, err := db.GetDependencies(ctx, opctx, dbClient, ref)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "tag: dep graph read failed", "err", err)

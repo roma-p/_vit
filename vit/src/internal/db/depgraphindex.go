@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,34 +14,12 @@ import (
 	"vit/internal/types"
 )
 
-// GraphCache is the per-asset dep-graph cache file.
-// derived from asset json files. contains complete closure for every object,
-// not just the direct dependancies. (meaning:: A->B->C->D etc... not just A->B)
-// cache is split in two half:
-//
-//   - forward: "on who, a vit object depends."
-//
-//     for this part of the cache, we have a complete reccusrive graph.
-//
-//     A -> B --> ( object)
-//     C -> D /
-//     E /
-//
-//   - reverse: who dpeends on me.
-//
-//     for this part of the cache, we don't  have a forward graph of the object
-//     who depends on the object.
-//
-//     (object) -> A -> B -> C
-//     but not
-//     (object) -> A --> B -> C
-//     ................. D /
-//
-//     reverse is build in code at dependedby.go
-//
-//     closures are stored once, by content: an object's closure with the object itself left out
-//     (its own node, and nil as the consumer of its direct edges), so the objects of an asset that
-//     share their dependencies share one closure.
+// GraphCache is the per-asset dep-graph cache file: the closure of each commit and named tag of the
+// asset, every object it reads transitively (A->B->C...), not only its direct dependencies. Such a
+// closure goes through pinned versions only, so it never changes: an entry is never invalidated. The
+// closure of a branch or of a floating tag moves and is never kept. Closures are stored once, by
+// content: an object's closure with the object itself left out (its own node, and nil as the consumer
+// of its direct edges), so the objects of an asset that share their dependencies share one closure.
 type GraphCache struct {
 	Closures map[string]*types.DepGraph `json:"closures,omitempty"`
 	Forward  map[string]*forwardEntry   `json:"forward"`
@@ -73,11 +50,8 @@ func (c *GraphCache) forward(ref *types.Ref) (*types.DepGraph, bool) {
 }
 
 func (c *GraphCache) setForward(ref *types.Ref, g *types.DepGraph) error {
-	return c.setForwardOf(ref.RepoUID, ref.AssetPath, ref.ObjectPath(), g)
-}
-
-func (c *GraphCache) setForwardOf(repoUID, assetPath, objectPath string, g *types.DepGraph) error {
-	closure, node := normalizeClosure(repoUID, assetPath, objectPath, g)
+	objectPath := ref.ObjectPath()
+	closure, node := normalizeClosure(ref.RepoUID, ref.AssetPath, objectPath, g)
 	b, err := json.Marshal(closure)
 	if err != nil {
 		return err
@@ -88,102 +62,39 @@ func (c *GraphCache) setForwardOf(repoUID, assetPath, objectPath string, g *type
 	return nil
 }
 
-func (c *GraphCache) dropUnreferencedClosures() {
-	used := make(map[string]bool, len(c.Forward))
-	for _, e := range c.Forward {
-		used[e.Closure] = true
-	}
-	for key := range c.Closures {
-		if !used[key] {
-			delete(c.Closures, key)
-		}
-	}
-}
-
-// GetDependencies returns the dependency closure for ref's object. It is a pure READ:
-// /!\ it will refreseh the cash if needed but won't write on disk.
-// to update and write a dep graph cache, use: CacheDependencies
+// GetDependencies returns the dependency closure of ref's object. The closure of a commit or of a named
+// tag is read from the cache of its asset, or built and kept there by the first read that does not find
+// it. The closure of a branch or of a floating tag moves: it is built each time, from the asset and the
+// kept closures of the versions it reads.
 func GetDependencies(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	ref *types.Ref,
 ) (*types.DepGraph, error) {
+	isMoving := ref.IsMutable()
+	if isMoving {
+		return buildDependencies(ctx, opctx, dbClient, ref)
+	}
 	cached, err := cachedClosures(ctx, opctx, dbClient, []*types.Ref{ref})
 	if err != nil {
 		return nil, err
 	}
 	if cached[0] != nil {
-		return cached[0], nil // HIT — index lookup + cache read, no JSON.
+		return cached[0], nil
 	}
-	// MISS build from truth IN MEMORY, do not persist
-	// (only the owning asset's Finish writes the cache, under its own lock).
-	return buildDependencies(ctx, opctx, dbClient, ref)
-}
-
-// CacheDependencies refresh/build ref's closure from the source of truth and
-// writes it into the asset's cache file
-func CacheDependencies(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	ref *types.Ref,
-) (*types.DepGraph, error) {
-	graphs, err := cacheDependencies(ctx, opctx, dbClient, ref)
+	g, err := buildDependencies(ctx, opctx, dbClient, ref)
 	if err != nil {
 		return nil, err
 	}
-	return graphs[0], nil
-}
-
-// -- OPERATION API : update the dep graph after a operation -----------------
-
-// UpdateDepGraphForCommit materializes the new commit's forward closure and refreshes the branch
-// head's: caches only.
-func UpdateDepGraphForCommit(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	commitRef, branchRef *types.Ref,
-) error {
-	_, err := cacheDependencies(ctx, opctx, dbClient, commitRef, branchRef)
-	return err
-}
-
-// UpdateDepGraphForTag materializes the new tag's forward closure: cache only.
-func UpdateDepGraphForTag(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	tagRef *types.Ref,
-) error {
-	_, err := CacheDependencies(ctx, opctx, dbClient, tagRef)
-	return err
-}
-
-// UpdateDepGraphForDependency materializes the DEPENDENT object's forward closure: cache only. It returns
-// the dependent's closure so the caller can present it.
-func UpdateDepGraphForDependency(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	dbClient *Client,
-	r UpdateDepGraphForDependencyRequest,
-) (*types.DepGraph, error) {
-	return CacheDependencies(ctx, opctx, dbClient, r.Dependent)
-}
-
-type UpdateDepGraphForDependencyRequest struct {
-	Dependent *types.Ref // the consumer (source) or the origin (product)
-	Target    *types.Ref
-	Spec      *types.Ref
-	Name      string
-	Type      types.AssetDependencyType
-	Commit    string // dependent's underlying commit id (source); "" for product
+	err = keepClosure(ctx, opctx, dbClient, ref, g)
+	if err != nil && dbClient.Logger != nil {
+		dbClient.Logger.Debug("dep graph closure not kept", "ref", ref.RelativePath(), "err", err)
+	}
+	return g, nil
 }
 
 // CheckSourceAddNoCycle checks that adding a source won't create a cycle.
-// /!\ it will refreseh the cash if needed but won't write on disk.
-// to update and write a dep graph cache, use: CacheDependencies
 func CheckSourceAddNoCycle(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -241,7 +152,7 @@ func buildDependencies(
 			}
 			childG := childGraphs[child]
 			if childG == nil {
-				if childG, err = buildDependencies(ctx, opctx, dbClient, child); err != nil {
+				if childG, err = GetDependencies(ctx, opctx, dbClient, child); err != nil {
 					return nil, err
 				}
 			}
@@ -343,57 +254,34 @@ func dependenciesForRef(
 	return nil, types.DepGraphNode{}, nil
 }
 
-// cacheDependencies builds the closures of refs, objects of one asset, and writes them in one go.
-func cacheDependencies(
+// keepClosure writes the closure of a commit or a named tag into the cache of its asset. Two processes
+// keeping closures at once may lose one: it is built again on the next read, never wrong.
+func keepClosure(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
-	refs ...*types.Ref,
-) ([]*types.DepGraph, error) {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, refs[0], false)
+	ref *types.Ref,
+	g *types.DepGraph,
+) error {
+	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	graphs := make([]*types.DepGraph, len(refs))
-	firstDeps, _, err := dependenciesForRef(asset.Data, refs[0])
+	cachePath := pathDepGraph(ref.RepoPath, asset.Data.AssetUID)
+	cache, err := readGraphCache(cachePath)
 	if err != nil {
-		return nil, err
-	}
-	for i, ref := range refs {
-		if i > 0 {
-			if deps, node, err := dependenciesForRef(asset.Data, ref); err == nil && reflect.DeepEqual(deps, firstDeps) {
-				closure, _ := normalizeClosure(refs[0].RepoUID, refs[0].AssetPath, refs[0].ObjectPath(), graphs[0])
-				graphs[i] = expandClosure(ref, closure, node)
-				continue
-			}
-		}
-		g, err := buildDependencies(ctx, opctx, dbClient, ref)
-		if err != nil {
-			return nil, err
-		}
-		graphs[i] = g
-	}
-
-	cachePath := pathDepGraph(refs[0].RepoPath, asset.Data.AssetUID)
-
-	cache, err := readGraphCache(cachePath, refs[0])
-	if err != nil {
-		return nil, err
+		return err
 	}
 	if cache == nil {
 		cache = newGraphCache()
 	}
-	for i, ref := range refs {
-		if err := cache.setForward(ref, graphs[i]); err != nil {
-			return nil, newErrDBInternal(err, "could not encode dep graph closure")
-		}
+	if err := cache.setForward(ref, g); err != nil {
+		return newErrDBInternal(err, "could not encode dep graph closure")
 	}
-	cache.dropUnreferencedClosures()
-
 	if err := fsutil.NewJSONHandlerFromPath(cachePath, cache).Write(); err != nil {
-		return nil, newErrDBInternal(err, "could not write dep graph cache")
+		return newErrDBInternal(err, "could not write dep graph cache")
 	}
-	return graphs, nil
+	return nil
 }
 
 // readGraphCache reads the cache file of owner's asset. Forward closures in the former layout (one
@@ -426,7 +314,7 @@ func cachedClosures(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cache, err := readGraphCache(path, refs[i])
+			cache, err := readGraphCache(path)
 			if err != nil {
 				errs[i] = err
 				return
@@ -445,7 +333,7 @@ func cachedClosures(
 	return out, nil
 }
 
-func readGraphCache(path string, owner *types.Ref) (*GraphCache, error) {
+func readGraphCache(path string) (*GraphCache, error) {
 	b, err := os.ReadFile(path)
 	if fsutil.IsNotExist(err) {
 		return nil, nil // not present yet = cache miss, not an error.
@@ -453,30 +341,9 @@ func readGraphCache(path string, owner *types.Ref) (*GraphCache, error) {
 	if err != nil {
 		return nil, newErrDBInternal(err, "could not read dep graph cache")
 	}
-	var file struct {
-		Closures map[string]*types.DepGraph `json:"closures"`
-		Forward  map[string]json.RawMessage `json:"forward"`
-	}
-	if err := json.Unmarshal(b, &file); err != nil {
-		return nil, newErrDBInternal(err, "could not read dep graph cache")
-	}
 	cache := newGraphCache()
-	maps.Copy(cache.Closures, file.Closures)
-	for obj, raw := range file.Forward {
-		var e forwardEntry
-		if json.Unmarshal(raw, &e) == nil && e.Closure != "" {
-			if cache.Closures[e.Closure] != nil {
-				cache.Forward[obj] = &e
-			}
-			continue
-		}
-		var former types.DepGraph
-		if json.Unmarshal(raw, &former) != nil {
-			continue
-		}
-		if err := cache.setForwardOf(owner.RepoUID, owner.AssetPath, obj, &former); err != nil {
-			return nil, newErrDBInternal(err, "could not convert dep graph cache")
-		}
+	if err := json.Unmarshal(b, cache); err != nil {
+		return nil, newErrDBInternal(err, "could not read dep graph cache")
 	}
 	return cache, nil
 }

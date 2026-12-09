@@ -242,26 +242,9 @@ func (o *operationSourcePull) Finish(
 	if len(o.Updates) == 0 {
 		return
 	}
-	var g *types.DepGraph
-	for _, u := range o.Updates {
-		ng, err := db.UpdateDepGraphForDependency(
-			ctx, opctx, dbClient,
-			db.UpdateDepGraphForDependencyRequest{
-				Dependent: o.RefConsumer,
-				Target:    u.NewTarget,
-				Spec:      u.RefSpec,
-				Name:      u.Name,
-				Type:      types.AssetDependencySource,
-				Commit:    u.NewCommit,
-			},
-		)
-		if err != nil {
-			logger.Log(ctx, slog.LevelError, "source pull: dep graph update failed", "err", err)
-			continue
-		}
-		g = ng
-	}
-	if g == nil {
+	g, err := db.GetDependencies(ctx, opctx, dbClient, o.RefConsumer)
+	if err != nil {
+		logger.Log(ctx, slog.LevelError, "source pull: dep graph read failed", "err", err)
 		return
 	}
 	if err := workspace.PresentSources(ctx, g, o.RefConsumer, p); err != nil {

@@ -276,21 +276,6 @@ func (o *operationProductAdd) Finish(
 		o.branchOp.Finish(ctx, opctx, dbClient, logger, p)
 	}
 
-	if _, err := db.UpdateDepGraphForDependency(
-		ctx,
-		opctx,
-		dbClient,
-		db.UpdateDepGraphForDependencyRequest{
-			Dependent: o.RefOrigin,
-			Target:    o.RefTarget,
-			Spec:      o.RefTarget,
-			Name:      o.ProductName,
-			Type:      types.AssetDependencyProduct,
-		},
-	); err != nil {
-		logger.Log(ctx, slog.LevelError, "product add: dep graph update failed", "err", err)
-	}
-
 	if err := workspace.PresentProduct(
 		ctx,
 		o.RefOrigin,

@@ -1,7 +1,6 @@
 package vit_test
 
 import (
-	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,43 +35,6 @@ func (r *vitEnv) dropDepGraphCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-// forwardHasProductEdge reports whether any forward dep-graph cache file carries a
-// product-typed edge (the cache files are the <uid>.json leaves, not the
-// depended_by/produced_by index dirs).
-func (r *vitEnv) forwardHasProductEdge(t *testing.T) bool {
-	t.Helper()
-	type fwdCache struct {
-		Closures map[string]struct {
-			Edges []struct {
-				Type string `json:"type"`
-			} `json:"edges"`
-		} `json:"closures"`
-	}
-	found := false
-	_ = filepath.WalkDir(r.depGraphDir(), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), fsutil.StorePrefix(types.StoreKindDepGraph)) || !strings.HasSuffix(path, ".json") {
-			return nil
-		}
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil
-		}
-		var c fwdCache
-		if json.Unmarshal(b, &c) != nil {
-			return nil
-		}
-		for _, g := range c.Closures {
-			for _, e := range g.Edges {
-				if e.Type == string(types.AssetDependencyProduct) {
-					found = true
-				}
-			}
-		}
-		return nil
-	})
-	return found
 }
 
 func TestProductAdd_createDeliversWritableSymlink(t *testing.T) {
@@ -136,9 +98,16 @@ func TestProductAdd_recordsGraphEdges(t *testing.T) {
 
 	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
 
-	// Forward: the origin's cached closure carries a product-typed edge.
-	if !env.forwardHasProductEdge(t) {
-		t.Fatal("expected a product edge in a forward dep-graph cache, found none")
+	// Forward: the origin's dependency graph carries a product-typed edge.
+	deps := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{})).Object.Dependencies
+	hasProductEdge := false
+	for _, e := range deps.Edges {
+		if e.Type == types.AssetDependencyProduct && e.Provider.AssetPath == "render/beauty" {
+			hasProductEdge = true
+		}
+	}
+	if !hasProductEdge {
+		t.Fatalf("expected a product edge in the origin's graph: %+v", deps.Edges)
 	}
 
 	// Reverse: the target is produced by the origin.

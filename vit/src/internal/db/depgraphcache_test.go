@@ -1,9 +1,6 @@
 package db
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -70,44 +67,4 @@ func TestObjectsWithTheSameDependenciesShareOneClosure(t *testing.T) {
 	sameGraph(t, got, ga)
 	got, _ = c.forward(b)
 	sameGraph(t, got, gb)
-}
-
-func TestUnreferencedClosuresAreDropped(t *testing.T) {
-	head := types.NewRefBranch(testRepo(), "sh010/anim", "base")
-	c := newGraphCache()
-	_ = c.setForward(head, closureOf(head, types.NewRefCommit(testRepo(), "sh010/layout", "aaaa")))
-	_ = c.setForward(head, closureOf(head, types.NewRefCommit(testRepo(), "sh010/layout", "bbbb")))
-	c.dropUnreferencedClosures()
-	if len(c.Closures) != 1 {
-		t.Fatalf("closures = %d, want 1", len(c.Closures))
-	}
-}
-
-func TestAFormerLayoutCacheIsConverted(t *testing.T) {
-	root := types.NewRefCommit(testRepo(), "sh010/layout", "aaaa")
-	former := closureOf(root, types.NewRefTag(testRepo(), "lib/c01/surf", "approved", "001", "site"))
-	b, err := json.Marshal(map[string]any{
-		"forward": map[string]*types.DepGraph{root.ObjectPath(): former},
-		"reverse": map[string]*types.DepGraph{root.ObjectPath(): types.NewDepGraph()},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "cache.json")
-	if err := os.WriteFile(path, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	c, err := readGraphCache(path, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, ok := c.forward(root)
-	if !ok {
-		t.Fatal("former closure lost")
-	}
-	sameGraph(t, got, former)
-	if len(c.Closures) != 1 {
-		t.Fatalf("closures %d", len(c.Closures))
-	}
 }

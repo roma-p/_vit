@@ -429,18 +429,6 @@ func (o *operationBranch) finishBranch(
 
 	for _, pt := range o.productTargets {
 		targetBranch := types.NewRefBranch(pt.targetRef.RepoRef(), pt.targetRef.AssetPath, name)
-		if _, err := db.UpdateDepGraphForDependency(
-			ctx, opctx, dbClient,
-			db.UpdateDepGraphForDependencyRequest{
-				Dependent: outputRef,
-				Target:    targetBranch,
-				Spec:      targetBranch,
-				Name:      pt.name,
-				Type:      types.AssetDependencyProduct,
-			},
-		); err != nil {
-			logger.Log(ctx, slog.LevelError, "branch: product dep graph update failed", "branch", name, "err", err)
-		}
 		if err := workspace.PresentProduct(
 			ctx, outputRef, pt.name, targetBranch, p,
 		); err != nil {

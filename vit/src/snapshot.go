@@ -298,16 +298,14 @@ func (o *operationCommit) Finish(
 	o.CommitPath = origin.workspace
 }
 
-func (o *operationCommit) updateDepGraph(
+// dependencyGraph returns the new commit and its dependency graph, kept in the cache by this first read.
+func (o *operationCommit) dependencyGraph(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 	logger *slog.Logger,
 ) (*types.Ref, *types.DepGraph) {
 	commitRef := types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID)
-	if err := db.UpdateDepGraphForCommit(ctx, opctx, dbClient, commitRef, o.Ref); err != nil {
-		logger.Log(ctx, slog.LevelError, "commit: dep graph update failed", "err", err)
-	}
 	g, err := db.GetDependencies(ctx, opctx, dbClient, commitRef)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "commit: dep graph read failed", "err", err)

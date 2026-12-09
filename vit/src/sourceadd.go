@@ -218,21 +218,9 @@ func (o *operationSourceAdd) Finish(
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
-	g, err := db.UpdateDepGraphForDependency(
-		ctx,
-		opctx,
-		dbClient,
-		db.UpdateDepGraphForDependencyRequest{
-			Dependent: o.RefWithNewDep,
-			Target:    o.RefDepResolved,
-			Spec:      o.RefDepSpec,
-			Name:      o.NewDepedencyName,
-			Type:      types.AssetDependencySource,
-			Commit:    o.DepCommitID,
-		},
-	)
+	g, err := db.GetDependencies(ctx, opctx, dbClient, o.RefWithNewDep)
 	if err != nil {
-		logger.Log(ctx, slog.LevelError, "source add: dep graph update failed", "err", err)
+		logger.Log(ctx, slog.LevelError, "source add: dep graph read failed", "err", err)
 		return
 	}
 
