@@ -111,7 +111,8 @@ the scene would not read what was snapshotted with it.
   - `PathTaken`, `AssetObjectAlreadyExists`, `DependencyAlreadyExists`: it exists already.
   - `NestedRepo`: `vit init` inside an existing repository.
   - `NoChangeToCommit`: no file and no dependency changed since the last snapshot; nothing to retry.
-  - `BranchDirty`: files of the branch changed; snapshot it before branching from it.
+  - `BranchDirty`: files of the branch changed (`extra`: `changed_files`, and the first ten as `files`);
+    snapshot it before branching from it.
   - `CircularDependency`: the source would make an asset depend on itself.
   - `ProductTargetNotFound`: `product add` needs `--create` to make the target.
   - `TransactionConflict`: another operation is working on the same object; retry a little later.

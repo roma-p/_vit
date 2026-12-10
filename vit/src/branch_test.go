@@ -1,6 +1,8 @@
 package vit_test
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,6 +28,14 @@ func TestBranch_fromDirtyBranch_fails(t *testing.T) {
 
 	_, err := env.Branch(ctx, env.branchRef("chars/hero"), types.BranchRequest{Names: []string{"wip"}})
 	assertErrCode(t, err, types.ErrBranchDirty)
+	var vitErr *types.VitError
+	if !errors.As(err, &vitErr) || !strings.Contains(strings.Join(vitErr.Message, " "), "edited hero.txt") {
+		t.Fatalf("the error does not name the changed file: %v", err)
+	}
+	extra := fmt.Sprint(vitErr.Extra)
+	if !strings.Contains(extra, "changed_files 1") || !strings.Contains(extra, "[edited hero.txt]") {
+		t.Fatalf("extra %v: want the count and the file", vitErr.Extra)
+	}
 }
 
 func TestBranch_afterSnapshotSucceeds(t *testing.T) {

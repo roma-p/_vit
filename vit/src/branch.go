@@ -3,6 +3,7 @@ package vit
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -193,11 +194,7 @@ func (o *operationBranch) Validate(
 			return cErr
 		}
 		if r.ChangeRecord.HasFileChange() {
-			return types.NewVitError(
-				types.ErrBranchDirty,
-				[]string{"branch '" + o.InputRef.BranchName + "' has uncommitted changes — snapshot it first, then branch"},
-				[]any{"branch", o.InputRef.RelativePath()},
-			)
+			return newErrBranchDirty(o.InputRef, r.ChangeRecord.Files)
 		}
 		bc, bErr := db.GetBranchCommit(asset.Data, o.InputRef.BranchName)
 		if bErr != nil {
@@ -475,3 +472,25 @@ func (o *operationBranch) productAssets() map[string]*types.Ref {
 	}
 	return products
 }
+
+// newErrBranchDirty refuses a branch whose files changed since its last snapshot, naming the first of
+// them.
+func newErrBranchDirty(ref *types.Ref, files []types.FileChange) error {
+	shown := make([]string, 0, min(len(files), branchDirtyFilesShown))
+	for _, f := range files[:min(len(files), branchDirtyFilesShown)] {
+		shown = append(shown, string(f.Type)+" "+f.Path)
+	}
+	more := ""
+	if len(files) > len(shown) {
+		more = fmt.Sprintf(", and %d more", len(files)-len(shown))
+	}
+	return types.NewVitError(
+		types.ErrBranchDirty,
+		[]string{fmt.Sprintf("branch '%s' has %d changed file(s): %s%s — snapshot it first, then branch",
+			ref.BranchName, len(files), strings.Join(shown, ", "), more)},
+		[]any{"branch", ref.RelativePath(), "changed_files", len(files), "files", shown},
+	)
+}
+
+// branchDirtyFilesShown is how many changed files a BranchDirty error names.
+const branchDirtyFilesShown = 10
