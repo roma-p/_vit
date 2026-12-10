@@ -23,6 +23,17 @@ func probeServerTimeDefault(dir string) (time.Time, error) {
 	return info.ModTime(), nil
 }
 
+// ServerNow measures the clock of the server holding dir now, with a probe and without the offset kept:
+// no file this process wrote there before can be later. It stamps a baseline that files just written
+// must not pass; an estimate from the offset may lag by the latency of the read that measured it.
+func ServerNow(dir string) time.Time {
+	server, err := probeServerTime(dir)
+	if err != nil {
+		return NowAt(dir)
+	}
+	return server
+}
+
 // NowAt returns the clock of the server holding dir: probed once per process and filesystem (per
 // directory where the filesystem cannot be told), then the local clock plus that offset.
 func NowAt(dir string) time.Time {

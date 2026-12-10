@@ -892,3 +892,27 @@ func TestACancelWhileRecordingTheIntentsChangesNothing(t *testing.T) {
 		t.Fatalf("history: %+v", entries)
 	}
 }
+
+// The server clock is read right after the first transaction file is written: a scan that waits does not
+// make it look behind, and the time an operation takes after it (a baseline, a stale check) is not early.
+func TestTheServerClockIsNotBehindAfterASlowScan(t *testing.T) {
+	repo := t.TempDir()
+	scanFn = func(tids []TransactionID, token string) error {
+		time.Sleep(300 * time.Millisecond)
+		return scanForConflicts(tids, token)
+	}
+	t.Cleanup(func() { scanFn = scanForConflicts })
+	tid := newTransactionID(TransactionCommit, types.NewRefEmpty(repo, "shot/anim"))
+
+	tx, err := beginTransaction(context.Background(), []TransactionID{tid}, transactionPayload{Command: "test", User: "u", Modified: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.close()
+	tx.serverNow()
+
+	behind := time.Since(fsutil.NowAt(fsutil.PathOS(repo, ".vit")))
+	if behind > 150*time.Millisecond {
+		t.Fatalf("the server clock looks %v behind after a 300 ms scan", behind)
+	}
+}

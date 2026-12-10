@@ -27,7 +27,7 @@ func beginTransaction(ctx context.Context, tids []TransactionID, payload transac
 
 	// No lock: on a conflict, back off; when the other one turns out to have backed off too (a start
 	// racing ours), try again.
-	files, err := tryTransaction(ctx, tids, token, &payload)
+	files, started, err := tryTransaction(ctx, tids, token, &payload)
 	if err != nil {
 		return nil, err
 	}
@@ -36,10 +36,11 @@ func beginTransaction(ctx context.Context, tids []TransactionID, payload transac
 	done := make(chan struct{})
 	go touchFilesLoop(txCtx, files, done, cancel)
 	return &activeTransaction{
-		ctx:    txCtx,
-		cancel: cancel,
-		files:  files,
-		stop:   func() { close(done) },
+		ctx:     txCtx,
+		cancel:  cancel,
+		files:   files,
+		started: started,
+		stop:    func() { close(done) },
 	}, nil
 }
 
@@ -47,13 +48,15 @@ type activeTransaction struct {
 	ctx    context.Context // cancelled with ErrTransactionLost when another process took the transaction over
 	cancel context.CancelCauseFunc
 	files  []string
-	stop   func()
-	closed bool
+	// started is the time the server gave our first transaction file, read right after writing it.
+	started time.Time
+	stop    func()
+	closed  bool
 }
 
 // serverNow is the time the server gave our first transaction file when we wrote it.
 func (t *activeTransaction) serverNow() time.Time {
-	return serverNow(t.files[0])
+	return t.started
 }
 
 func (t *activeTransaction) ensureStillValid() error {
@@ -126,51 +129,59 @@ var scanFn = scanForConflicts
 // tryTransaction writes the transaction files of tids, then looks for conflicting transactions. On a
 // conflict it removes its files and tries again a little later, while the conflicting transaction may
 // itself be backing off from a start racing ours. It returns the files once written without conflict.
-func tryTransaction(ctx context.Context, tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
+func tryTransaction(ctx context.Context, tids []TransactionID, token string, payload *transactionPayload) ([]string, time.Time, error) {
 	for attempt := 1; ; attempt++ {
-		files, err := writeTransactionFiles(tids, token, payload)
+		files, started, err := writeTransactionFiles(tids, token, payload)
 		if err == nil {
 			err = scanFn(tids, token)
 		}
 		if err == nil {
-			return files, nil
+			return files, started, nil
 		}
 		for _, f := range files {
 			_ = os.Remove(f)
 		}
 		if !isVitError(err, types.ErrTransactionConflict) || attempt == maxStartAttempts {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		wait := minStartBackoff + rand.N(maxStartBackoff-minStartBackoff)
 		select {
 		case <-ctx.Done():
-			return nil, err
+			return nil, time.Time{}, err
 		case <-time.After(wait):
 		}
 		if still := scanFn(tids, token); still != nil {
-			return nil, still
+			return nil, time.Time{}, still
 		}
 	}
 }
 
-// writeTransactionFiles writes one transaction file per tid, in the directory of its shard.
-func writeTransactionFiles(tids []TransactionID, token string, payload *transactionPayload) ([]string, error) {
+// writeTransactionFiles writes one transaction file per tid, in the directory of its shard, and returns
+// the time the server gave the first one, read right after writing it: it dates the operation and keeps
+// the offset of the server clock for this process. Read later, after the scan and its waits, it would
+// make the server clock look behind by as long.
+func writeTransactionFiles(tids []TransactionID, token string, payload *transactionPayload) ([]string, time.Time, error) {
 	var files []string
+	var started time.Time
 	for _, tid := range tids {
 		f := fsutil.PathOS(shardDir(tid.Ref.RepoPath, types.TransactionShardPrefix(tid.Ref.AssetPath)), tid.fileName(token))
 		p := *payload
 		p.AssetPath, p.Operation = tid.Ref.AssetPath, tid.Operation
 		if err := writeTransactionFile(f, &p); err != nil {
-			return files, err
+			return files, started, err
+		}
+		isFirst := len(files) == 0
+		if isFirst {
+			started = serverTimeOfWritten(f)
 		}
 		files = append(files, f)
 	}
-	return files, nil
+	return files, started, nil
 }
 
-// serverNow is the time the server gave a transaction file when we wrote it.
-func serverNow(tidFile string) time.Time {
-	info, err := os.Stat(tidFile)
+// serverTimeOfWritten is the time the server gave a file just written.
+func serverTimeOfWritten(path string) time.Time {
+	info, err := os.Stat(path)
 	if err != nil {
 		return time.Now()
 	}

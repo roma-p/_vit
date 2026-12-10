@@ -330,9 +330,10 @@ func (o *operationBranch) DBUpdate(
 		content = o.emptyContentHash
 	}
 
+	baseline := fsutil.ServerNow(fsutil.PathOS(o.InputRef.RepoPath, ".vit"))
 	for _, name := range o.BranchNames {
 		if err := db.AddBranch(
-			asset.Data, o.targetCommit, name, opctx.User, content, fsutil.NowAt(fsutil.PathOS(o.InputRef.RepoPath, ".vit")),
+			asset.Data, o.targetCommit, name, opctx.User, content, baseline,
 		); err != nil {
 			return err
 		}

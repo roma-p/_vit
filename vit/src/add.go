@@ -212,7 +212,7 @@ func (o *operationAdd) DBUpdate(
 	opctx *opcontext.OperationContext,
 	dbClient *db.Client,
 ) error {
-	o.baselineTimeStamp = fsutil.NowAt(fsutil.PathOS(o.RepoRef.Path, ".vit"))
+	o.baselineTimeStamp = fsutil.ServerNow(fsutil.PathOS(o.RepoRef.Path, ".vit"))
 
 	asset, node, err := dbClient.AddAssetToTree(
 		ctx,

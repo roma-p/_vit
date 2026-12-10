@@ -185,3 +185,31 @@ func TestNowAtFollowsTheServerClockSeenOnAWrite(t *testing.T) {
 		t.Fatalf("NowAt is %s from the local clock, want ~-1h", skew)
 	}
 }
+
+// A baseline from ServerNow is never before a file just written, whatever offset the process kept: one
+// estimated from an offset measured late would be.
+func TestServerNowIsNotBeforeAFileJustWritten(t *testing.T) {
+	dir := t.TempDir()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := any(dir)
+	if dev, ok := deviceOf(info); ok {
+		key = dev
+	}
+	serverOffsets.Store(key, -time.Second)
+	t.Cleanup(func() { serverOffsets.Delete(key) })
+	file := filepath.Join(dir, "written")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if baseline := ServerNow(dir); baseline.Before(written.ModTime()) {
+		t.Fatalf("baseline %v is before the file written at %v", baseline, written.ModTime())
+	}
+}
