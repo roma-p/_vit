@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"vit/internal/cache"
 
 	"vit/internal/opcontext"
 	"vit/internal/types"
@@ -30,7 +31,7 @@ func (c *Client) Query(
 	if err != nil {
 		return nil, err
 	}
-	tree, err := c.GetTreeIndex(ctx, opctx, repoPath)
+	tree, err := opctx.TreeIndex(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +40,7 @@ func (c *Client) Query(
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func evaluateQuery(req types.QueryRequest, under string, shards map[string]*attrShard, tree *TreeIndex) *types.QueryResult {
+func evaluateQuery(req types.QueryRequest, under string, shards map[string]*attrShard, tree *cache.TreeIndex) *types.QueryResult {
 	uids := matchingUIDs(req, under, shards, tree)
 	if req.Set {
 		out := &types.QueryResult{Sets: make(map[string][]string, len(req.Fetch))}
@@ -55,7 +56,7 @@ func evaluateQuery(req types.QueryRequest, under string, shards map[string]*attr
 	return &types.QueryResult{Rows: rows}
 }
 
-func matchingUIDs(req types.QueryRequest, under string, shards map[string]*attrShard, tree *TreeIndex) []string {
+func matchingUIDs(req types.QueryRequest, under string, shards map[string]*attrShard, tree *cache.TreeIndex) []string {
 	var sets [][]string
 	for k, v := range req.Eq {
 		sets = append(sets, shards[k].Values[v])
@@ -89,7 +90,7 @@ func matchingUIDs(req types.QueryRequest, under string, shards map[string]*attrS
 	return out
 }
 
-func fetchRows(req types.QueryRequest, shards map[string]*attrShard, tree *TreeIndex, uids []string) []types.QueryRow {
+func fetchRows(req types.QueryRequest, shards map[string]*attrShard, tree *cache.TreeIndex, uids []string) []types.QueryRow {
 	values := make(map[string]map[string]string, len(req.Fetch))
 	for _, k := range req.Fetch {
 		values[k] = shards[k].valueByUID()

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"vit/internal/cache"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -52,7 +53,7 @@ func (c *Client) GetJSONAssetFromRef(
 func (c *Client) assetUIDFromIndex(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	idx *TreeIndex,
+	idx *cache.TreeIndex,
 	ref *types.Ref,
 ) (string, error) {
 	if e, ok := idx.PathToID[ref.AssetPath]; ok && e.Type == types.TreeNodeTypeAsset && e.AssetUID != "" {
@@ -129,7 +130,7 @@ func (c *Client) IsAssetPathAvailable(
 	treePath string,
 ) (string, error) {
 	treePath = fsutil.PathInternal(treePath)
-	treeIndex, err := c.GetTreeIndex(ctx, opctx, repoPath)
+	treeIndex, err := opctx.TreeIndex(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +163,7 @@ func (c *Client) createAssetTreeNode(
 	repoRef *types.RepoRef,
 	treePath, fromPath, assetID string,
 ) (*JSONTreeNode, error) {
-	treeIndex, err := c.GetTreeIndex(ctx, opctx, repoRef.Path)
+	treeIndex, err := opctx.TreeIndex(ctx, repoRef.Path)
 	if err != nil {
 		return nil, err
 	}

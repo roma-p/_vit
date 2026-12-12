@@ -296,7 +296,7 @@ func cachedClosures(
 ) ([]*types.DepGraph, error) {
 	paths := make([]string, len(refs))
 	for i, ref := range refs {
-		idx, err := dbClient.GetTreeIndex(ctx, opctx, ref.RepoPath)
+		idx, err := opctx.TreeIndex(ctx, ref.RepoPath)
 		if err != nil {
 			return nil, err
 		}

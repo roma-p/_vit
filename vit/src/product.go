@@ -298,7 +298,7 @@ func productTargetState(
 	dbClient *db.Client,
 	ref *types.Ref,
 ) (assetExists, branchExists bool, err error) {
-	idx, err := dbClient.GetTreeIndex(ctx, opctx, ref.RepoPath)
+	idx, err := opctx.TreeIndex(ctx, ref.RepoPath)
 	if err != nil {
 		return false, false, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"vit/internal/cache"
 
 	"vit/internal/blob"
 	"vit/internal/db"
@@ -37,7 +38,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 			return err
 		}
 
-		idx, err := dbClient.GetTreeIndex(ctx, opctx, opctx.RepoPath())
+		idx, err := opctx.TreeIndex(ctx, opctx.RepoPath())
 		if err != nil {
 			return err
 		}
@@ -68,7 +69,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func lsDir(idx *db.TreeIndex, dirPath string) *types.LsResult {
+func lsDir(idx *cache.TreeIndex, dirPath string) *types.LsResult {
 	var children []types.LsChild
 	for p, entry := range idx.PathToID {
 		if p == "" || p == "." {

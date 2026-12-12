@@ -42,7 +42,7 @@ func (c *Client) FuzzyCandidates(ctx context.Context, path, query, selected stri
 			return nil
 		}
 
-		idx, err := dbClient.GetTreeIndex(ctx, opctx, opctx.RepoPath())
+		idx, err := opctx.TreeIndex(ctx, opctx.RepoPath())
 		if err != nil {
 			return err
 		}

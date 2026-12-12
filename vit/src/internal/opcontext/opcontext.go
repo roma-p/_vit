@@ -27,6 +27,8 @@ type OperationContext struct {
 
 	repos            *cache.Repos
 	configsRefreshed bool
+
+	treeIndexes map[string]*cache.TreeIndex
 }
 
 func NewOperationContext(ctx context.Context, repos *cache.Repos, fullAssetPath string) (*OperationContext, string, error) {
@@ -34,6 +36,7 @@ func NewOperationContext(ctx context.Context, repos *cache.Repos, fullAssetPath 
 		RefConfigs:      make(map[string]config.RepoConfig),
 		RefConfigsIndex: make(map[string]string),
 		repos:           repos,
+		treeIndexes:     make(map[string]*cache.TreeIndex),
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -93,6 +96,26 @@ func (o *OperationContext) FillRepoPath(ref *types.Ref) {
 	if hasNoRepoPath {
 		ref.RepoPath = o.RepoRefFor(ref.RepoUID).Path
 	}
+}
+
+// TreeIndex returns the tree index of a repo for this operation: read at its first use, then the same
+// until DropTreeIndexes.
+func (o *OperationContext) TreeIndex(ctx context.Context, repoPath string) (*cache.TreeIndex, error) {
+	treeIndex, isRead := o.treeIndexes[repoPath]
+	if isRead {
+		return treeIndex, nil
+	}
+	treeIndex, err := cache.GetTreeIndex(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	o.treeIndexes[repoPath] = treeIndex
+	return treeIndex, nil
+}
+
+// DropTreeIndexes forgets the tree indexes read: the next use reads them again, up to date.
+func (o *OperationContext) DropTreeIndexes() {
+	o.treeIndexes = make(map[string]*cache.TreeIndex)
 }
 
 // RepoRefFor returns the repo of uid. A uid no loaded config knows makes the loaded configs be checked

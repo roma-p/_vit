@@ -1,4 +1,4 @@
-package db
+package cache
 
 import (
 	"context"
@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"vit/internal/fsutil"
 	"vit/internal/history"
-	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
@@ -58,10 +58,8 @@ func TestTreeIndexInTheOldFormatIsRebuilt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
-	t.Cleanup(opctx.Close)
 
-	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	idx, err := GetTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +95,7 @@ func TestTreeScanSurvivesLocksComingAndGoing(t *testing.T) {
 	defer func() { close(stop); <-done }()
 
 	for range 2000 {
-		paths, err := scanAllTreeNodeFiles(repo)
+		paths, err := ScanTreeNodeFiles(repo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,13 +117,13 @@ func TestTreeIndexFollowsNodesCreatedWhileItIsRead(t *testing.T) {
 		defer close(writerDone)
 		for i := range n {
 			id := fmt.Sprintf("u%03dabcdef", i)
-			intent := attrIntent(id)
+			intent := types.HistoryEntry{UID: fsutil.GenerateUID(8), NodeID: id, Changes: []types.StoreChange{{Kind: types.StoreKindTreeNode, ID: id}}}
 			if err := history.Record(context.Background(), repo, "", intent); err != nil {
 				t.Error(err)
 				return
 			}
 			data, _ := json.Marshal(types.TreeNode{ID: id, Name: id, Type: types.TreeNodeTypeAsset})
-			path := treeNodeJSONPath(repo, id)
+			path := fsutil.StorePath(repo, types.StoreKindTreeNode, id, ".json")
 			if err := os.MkdirAll(fsutil.DirOS(path), 0o755); err != nil {
 				t.Error(err)
 				return
@@ -141,9 +139,7 @@ func TestTreeIndexFollowsNodesCreatedWhileItIsRead(t *testing.T) {
 		}
 	}()
 	readIndex := func() *TreeIndex {
-		opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
-		defer opctx.Close()
-		idx, err := getTreeIndex(context.Background(), opctx, repo)
+		idx, err := GetTreeIndex(context.Background(), repo)
 		if err != nil {
 			t.Error(err)
 		}
@@ -178,10 +174,8 @@ func TestAnInitialisedTreeIndexIsNotRebuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
-	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
-	t.Cleanup(opctx.Close)
 
-	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	idx, err := GetTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,15 +188,13 @@ func TestAnInitialisedTreeIndexIsNotRebuilt(t *testing.T) {
 func TestATreeIndexRebuildKeepsTheHistoryHead(t *testing.T) {
 	repo := t.TempDir()
 	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
-	recordAttr(t, repo, "u1abcdef")
+	recordNodeChange(t, repo, "u1abcdef")
 	head, err := history.Head(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
-	t.Cleanup(opctx.Close)
 
-	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	idx, err := GetTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,14 +212,12 @@ func TestATreeIndexRebuildKeepsTheHistoryHead(t *testing.T) {
 func treeNodeUnder(t *testing.T, repo, id, name, parent string, typ types.TreeNodeType) {
 	t.Helper()
 	writeNodeData(t, repo, &types.TreeNode{ID: id, Name: name, ParentID: parent, Type: typ})
-	recordAttr(t, repo, id)
+	recordNodeChange(t, repo, id)
 }
 
 func refreshedTreeIndex(t *testing.T, repo string) *TreeIndex {
 	t.Helper()
-	opctx := &opcontext.OperationContext{JSONPool: fsutil.NewJSONHandlerPool()}
-	defer opctx.Close()
-	idx, err := getTreeIndex(context.Background(), opctx, repo)
+	idx, err := GetTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,10 +280,10 @@ func TestTreeIndexForgetsARemovedNodeAndEverythingUnderIt(t *testing.T) {
 	treeNodeUnder(t, repo, "animaaaa", "anim", "sh10aaaa", types.TreeNodeTypeAsset)
 	refreshedTreeIndex(t, repo)
 
-	if err := os.Remove(treeNodeJSONPath(repo, "sh10aaaa")); err != nil {
+	if err := os.Remove(fsutil.StorePath(repo, types.StoreKindTreeNode, "sh10aaaa", ".json")); err != nil {
 		t.Fatal(err)
 	}
-	recordAttr(t, repo, "sh10aaaa")
+	recordNodeChange(t, repo, "sh10aaaa")
 
 	idx := refreshedTreeIndex(t, repo)
 	if got := indexedPaths(idx); !maps.Equal(got, map[string]string{"seqaaaaa": "seq"}) || len(idx.PathToID) != 1 {
@@ -317,5 +307,43 @@ func TestTreeIndexUnchangedIsNotWrittenAgain(t *testing.T) {
 	after, _ := os.Stat(pathTreeIndex(repo))
 	if !os.SameFile(before, after) {
 		t.Fatal("a refresh changing no row wrote the index again")
+	}
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
+
+func writeNode(t *testing.T, repo, id string, typ types.TreeNodeType, attrs map[string]string) *types.TreeNode {
+	t.Helper()
+	n := &types.TreeNode{ID: id, Name: id, Type: typ}
+	for k, v := range attrs {
+		n.SetAttr(k, v, "alice", time.Now())
+	}
+	writeNodeData(t, repo, n)
+	return n
+}
+
+func writeNodeData(t *testing.T, repo string, n *types.TreeNode) {
+	t.Helper()
+	b, err := json.Marshal(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fsutil.StorePath(repo, types.StoreKindTreeNode, n.ID, ".json")
+	if err := os.MkdirAll(fsutil.DirOS(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordNodeChange records the intent of a change of node uid, followed by its done outcome.
+func recordNodeChange(t *testing.T, repo, uid string) {
+	t.Helper()
+	e := types.HistoryEntry{UID: fsutil.GenerateUID(8), NodeID: uid, Changes: []types.StoreChange{{Kind: types.StoreKindTreeNode, ID: uid}}}
+	for _, entry := range []types.HistoryEntry{e, {Done: e.UID}} {
+		if err := history.Record(context.Background(), repo, "", entry); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

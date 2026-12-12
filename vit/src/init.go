@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"vit/internal/cache"
 
 	"vit/internal/config"
 	"vit/internal/db"
@@ -62,7 +63,7 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 	if err := config.InitRepoConfig(path, ""); err != nil {
 		return nil, err
 	}
-	if err := db.InitTreeIndex(path); err != nil {
+	if err := cache.InitTreeIndex(path); err != nil {
 		return nil, err
 	}
 	if err := db.InitAttrIndex(path); err != nil {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"vit/internal/cache"
 
 	"vit/internal/fsutil"
 	"vit/internal/history"
@@ -54,7 +55,7 @@ func InitAttrIndex(repoPath string) error {
 func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrShard, error) {
 	if i.build == nil {
 		build, err := readAttrIndexBuild(i.repoPath)
-		if errors.Is(err, errCacheToRebuild) {
+		if errors.Is(err, cache.ErrToRebuild) {
 			build, err = buildAttrIndex(ctx, i.repoPath)
 		}
 		if err != nil {
@@ -69,7 +70,7 @@ func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrSha
 			built := slices.Contains(i.build.Keys, k)
 			var err error
 			s, err = readAttrShard(i.repoPath, k, readTries(built))
-			isUnreadable := errors.Is(err, errCacheToRebuild)
+			isUnreadable := errors.Is(err, cache.ErrToRebuild)
 			if isUnreadable {
 				return i.rebuild(ctx, keys)
 			}
@@ -101,7 +102,7 @@ func (i *AttrIndex) get(ctx context.Context, keys []string) (map[string]*attrSha
 // -- FILE LOCAL -------------------------------------------------------------
 
 func (i *AttrIndex) rebuild(ctx context.Context, keys []string) (map[string]*attrShard, error) {
-	if err := forgetCacheFile(pathAttrIndexBuild(i.repoPath)); err != nil {
+	if err := cache.ForgetFile(pathAttrIndexBuild(i.repoPath)); err != nil {
 		return nil, err
 	}
 	build, err := buildAttrIndex(ctx, i.repoPath)
@@ -132,7 +133,7 @@ func (i *AttrIndex) rebuild(ctx context.Context, keys []string) (map[string]*att
 func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error {
 	// 1. the tree nodes intents changed since the oldest cursor, read again: each is updated for every
 	//    asked key; a node gone has no value anymore.
-	changed, err := changedTreeNodes(context.Background(), i.repoPath, oldestCursor(shards))
+	changed, err := cache.ChangedTreeNodes(context.Background(), i.repoPath, oldestCursor(shards))
 	if err != nil {
 		return err
 	}
@@ -175,7 +176,7 @@ func (i *AttrIndex) refreshShardsFromHistory(shards map[string]*attrShard) error
 			continue
 		}
 		s.Cursor = next
-		if cacheMustBeWritten(changedKeys[k], changed.Read) {
+		if cache.MustBeWritten(changedKeys[k], changed.Read) {
 			storeAttrShard(i.repoPath, k, s)
 		}
 	}
@@ -237,7 +238,7 @@ func storeAttrShard(repoPath, key string, s *attrShard) {
 
 // buildAttrIndex rebuilds every shard of the index from the tree nodes, and the build record.
 func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, error) {
-	return rebuildCache(ctx, repoPath, pathAttrIndexRebuild(repoPath),
+	return cache.Rebuild(ctx, repoPath, pathAttrIndexRebuild(repoPath),
 		func() (*attrIndexBuild, error) { return readAttrIndexBuild(repoPath) },
 		func(head history.Cursor) (*attrIndexBuild, error) { return scanAttrIndex(ctx, repoPath, head) },
 	)
@@ -246,11 +247,11 @@ func buildAttrIndex(ctx context.Context, repoPath string) (*attrIndexBuild, erro
 // scanAttrIndex writes every shard of the index from the tree nodes of the store, up to date with
 // cursor, then the build record.
 func scanAttrIndex(ctx context.Context, repoPath string, cursor history.Cursor) (*attrIndexBuild, error) {
-	nodePaths, err := scanAllTreeNodeFiles(repoPath)
+	nodePaths, err := cache.ScanTreeNodeFiles(repoPath)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := readTreeNodes(ctx, nodePaths)
+	nodes, err := cache.ReadTreeNodes(ctx, nodePaths)
 	if err != nil {
 		return nil, err
 	}
@@ -303,10 +304,10 @@ func removeStaleAttrShards(repoPath string, keep map[string]*attrShard) error {
 }
 
 // readAttrShard reads the shard of key, confirming a missing file by tries reads: a shard missing is
-// nil, one unreadable or of another format errCacheToRebuild.
+// nil, one unreadable or of another format cache.ErrToRebuild.
 func readAttrShard(repoPath, key string, tries int) (*attrShard, error) {
-	file, err := readCacheFile[[][]string](pathAttrShard(repoPath, key), attrIndexFormat, tries)
-	if errors.Is(err, errCacheMissing) {
+	file, err := cache.ReadFile[[][]string](pathAttrShard(repoPath, key), attrIndexFormat, tries)
+	if errors.Is(err, cache.ErrMissing) {
 		return nil, nil
 	}
 	if err != nil {
@@ -327,7 +328,7 @@ func writeAttrShard(repoPath, key string, s *attrShard) error {
 	for _, v := range slices.Sorted(maps.Keys(s.Values)) {
 		rows = append(rows, append([]string{v}, s.Values[v]...))
 	}
-	return writeCacheFile(pathAttrShard(repoPath, key), &cacheFile[[][]string]{
+	return cache.WriteFile(pathAttrShard(repoPath, key), &cache.File[[][]string]{
 		Format: attrIndexFormat,
 		Cursor: s.Cursor,
 		Data:   rows,
@@ -335,9 +336,9 @@ func writeAttrShard(repoPath, key string, s *attrShard) error {
 }
 
 // readAttrIndexBuild reads what the last full build left: missing, unreadable or of another format is
-// errCacheToRebuild.
+// cache.ErrToRebuild.
 func readAttrIndexBuild(repoPath string) (*attrIndexBuild, error) {
-	file, err := readCacheFile[[]string](pathAttrIndexBuild(repoPath), attrIndexFormat, 1)
+	file, err := cache.ReadFile[[]string](pathAttrIndexBuild(repoPath), attrIndexFormat, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +346,7 @@ func readAttrIndexBuild(repoPath string) (*attrIndexBuild, error) {
 }
 
 func writeAttrIndexBuild(repoPath string, build *attrIndexBuild) error {
-	return writeCacheFile(pathAttrIndexBuild(repoPath), &cacheFile[[]string]{
+	return cache.WriteFile(pathAttrIndexBuild(repoPath), &cache.File[[]string]{
 		Format: attrIndexFormat,
 		Cursor: build.Cursor,
 		Data:   build.Keys,

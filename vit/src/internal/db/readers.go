@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"vit/internal/cache"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -195,7 +196,7 @@ func readerAssetsInRepo(
 	if err != nil {
 		return nil, newErrDBInternal(err, "could not read the readers in "+repo.Path)
 	}
-	treeIndex, err := dbClient.GetTreeIndex(ctx, opctx, repo.Path)
+	treeIndex, err := opctx.TreeIndex(ctx, repo.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +215,7 @@ func readerAssetsInRepo(
 }
 
 // assetPathsOf finds the path of each asset in the tree index of its repo.
-func assetPathsOf(treeIndex *TreeIndex, assets map[string]*types.Asset) map[string]string {
+func assetPathsOf(treeIndex *cache.TreeIndex, assets map[string]*types.Asset) map[string]string {
 	paths := make(map[string]string, len(assets))
 	for _, entry := range treeIndex.IDToPath {
 		_, isWanted := assets[entry.AssetUID]

@@ -100,9 +100,7 @@ func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *ph
 	phases.mark("start")
 	r.Timestamp, r.Opctx.TimeStamp = now, now
 	r.Opctx.JSONPool.DropReadCache()
-	if r.DBClient != nil {
-		r.DBClient.DropTreeCache()
-	}
+	r.Opctx.DropTreeIndexes()
 
 	if err := r.Operation.Validate(ctx, r.Opctx, r.DBClient); err != nil {
 		return err

@@ -1,17 +1,15 @@
-package db
+package cache
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
 	"vit/internal/fsutil"
 	"vit/internal/history"
-	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
@@ -43,16 +41,15 @@ func (t *TreeIndex) AddPath(path, uid string, treeNodeType types.TreeNodeType) {
 
 func InitTreeIndex(repoPath string) error {
 	if err := writeTreeIndex(repoPath, &TreeIndex{Cursor: history.Cursor{}}); err != nil {
-		return newErrDBInternal(err, "failed to write the tree index")
+		return newErrInternal(err, "failed to write the tree index")
 	}
 	return nil
 }
 
-func getTreeIndex(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	repoPath string,
-) (*TreeIndex, error) {
+// GetTreeIndex returns the tree index of a repo: read from its file and brought up to date from the
+// history, or rebuilt from the store when missing, unreadable, of another format or following a lost
+// history. A path holding no repo has none.
+func GetTreeIndex(ctx context.Context, repoPath string) (*TreeIndex, error) {
 	// 1. a path holding no repo (a repo not mounted, moved) has no index: nothing is written there.
 	if !fsutil.CheckPathIsVitRepo(repoPath) {
 		return nil, newErrRepoNotMounted(repoPath)
@@ -65,11 +62,11 @@ func getTreeIndex(
 
 	// 3. an index missing, unreadable or of another format is rebuilt from the store.
 	treeIndex, err := readTreeIndex(repoPath)
-	if errors.Is(err, errCacheToRebuild) {
-		return buildTreeIndex(ctx, opctx, repoPath)
+	if errors.Is(err, ErrToRebuild) {
+		return buildTreeIndex(ctx, repoPath)
 	}
 	if err != nil {
-		return nil, newErrDBInternal(err, "failed to read tree index")
+		return nil, newErrInternal(err, "failed to read tree index")
 	}
 
 	// 4. otherwise it follows the history from its cursor; an index whose cursor points into a history
@@ -77,10 +74,10 @@ func getTreeIndex(
 	err = refreshTreeIndex(ctx, repoPath, treeIndex)
 	isCursorLost := errors.Is(err, history.ErrCursorLost)
 	if isCursorLost {
-		if err := forgetCacheFile(pathTreeIndex(repoPath)); err != nil {
+		if err := ForgetFile(pathTreeIndex(repoPath)); err != nil {
 			return nil, err
 		}
-		return buildTreeIndex(ctx, opctx, repoPath)
+		return buildTreeIndex(ctx, repoPath)
 	}
 	if err != nil {
 		return nil, err
@@ -90,63 +87,34 @@ func getTreeIndex(
 
 // buildTreeIndex rebuilds the TreeIndex and writes it on disk, as well as returning it.
 // It reads every tree node: it only repairs an index missing, unreadable or of another format.
-func buildTreeIndex(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	repoPath string,
-) (*TreeIndex, error) {
-	return rebuildCache(ctx, repoPath, pathTreeRebuild(repoPath),
+func buildTreeIndex(ctx context.Context, repoPath string) (*TreeIndex, error) {
+	return Rebuild(ctx, repoPath, pathTreeRebuild(repoPath),
 		func() (*TreeIndex, error) { return readTreeIndex(repoPath) },
-		func(head history.Cursor) (*TreeIndex, error) { return scanTreeIndex(ctx, opctx, repoPath, head) },
+		func(head history.Cursor) (*TreeIndex, error) { return scanTreeIndex(ctx, repoPath, head) },
 	)
 }
 
-// scanTreeIndex builds the TreeIndex from every tree node of the store, up to date with cursor.
-func scanTreeIndex(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	repoPath string,
-	cursor history.Cursor,
-) (*TreeIndex, error) {
+// scanTreeIndex builds the TreeIndex from every tree node of the store, up to date with cursor. It reads
+// the nodes on disk only: the nodes an operation holds and has not written yet are no part of it.
+func scanTreeIndex(ctx context.Context, repoPath string, cursor history.Cursor) (*TreeIndex, error) {
 	treeIndex := NewTreeIndex()
 	treeIndex.Cursor = cursor
 
-	// 0. listing all existing json files in pool
-	preexistingSet := make(map[string]bool)
-	for _, p := range opctx.JSONPool.ListJSONPath() {
-		preexistingSet[p] = true
-	}
-
-	// 1. scanning all tree node files.
-	treeNodePaths, err := scanAllTreeNodeFiles(repoPath)
+	// 1. every tree node of the store, read in parallel.
+	treeNodePaths, err := ScanTreeNodeFiles(repoPath)
 	if err != nil {
 		return nil, err
 	}
-
-	// 2. Reading all of them and storing them in a map: the ones this command holds through the pool,
-	//    the others straight from disk, in parallel.
-	idToTreeNode := make(idToTreeNode)
-	var onDisk []string
-	for _, path := range treeNodePaths {
-		if !preexistingSet[path] {
-			onDisk = append(onDisk, path)
-			continue
-		}
-		treenode, err := fsutil.ResolveHandler[types.TreeNode](ctx, opctx.JSONPool, path, false, nil)
-		if err != nil {
-			return nil, err
-		}
-		idToTreeNode[treenode.Data.ID] = *treenode.Data
-	}
-	nodes, err := readTreeNodes(ctx, onDisk)
+	nodes, err := ReadTreeNodes(ctx, treeNodePaths)
 	if err != nil {
 		return nil, err
 	}
+	idToTreeNode := make(idToTreeNode, len(nodes))
 	for _, n := range nodes {
 		idToTreeNode[n.ID] = *n
 	}
 
-	// 3. Building TreeIndex from idToTreeNode (path resolution)
+	// 2. Building TreeIndex from idToTreeNode (path resolution)
 	for id, treenode := range idToTreeNode {
 		if _, ok := treeIndex.IDToPath[id]; ok {
 			continue
@@ -169,9 +137,9 @@ func scanTreeIndex(
 		}
 	}
 
-	// 4. Write to disk.
+	// 3. Write to disk.
 	if err := writeTreeIndex(repoPath, treeIndex); err != nil {
-		return nil, newErrDBInternal(err, "failed to write tree index")
+		return nil, newErrInternal(err, "failed to write tree index")
 	}
 
 	return treeIndex, nil
@@ -183,7 +151,7 @@ func scanTreeIndex(
 func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error {
 	// 1. the tree nodes intents changed since the cursor, read again: a node gone removes its path and
 	//    everything under it.
-	changed, err := changedTreeNodes(ctx, repoPath, t.Cursor)
+	changed, err := ChangedTreeNodes(ctx, repoPath, t.Cursor)
 	if err != nil {
 		return err
 	}
@@ -218,9 +186,9 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 	// 3. the cursor moves; the file is written when a row changed, or when the history to read again
 	//    behind it grew too long.
 	t.Cursor = changed.Next
-	if cacheMustBeWritten(rowChanged, changed.Read) {
+	if MustBeWritten(rowChanged, changed.Read) {
 		if err := writeTreeIndex(repoPath, t); err != nil {
-			return newErrDBInternal(err, "failed to write tree index")
+			return newErrInternal(err, "failed to write tree index")
 		}
 	}
 	return nil
@@ -295,7 +263,7 @@ func pathOfReadNode(
 	default:
 		parent, ok := t.IDToPath[node.ParentID]
 		if !ok {
-			return "", newErrDBInternal(nil, "no parent path found for tree node "+uid)
+			return "", newErrInternal(nil, "no parent path found for tree node "+uid)
 		}
 		parentPath = parent.Data
 	}
@@ -322,7 +290,7 @@ func reccBuildIDToPath(
 
 	treeNode, ok := (*idToTreeNode)[uid]
 	if !ok {
-		return "", newErrDBInternal(nil, fmt.Sprintf("no parent path found for %s", path))
+		return "", newErrInternal(nil, fmt.Sprintf("no parent path found for %s", path))
 	}
 
 	parentPath, err := reccBuildIDToPath(idToTreeNode, treeIndex, treeNode.Name, treeNode.ParentID)
@@ -338,7 +306,7 @@ func reccBuildIDToPath(
 type idToTreeNode = map[string]types.TreeNode
 
 func readTreeIndex(repoPath string) (*TreeIndex, error) {
-	file, err := readCacheFile[[][4]string](pathTreeIndex(repoPath), treeIndexFormat, 1)
+	file, err := ReadFile[[][4]string](pathTreeIndex(repoPath), treeIndexFormat, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +330,7 @@ func writeTreeIndex(repoPath string, t *TreeIndex) error {
 		rows = append(rows, [4]string{id, string(e.Type), e.Data, e.AssetUID})
 	}
 	slices.SortFunc(rows, func(a, b [4]string) int { return strings.Compare(a[2], b[2]) })
-	return writeCacheFile(pathTreeIndex(repoPath), &cacheFile[[][4]string]{
+	return WriteFile(pathTreeIndex(repoPath), &File[[][4]string]{
 		Format: treeIndexFormat,
 		Cursor: t.Cursor,
 		Data:   rows,
@@ -371,61 +339,10 @@ func writeTreeIndex(repoPath string, t *TreeIndex) error {
 
 const treeIndexFormat = 1
 
-func scanAllTreeNodeFiles(repoPath string) ([]string, error) {
-	groupDir := fsutil.StoreGroupDir(repoPath, types.StoreKindTreeNode)
-	shards, err := os.ReadDir(groupDir)
-	if fsutil.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, newErrDBInternal(err, "failed to scan the tree nodes")
-	}
-	var dirs []string
-	for _, e := range shards {
-		if e.IsDir() {
-			dirs = append(dirs, fsutil.PathOS(groupDir, e.Name()))
-		}
-	}
-	found := make([][]string, len(dirs))
-	if err := fsutil.ForEach(context.Background(), fsutil.IOWorkers, fsutil.Indices(len(dirs)), func(i int) error {
-		entries, err := os.ReadDir(dirs[i])
-		if fsutil.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			if _, ok := fsutil.StoreIDOf(types.StoreKindTreeNode, e.Name(), ".json"); ok && !e.IsDir() {
-				found[i] = append(found[i], fsutil.PathOS(dirs[i], e.Name()))
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, newErrDBInternal(err, "failed to scan the tree nodes")
-	}
-	return slices.Concat(found...), nil
-}
-
 func pathTreeIndex(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "cache", "tree_index.json")
 }
 
 func pathTreeRebuild(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "cache", ".tree_rebuild")
-}
-
-// readTreeNodes reads the tree nodes at paths in parallel: each is a small file read, bound by the
-// filesystem's latency.
-func readTreeNodes(ctx context.Context, paths []string) ([]*types.TreeNode, error) {
-	nodes := make([]*types.TreeNode, len(paths))
-	err := fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(paths)), func(i int) error {
-		h, err := fsutil.NewJSONHandlerFromFile[types.TreeNode](paths[i])
-		if err != nil {
-			return newErrDBInternal(err, "failed to read tree node "+paths[i])
-		}
-		nodes[i] = h.Data
-		return nil
-	})
-	return nodes, err
 }

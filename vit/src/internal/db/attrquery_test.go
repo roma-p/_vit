@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"vit/internal/cache"
 
 	"vit/internal/types"
 )
@@ -91,8 +92,8 @@ func TestQuerySet(t *testing.T) {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func queryTree() *TreeIndex {
-	tree := NewTreeIndex()
+func queryTree() *cache.TreeIndex {
+	tree := cache.NewTreeIndex()
 	tree.AddPath("s20", "d1", types.TreeNodeTypeDir)
 	for path, uid := range map[string]string{
 		"s20/sh010/mod": "u4", "s20/sh010/lgt": "u3", "s20/sh020/mod": "u2",

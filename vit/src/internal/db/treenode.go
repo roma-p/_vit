@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"vit/internal/cache"
 
 	"vit/internal/fsutil"
-	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 )
@@ -39,7 +39,7 @@ func (c *Client) ResolveAssetPath(
 	opctx *opcontext.OperationContext,
 	repoPath, path string,
 ) (string, error) {
-	idx, err := c.GetTreeIndex(ctx, opctx, repoPath)
+	idx, err := opctx.TreeIndex(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -58,7 +58,7 @@ func (c *Client) createNewJSONTreeNode(
 ) (*JSONTreeNode, error) {
 	name := fsutil.BaseInternal(treePath)
 
-	treeIndex, err := c.GetTreeIndex(ctx, opctx, repoPath)
+	treeIndex, err := opctx.TreeIndex(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (c *Client) resolveJSONTreeNode(
 	repoPath, treeNodePath string,
 	forWrite bool,
 ) (*JSONTreeNode, bool, error) {
-	treeIndex, err := c.GetTreeIndex(ctx, opctx, repoPath)
+	treeIndex, err := opctx.TreeIndex(ctx, repoPath)
 	if err != nil {
 		return nil, false, err
 	}
@@ -130,33 +130,6 @@ func (c *Client) getTreeNode(
 	return node, nil
 }
 
-// changedTreeNodes reads again the tree nodes intents changed since cursor (history.ChangesSince):
-// the nodes read, the ids of those gone, and the cursor a cache keeps along with them.
-func changedTreeNodes(ctx context.Context, repoPath string, cursor history.Cursor) (*changedNodes, error) {
-	changes, err := history.ChangesSince(repoPath, cursor, types.StoreKindTreeNode)
-	if err != nil {
-		return nil, newErrHistoryRead(err)
-	}
-	ids := make([]string, 0, len(changes.Objects))
-	for _, c := range changes.Objects {
-		ids = append(ids, c.ID)
-	}
-	nodes, gone, err := fsutil.ReadStoreObjects[types.TreeNode](ctx, repoPath, types.StoreKindTreeNode, ids, readTries(true))
-	if err != nil {
-		return nil, newErrDBInternal(err, "failed to read the changed tree nodes")
-	}
-	return &changedNodes{Nodes: nodes, Gone: gone, Next: changes.Next, Read: changes.Read}, nil
-}
-
-// changedNodes is what changedTreeNodes read: the nodes, the ids of those gone, the cursor to keep and
-// how many history entries were read.
-type changedNodes struct {
-	Nodes map[string]*types.TreeNode
-	Gone  []string
-	Next  history.Cursor
-	Read  int
-}
-
 func treeNodeJSONPath(repoPath, uid string) string {
 	return fsutil.StorePath(repoPath, types.StoreKindTreeNode, uid, ".json")
 }
@@ -179,7 +152,7 @@ func newErrNoTreeNode(repoPath, treePath string) error {
 	)
 }
 
-func newErrNotAnAssetPath(idx *TreeIndex, repoPath, p string) error {
+func newErrNotAnAssetPath(idx *cache.TreeIndex, repoPath, p string) error {
 	fullPath := fsutil.PathOS(repoPath, p)
 	msg := fmt.Sprintf("no asset at: %s", fullPath)
 	if e, ok := idx.PathToID[p]; ok && e.Type == types.TreeNodeTypeDir {
