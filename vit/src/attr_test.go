@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"vit/internal/db"
+	"vit/internal/fsutil"
 	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
@@ -244,9 +245,12 @@ func readTreeNode(t *testing.T, env *locksEnv, treePath string) *types.TreeNode 
 	t.Helper()
 	var node *types.TreeNode
 	withCommitContext(t, env.client, env.branch(treePath), func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
-		var err error
-		node, err = db.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath)
-		return err
+		h, err := db.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath, false)
+		if err != nil {
+			return err
+		}
+		node = h.Data
+		return nil
 	})
 	return node
 }
@@ -338,4 +342,29 @@ func TestAddRefusesAnInvalidAttributeKey(t *testing.T) {
 	if _, err := env.client.AttrLs(ctx(), env.abs("seq20/sh010")); err == nil {
 		t.Fatal("the asset was created")
 	}
+}
+
+// A tree node file gone while the operation's tree index still names it is a PathNotFound, not a raw
+// read error.
+func TestATreeNodeFileGoneDuringAnOperationIsPathNotFound(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq20/sh010")
+
+	withCommitContext(t, env.client, env.branch("seq20/sh010"), func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
+		idx, err := opctx.TreeIndex(ctx, opctx.RepoPath())
+		if err != nil {
+			return err
+		}
+		uid := idx.PathToID["seq20/sh010"].Data
+		if err := os.Remove(fsutil.StorePath(opctx.RepoPath(), types.StoreKindTreeNode, uid, ".json")); err != nil {
+			return err
+		}
+
+		_, err = db.GetTreeNode(ctx, opctx, opctx.RepoPath(), "seq20/sh010", false)
+
+		if !types.IsErrCode(err, types.ErrPathNotFound) {
+			t.Errorf("node file gone: %v, want %s", err, types.ErrPathNotFound)
+		}
+		return nil
+	})
 }

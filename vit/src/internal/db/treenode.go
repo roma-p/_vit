@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"vit/internal/cache"
 
@@ -14,24 +13,22 @@ import (
 
 type JSONTreeNode = fsutil.JSONHandler[types.TreeNode]
 
+// GetTreeNode returns the tree node at treePath; forWrite holds it for the operation, written at the
+// flush.
 func GetTreeNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, treePath string,
-) (*types.TreeNode, error) {
-	node, err := getTreeNode(ctx, opctx, repoPath, treePath, false)
+	forWrite bool,
+) (*JSONTreeNode, error) {
+	node, found, err := resolveJSONTreeNode(ctx, opctx, repoPath, treePath, forWrite)
 	if err != nil {
 		return nil, err
 	}
-	return node.Data, nil
-}
-
-func GetTreeNodeForWrite(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	repoPath, treePath string,
-) (*JSONTreeNode, error) {
-	return getTreeNode(ctx, opctx, repoPath, treePath, true)
+	if !found {
+		return nil, newErrNoTreeNode(repoPath, treePath)
+	}
+	return node, nil
 }
 
 func ResolveAssetPath(
@@ -101,34 +98,14 @@ func resolveJSONTreeNode(
 	}
 
 	path := treeNodeJSONPath(repoPath, entry.Data)
-
-	isHeldByThisOperation := opctx.JSONPool.Holds(path)
-	if !isHeldByThisOperation {
-		if _, err := os.Stat(path); fsutil.IsNotExist(err) {
-			return nil, false, newTreeNodeNotFoundError(repoPath, treeNodePath, path)
-		}
-	}
 	ret, err := fsutil.ResolveHandler[types.TreeNode](ctx, opctx.JSONPool, path, forWrite, nil)
+	if fsutil.IsNotExist(err) {
+		return nil, false, newTreeNodeNotFoundError(repoPath, treeNodePath, path)
+	}
 	return ret, true, err
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
-
-func getTreeNode(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	repoPath, treePath string,
-	forWrite bool,
-) (*JSONTreeNode, error) {
-	node, found, err := resolveJSONTreeNode(ctx, opctx, repoPath, treePath, forWrite)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, newErrNoTreeNode(repoPath, treePath)
-	}
-	return node, nil
-}
 
 func treeNodeJSONPath(repoPath, uid string) string {
 	return fsutil.StorePath(repoPath, types.StoreKindTreeNode, uid, ".json")

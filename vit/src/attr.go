@@ -62,11 +62,11 @@ func (c *Client) AttrLs(ctx context.Context, path string) (*types.AttrResult, er
 			return err
 		}
 
-		node, err := db.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath)
+		node, err := db.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath, false)
 		if err != nil {
 			return err
 		}
-		out = newAttrResult(treePath, node)
+		out = newAttrResult(treePath, node.Data)
 		return nil
 	})
 	if err != nil {
@@ -104,17 +104,17 @@ func (o *operationAttr) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
-	node, err := db.GetTreeNode(ctx, opctx, o.RepoRef.Path, o.TreePath)
+	node, err := db.GetTreeNode(ctx, opctx, o.RepoRef.Path, o.TreePath, false)
 	if err != nil {
 		return err
 	}
-	live := node.LiveAttrs()
+	live := node.Data.LiveAttrs()
 	for _, k := range o.Rm {
 		if _, ok := live[k]; !ok {
 			return newAttrErr(fmt.Sprintf("no attribute %q on %s", k, o.TreePath), []any{"key", k, "path", o.TreePath})
 		}
 	}
-	o.node = node
+	o.node = node.Data
 	return nil
 }
 
@@ -129,7 +129,7 @@ func (o *operationAttr) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
-	h, err := db.GetTreeNodeForWrite(ctx, opctx, o.RepoRef.Path, o.TreePath)
+	h, err := db.GetTreeNode(ctx, opctx, o.RepoRef.Path, o.TreePath, true)
 	if err != nil {
 		return err
 	}
