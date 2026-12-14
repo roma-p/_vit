@@ -32,13 +32,13 @@ func TestOperationLocks(t *testing.T) {
 	cases := []struct {
 		name string
 		path string
-		op   func(opctx *opcontext.OperationContext, dbClient *db.Client, ref *types.Ref) transaction.Operation
+		op   func(opctx *opcontext.OperationContext, ref *types.Ref) transaction.Operation
 		want []string
 	}{
 		{
 			name: "add",
 			path: env.branch("shot/anim"),
-			op: func(opctx *opcontext.OperationContext, _ *db.Client, _ *types.Ref) transaction.Operation {
+			op: func(opctx *opcontext.OperationContext, _ *types.Ref) transaction.Operation {
 				return newOperationAdd(opctx.Repo(), "props/new", "", nil, nil)
 			},
 			want: []string{"TreeChanged props/new"},
@@ -46,7 +46,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "attr",
 			path: env.branch("shot/anim"),
-			op: func(opctx *opcontext.OperationContext, _ *db.Client, _ *types.Ref) transaction.Operation {
+			op: func(opctx *opcontext.OperationContext, _ *types.Ref) transaction.Operation {
 				return &operationAttr{RepoRef: opctx.Repo(), TreePath: "shot", Set: map[string]string{"seq": "1"}}
 			},
 			want: []string{"Attr shot"},
@@ -54,7 +54,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "snapshot with a product",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationCommit{Ref: ref, Message: "m", IsSnapshot: true}
 			},
 			want: []string{"Branch render/beauty@branch=base", "Branch shot/anim@branch=base"},
@@ -62,7 +62,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "tag a branch with a product",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationTag{InputRef: ref, TagFamily: "approved", Message: "m"}
 			},
 			want: []string{"Branch render/beauty@branch=base", "Branch shot/anim@branch=base"},
@@ -70,7 +70,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "tag a commit with a product",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationTag{InputRef: env.headCommit(ref), TagFamily: "approved", Message: "m"}
 			},
 			want: []string{"Tag render/beauty@branch=base", "Tag shot/anim@commit=" + env.headCommitID("shot/anim")},
@@ -78,7 +78,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "branch with a product",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationBranch{InputRef: ref, BranchNames: []string{"wip"}}
 			},
 			want: []string{"Branch render/beauty@branch=base", "Branch shot/anim@branch=base"},
@@ -86,7 +86,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "source push restricted to one consumer",
 			path: env.abs("asset/rig") + "@tag=approved",
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				consumer := types.NewRefBranch(ref.RepoRef(), "seq/b/anim", types.DefaultBranchName)
 				return &operationSourcePush{Producer: ref, restrict: map[string]bool{consumer.Key(): true}}
 			},
@@ -95,7 +95,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "product add creating the target",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationProductAdd{RefOrigin: ref, RefTarget: types.NewRefBranch(ref.RepoRef(), "render/depth", types.DefaultBranchName), ProductName: "depth", Create: true}
 			},
 			want: []string{"Branch shot/anim@branch=base", "TreeChanged render/depth"},
@@ -103,7 +103,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "product add creating the target branch",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationProductAdd{RefOrigin: ref, RefTarget: types.NewRefBranch(ref.RepoRef(), "render/beauty", "wip"), ProductName: "wip", Create: true}
 			},
 			want: []string{"Branch render/beauty@branch=wip", "Branch shot/anim@branch=base"},
@@ -111,7 +111,7 @@ func TestOperationLocks(t *testing.T) {
 		{
 			name: "product add attaching an existing target",
 			path: env.branch("shot/anim"),
-			op: func(_ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) transaction.Operation {
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
 				return &operationProductAdd{RefOrigin: ref, RefTarget: types.NewRefBranch(ref.RepoRef(), "render/beauty", types.DefaultBranchName), ProductName: "again"}
 			},
 			want: []string{"Branch shot/anim@branch=base"},
@@ -120,12 +120,12 @@ func TestOperationLocks(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var got []string
-			withCommitContext(t, env.client, c.path, func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, ref *types.Ref) error {
-				op := c.op(opctx, dbClient, ref)
+			withCommitContext(t, env.client, c.path, func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
+				op := c.op(opctx, ref)
 				if p, ok := op.(interface {
-					Prepare(context.Context, *opcontext.OperationContext, *db.Client) error
+					Prepare(context.Context, *opcontext.OperationContext) error
 				}); ok {
-					if err := p.Prepare(ctx, opctx, dbClient); err != nil {
+					if err := p.Prepare(ctx, opctx); err != nil {
 						return err
 					}
 				}
@@ -197,7 +197,7 @@ func (e *locksEnv) must(_ any, err error) {
 func (e *locksEnv) headCommitID(assetPath string) string {
 	e.t.Helper()
 	var id string
-	withCommitContext(e.t, e.client, e.branch(assetPath), func(_ context.Context, _ *opcontext.OperationContext, _ *db.Client, ref *types.Ref) error {
+	withCommitContext(e.t, e.client, e.branch(assetPath), func(_ context.Context, _ *opcontext.OperationContext, ref *types.Ref) error {
 		id = e.headCommit(ref).CommitID
 		return nil
 	})
@@ -207,8 +207,8 @@ func (e *locksEnv) headCommitID(assetPath string) string {
 func (e *locksEnv) headCommit(ref *types.Ref) *types.Ref {
 	e.t.Helper()
 	var commit *types.Ref
-	withCommitContext(e.t, e.client, e.branch(ref.AssetPath), func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, _ *types.Ref) error {
-		asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	withCommitContext(e.t, e.client, e.branch(ref.AssetPath), func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
+		asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 		if err != nil {
 			return err
 		}

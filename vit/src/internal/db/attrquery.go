@@ -11,7 +11,7 @@ import (
 	"vit/internal/types"
 )
 
-func (c *Client) Query(
+func Query(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, under string,

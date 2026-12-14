@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 
-	"vit/internal/db"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 	"vit/internal/workspace"
@@ -64,7 +63,7 @@ type Operation interface {
 	// products a snapshot or a tag cascades to, the consumers a source push moves, whether a product
 	// target must be created...). An operation that needs nothing returns nil. Anything it reads may
 	// change before Validate: Validate checks again.
-	Prepare(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client) error
+	Prepare(ctx context.Context, opctx *opcontext.OperationContext) error
 
 	// Locks declares the objects the operation is about to change, before anything runs:
 	//		- 1. the transaction writes one transaction file per declared object, and refuses to
@@ -84,7 +83,7 @@ type Operation interface {
 	//      - 2. Gather all the necessary data to execute "PlanBlobUpdate" fonction.
 	//           During PlanBlobUpdate, no access to Db so important information has to be gather here
 	//			 and stored into the Operation struct.
-	Validate(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client) error
+	Validate(ctx context.Context, opctx *opcontext.OperationContext) error
 
 	// PlanBlobUpdate computes the object-tier writes (blob copies, content nodes,
 	// manifests) and returns them as a BlobUpdatePlan. Pure compute: no I/O and
@@ -101,7 +100,6 @@ type Operation interface {
 	DBUpdate(
 		ctx context.Context,
 		opctx *opcontext.OperationContext,
-		dbClient *db.Client,
 	) error
 
 	// Finish is executed after the database was successfully executed. from here: best effort only.
@@ -110,7 +108,6 @@ type Operation interface {
 	Finish(
 		ctx context.Context,
 		opctx *opcontext.OperationContext,
-		dbClient *db.Client,
 		logger *slog.Logger,
 		p workspace.Presenter,
 	)

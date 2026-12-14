@@ -61,11 +61,6 @@ func (c *Client) SourceAdd(
 				return err
 			}
 
-			dbClient, err := db.NewClient(ctx, opctx, c.logger)
-			if err != nil {
-				return err
-			}
-
 			op := &operationSourceAdd{
 				RefWithNewDep:    refConsumer,
 				RefDepSpec:       refSource,
@@ -76,7 +71,6 @@ func (c *Client) SourceAdd(
 				ctx,
 				transaction.Request{
 					Opctx:     opctx,
-					DBClient:  dbClient,
 					Presenter: presenter,
 					Operation: op,
 					Logger:    c.logger,
@@ -129,9 +123,8 @@ func (o *operationSourceAdd) Locks() transaction.Locks {
 func (o *operationSourceAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	if err := o.Validate(ctx, opctx, dbClient); err != nil {
+	if err := o.Validate(ctx, opctx); err != nil {
 		return err
 	}
 	o.checked = []checkedSource{{*o.RefDepResolved, o.DepCommitID}}
@@ -141,11 +134,10 @@ func (o *operationSourceAdd) Prepare(
 func (o *operationSourceAdd) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	// TODO: resolve graph and "collapse it" to check for cross asset source name clash.
 	// 1. checking ref with new dep.
-	assetJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefWithNewDep, false)
+	assetJSON, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefWithNewDep, false)
 	if err != nil {
 		return err
 	}
@@ -161,7 +153,7 @@ func (o *operationSourceAdd) Validate(
 	}
 
 	// 2. checking target ref
-	assetJSON, err = dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefDepSpec, false)
+	assetJSON, err = db.GetJSONAssetFromRef(ctx, opctx, o.RefDepSpec, false)
 	if err != nil {
 		return err
 	}
@@ -172,7 +164,7 @@ func (o *operationSourceAdd) Validate(
 		return err
 	}
 
-	return checkNoCycle(ctx, opctx, dbClient, o.RefWithNewDep, o.RefDepResolved, o.DepCommitID, o.checked)
+	return checkNoCycle(ctx, opctx, o.RefWithNewDep, o.RefDepResolved, o.DepCommitID, o.checked)
 }
 
 func (o *operationSourceAdd) PlanBlobUpdate(
@@ -185,14 +177,13 @@ func (o *operationSourceAdd) PlanBlobUpdate(
 func (o *operationSourceAdd) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	assetJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefWithNewDep, true)
+	assetJSON, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefWithNewDep, true)
 	if err != nil {
 		return err
 	}
 
-	return db.AddSource(ctx, opctx, dbClient, db.AddSourceRequest{
+	return db.AddSource(ctx, opctx, db.AddSourceRequest{
 		Asset:       assetJSON.Data,
 		BranchName:  o.RefWithNewDep.BranchName,
 		SourceName:  o.NewDepedencyName,
@@ -214,11 +205,10 @@ func (o *operationSourceAdd) HistorySummary() string {
 func (o *operationSourceAdd) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
-	g, err := db.GetDependencies(ctx, opctx, dbClient, o.RefWithNewDep)
+	g, err := db.GetDependencies(ctx, opctx, o.RefWithNewDep)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "source add: dep graph read failed", "err", err)
 		return
@@ -251,7 +241,6 @@ type checkedSource struct {
 func checkNoCycle(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	consumer, target *types.Ref,
 	commit string,
 	checked []checkedSource,
@@ -261,5 +250,5 @@ func checkNoCycle(
 			return nil
 		}
 	}
-	return db.CheckSourceAddNoCycle(ctx, opctx, dbClient, consumer, target)
+	return db.CheckSourceAddNoCycle(ctx, opctx, consumer, target)
 }

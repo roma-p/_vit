@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/history"
 	"vit/internal/opcontext"
@@ -452,7 +451,7 @@ type docOperation struct {
 	finished       bool
 }
 
-func (o *docOperation) Prepare(context.Context, *opcontext.OperationContext, *db.Client) error {
+func (o *docOperation) Prepare(context.Context, *opcontext.OperationContext) error {
 	return nil
 }
 
@@ -460,7 +459,7 @@ func (o *docOperation) Locks() Locks {
 	return Locks{Edited: []*types.Ref{types.NewRefEmpty(o.repoPath(), "asset")}, EditOp: TransactionTag}
 }
 
-func (o *docOperation) Validate(context.Context, *opcontext.OperationContext, *db.Client) error {
+func (o *docOperation) Validate(context.Context, *opcontext.OperationContext) error {
 	if o.duringValidate != nil {
 		o.duringValidate()
 	}
@@ -474,7 +473,7 @@ func (o *docOperation) PlanBlobUpdate(
 }
 
 func (o *docOperation) DBUpdate(
-	ctx context.Context, opctx *opcontext.OperationContext, _ *db.Client,
+	ctx context.Context, opctx *opcontext.OperationContext,
 ) error {
 	h, err := fsutil.ResolveHandler[hookDoc](ctx, opctx.JSONPool, o.path, true, nil)
 	if err != nil {
@@ -497,7 +496,7 @@ func (o *docOperation) DBUpdate(
 }
 
 func (o *docOperation) Finish(
-	context.Context, *opcontext.OperationContext, *db.Client, *slog.Logger, workspace.Presenter,
+	context.Context, *opcontext.OperationContext, *slog.Logger, workspace.Presenter,
 ) {
 	if o.duringFinish != nil {
 		o.duringFinish()
@@ -526,7 +525,7 @@ func (o *preparedDocOperation) Locks() Locks {
 	return o.docOperation.Locks()
 }
 
-func (o *preparedDocOperation) Prepare(context.Context, *opcontext.OperationContext, *db.Client) error {
+func (o *preparedDocOperation) Prepare(context.Context, *opcontext.OperationContext) error {
 	_, err := os.Stat(o.lockDir)
 	o.lockedDuringPrepare = err == nil
 	o.prepared = true

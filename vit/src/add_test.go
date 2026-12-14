@@ -1,8 +1,6 @@
 package vit_test
 
 import (
-	"io"
-	"log/slog"
 	"path/filepath"
 	"testing"
 
@@ -91,12 +89,8 @@ func (r *vitEnv) branchParents(t *testing.T, assetPath string) map[string]string
 	err := opcontext.WithOperationContext(ctx, cache.NewClientCaches(), r.abs(assetPath), func(
 		opctx *opcontext.OperationContext, rel string,
 	) error {
-		dbClient, err := db.NewClient(ctx, opctx, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		if err != nil {
-			return err
-		}
 		ref := types.NewRefBranch(opctx.Repo(), rel, types.DefaultBranchName)
-		a, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+		a, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 		if err != nil {
 			return err
 		}

@@ -12,12 +12,11 @@ import (
 func GetUsedBy(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 ) ([]*types.Ref, error) {
 	visited := map[string]bool{}
 	var out []*types.Ref
-	if err := walkUsedBy(ctx, opctx, dbClient, ref, visited, &out); err != nil {
+	if err := walkUsedBy(ctx, opctx, ref, visited, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -26,10 +25,9 @@ func GetUsedBy(
 func GetProducedBy(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 ) ([]*types.Ref, error) {
-	producers, err := producersOf(ctx, opctx, dbClient, ref)
+	producers, err := producersOf(ctx, opctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -54,12 +52,11 @@ func GetProducedBy(
 func producersOf(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 ) ([]producer, error) {
 	produced := ref
 	if ref.RefType == types.RefTypeTag {
-		asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+		asset, err := GetJSONAssetFromRef(ctx, opctx, ref, false)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +64,7 @@ func producersOf(
 			return nil, err
 		}
 	}
-	origins, _, err := readerAssets(ctx, opctx, dbClient, ref, types.AssetDependencyProduct)
+	origins, _, err := readerAssets(ctx, opctx, ref, types.AssetDependencyProduct)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +131,6 @@ func productsOf(
 func walkUsedBy(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 	visited map[string]bool,
 	out *[]*types.Ref,
@@ -144,7 +140,7 @@ func walkUsedBy(
 	}
 	visited[ref.Key()] = true
 
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return err
 	}
@@ -153,7 +149,7 @@ func walkUsedBy(
 		return err
 	}
 
-	readers, _, err := readerAssets(ctx, opctx, dbClient, ref, types.AssetDependencySource)
+	readers, _, err := readerAssets(ctx, opctx, ref, types.AssetDependencySource)
 	if err != nil {
 		return err
 	}
@@ -167,7 +163,7 @@ func walkUsedBy(
 				continue
 			}
 			*out = append(*out, branch)
-			if err := walkUsedBy(ctx, opctx, dbClient, branch, visited, out); err != nil {
+			if err := walkUsedBy(ctx, opctx, branch, visited, out); err != nil {
 				return err
 			}
 		}
@@ -183,7 +179,7 @@ func walkUsedBy(
 		}
 		prod := *dep.RefResolved
 		opctx.FillRepoPath(&prod)
-		if err := walkUsedBy(ctx, opctx, dbClient, &prod, visited, out); err != nil {
+		if err := walkUsedBy(ctx, opctx, &prod, visited, out); err != nil {
 			return err
 		}
 	}

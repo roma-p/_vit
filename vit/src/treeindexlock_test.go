@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
 	"vit/internal/transaction"
@@ -23,10 +22,6 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 
 	err := client.withOperation(ctx, filepath.Join(repoPath, "props", "chair", "leg"), func(opctx *opcontext.OperationContext, assetPath string) error {
 		assetPath = fsutil.PathInternal(assetPath)
-		dbClient, err := db.NewClient(ctx, opctx, client.logger)
-		if err != nil {
-			return err
-		}
 
 		if _, err := client.Add(ctx, filepath.Join(repoPath, "props", "chair"), types.AddRequest{Src: src}); err != nil {
 			t.Fatal(err)
@@ -34,7 +29,6 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 
 		return transaction.Run(ctx, transaction.Request{
 			Opctx:     opctx,
-			DBClient:  dbClient,
 			Operation: newOperationAdd(opctx.Repo(), assetPath, src, nil, nil),
 			Logger:    client.logger,
 			Command:   types.CommandAdd,

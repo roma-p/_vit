@@ -68,11 +68,10 @@ func presentAll(
 func commitPresentation(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	c *operationCommit,
 ) *presentation {
-	ref, graph := c.dependencyGraph(ctx, opctx, dbClient, logger)
+	ref, graph := c.dependencyGraph(ctx, opctx, logger)
 	fillProviderRepoPaths(opctx, graph)
 	return &presentation{
 		kind: presentationCommit,
@@ -92,12 +91,11 @@ func commitPresentation(
 func tagPresentation(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	ref *types.Ref,
 	content *types.ContentNode,
 ) *presentation {
-	graph, err := db.GetDependencies(ctx, opctx, dbClient, ref)
+	graph, err := db.GetDependencies(ctx, opctx, ref)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "tag: dep graph read failed", "err", err)
 	}

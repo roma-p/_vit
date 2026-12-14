@@ -61,16 +61,10 @@ func (c *Client) SourcePush(
 			}
 			op.Producer = producer
 
-			dbClient, err := db.NewClient(ctx, opctx, c.logger)
-			if err != nil {
-				return err
-			}
-
 			return transaction.Run(
 				ctx,
 				transaction.Request{
 					Opctx:     opctx,
-					DBClient:  dbClient,
 					Presenter: presenter,
 					Operation: op,
 					Logger:    c.logger,
@@ -146,15 +140,14 @@ func (o *operationSourcePush) Locks() transaction.Locks {
 func (o *operationSourcePush) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	var err error
-	o.subOps, o.unreachable, err = discoverPushConsumers(ctx, opctx, dbClient, o.Producer, o.restrict)
+	o.subOps, o.unreachable, err = discoverPushConsumers(ctx, opctx, o.Producer, o.restrict)
 	if err != nil {
 		return err
 	}
 	for _, s := range o.subOps {
-		if err := s.Prepare(ctx, opctx, dbClient); err != nil {
+		if err := s.Prepare(ctx, opctx); err != nil {
 			return err
 		}
 	}
@@ -164,10 +157,9 @@ func (o *operationSourcePush) Prepare(
 func (o *operationSourcePush) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	for _, s := range o.subOps {
-		if err := s.Validate(ctx, opctx, dbClient); err != nil {
+		if err := s.Validate(ctx, opctx); err != nil {
 			return err
 		}
 	}
@@ -184,11 +176,10 @@ func (o *operationSourcePush) PlanBlobUpdate(
 func (o *operationSourcePush) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	o.failed = make(map[string]bool)
 	for _, s := range o.subOps {
-		if err := s.DBUpdate(ctx, opctx, dbClient); err != nil {
+		if err := s.DBUpdate(ctx, opctx); err != nil {
 			o.failed[s.RefConsumer.Key()] = true
 			o.errs = append(o.errs, pushConsumerErr{consumer: s.RefConsumer, err: err})
 		}
@@ -199,7 +190,6 @@ func (o *operationSourcePush) DBUpdate(
 func (o *operationSourcePush) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
@@ -207,7 +197,7 @@ func (o *operationSourcePush) Finish(
 		if o.failed[s.RefConsumer.Key()] {
 			continue // don't present if dbupdate failed for that consumer.
 		}
-		s.Finish(ctx, opctx, dbClient, logger, p)
+		s.Finish(ctx, opctx, logger, p)
 	}
 }
 
@@ -246,11 +236,10 @@ func newErrSourcePushPartial(
 func discoverPushConsumers(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	producer *types.Ref,
 	restrict map[string]bool,
 ) ([]*operationSourcePull, []types.UnreachableReaders, error) {
-	found, err := db.GetSourceConsumers(ctx, opctx, dbClient, producer)
+	found, err := db.GetSourceConsumers(ctx, opctx, producer)
 	if err != nil {
 		return nil, nil, err
 	}

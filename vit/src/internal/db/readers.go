@@ -31,10 +31,9 @@ type Reader struct {
 func GetSourceConsumers(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	spec *types.Ref,
 ) (*SourceConsumers, error) {
-	readers, unreachable, err := readerAssets(ctx, opctx, dbClient, spec, types.AssetDependencySource)
+	readers, unreachable, err := readerAssets(ctx, opctx, spec, types.AssetDependencySource)
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +102,10 @@ func ListReaders(repoPath, assetUID string) ([]Reader, error) {
 func addReader(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	target *types.Ref,
 	reader Reader,
 ) error {
-	targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, target, false)
+	targetAsset, err := GetJSONAssetFromRef(ctx, opctx, target, false)
 	if err != nil {
 		return err
 	}
@@ -139,12 +137,11 @@ func readerOf(asset *types.Asset, t types.AssetDependencyType) Reader {
 func readerAssets(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	target *types.Ref,
 	t types.AssetDependencyType,
 ) ([]readerAsset, []types.UnreachableReaders, error) {
 	// 1. the readers of the asset of target, of type t, grouped by the repo they are in.
-	targetAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, target, false)
+	targetAsset, err := GetJSONAssetFromRef(ctx, opctx, target, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -170,7 +167,7 @@ func readerAssets(
 			unreachable = append(unreachable, types.UnreachableReaders{Repo: repoNameOf(repo), Readers: len(assetUIDs)})
 			continue
 		}
-		inRepo, err := readerAssetsInRepo(ctx, opctx, dbClient, repo, assetUIDs)
+		inRepo, err := readerAssetsInRepo(ctx, opctx, repo, assetUIDs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -188,7 +185,6 @@ type readerAsset struct {
 func readerAssetsInRepo(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	repo *types.RepoRef,
 	assetUIDs []string,
 ) ([]readerAsset, error) {

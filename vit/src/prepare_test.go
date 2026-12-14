@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vit/internal/db"
 	"vit/internal/opcontext"
 	testutils "vit/internal/testhelpers"
 	"vit/internal/types"
@@ -50,12 +49,12 @@ func TestBranchValidateReusesThePreparedContent(t *testing.T) {
 	var fromCommit *types.Ref
 	for _, byCommit := range []bool{false, true} {
 		var op *operationBranch
-		withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, ref *types.Ref) error {
+		withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
 			if byCommit {
 				ref = fromCommit
 			}
 			op = &operationBranch{InputRef: ref, BranchNames: []string{"other"}}
-			if err := op.Prepare(ctx, opctx, dbClient); err != nil {
+			if err := op.Prepare(ctx, opctx); err != nil {
 				return err
 			}
 			if !byCommit {
@@ -63,8 +62,8 @@ func TestBranchValidateReusesThePreparedContent(t *testing.T) {
 			}
 			return nil
 		})
-		withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, _ *types.Ref) error {
-			return op.Validate(ctx, opctx, dbClient)
+		withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
+			return op.Validate(ctx, opctx)
 		})
 		if op.preparedContent == nil || op.contentNode != op.preparedContent {
 			t.Fatalf("byCommit=%v: content tree reloaded under the lock", byCommit)
@@ -93,18 +92,18 @@ func TestSourceAddValidateSkipsTheCycleCheckedAtPrepare(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	withCommitContext(t, client, bBranch.String, func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, ref *types.Ref) error {
+	withCommitContext(t, client, bBranch.String, func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
 		op := &operationSourceAdd{
 			RefWithNewDep:    ref,
 			RefDepSpec:       types.NewRefBranch(ref.RepoRef(), "props/table", types.DefaultBranchName),
 			NewDepedencyName: "table",
 		}
-		err := op.Validate(ctx, opctx, dbClient)
+		err := op.Validate(ctx, opctx)
 		if !types.IsErrCode(err, types.ErrCircularDependency) {
 			t.Fatalf("want %s, got %v", types.ErrCircularDependency, err)
 		}
 		op.checked = []checkedSource{{*op.RefDepResolved, op.DepCommitID}}
-		if err := op.Validate(ctx, opctx, dbClient); err != nil {
+		if err := op.Validate(ctx, opctx); err != nil {
 			t.Fatalf("cycle checked again under the lock: %v", err)
 		}
 		return nil
@@ -156,9 +155,9 @@ func dirtyRepo(t *testing.T) (*Client, string) {
 func prepareCommit(t *testing.T, client *Client, branchPath string) *operationCommit {
 	t.Helper()
 	var op *operationCommit
-	withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, ref *types.Ref) error {
+	withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
 		op = &operationCommit{Ref: ref, Message: "edit"}
-		return op.Prepare(ctx, opctx, dbClient)
+		return op.Prepare(ctx, opctx)
 	})
 	return op
 }
@@ -166,8 +165,8 @@ func prepareCommit(t *testing.T, client *Client, branchPath string) *operationCo
 func validateCommit(t *testing.T, client *Client, branchPath string, op *operationCommit) error {
 	t.Helper()
 	var err error
-	withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, _ *types.Ref) error {
-		err = op.Validate(ctx, opctx, dbClient)
+	withCommitContext(t, client, branchPath, func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
+		err = op.Validate(ctx, opctx)
 		return nil
 	})
 	return err
@@ -177,7 +176,7 @@ func withCommitContext(
 	t *testing.T,
 	client *Client,
 	branchPath string,
-	fn func(context.Context, *opcontext.OperationContext, *db.Client, *types.Ref) error,
+	fn func(context.Context, *opcontext.OperationContext, *types.Ref) error,
 ) {
 	t.Helper()
 	ctx := context.Background()
@@ -186,11 +185,7 @@ func withCommitContext(
 		if err != nil {
 			return err
 		}
-		dbClient, err := db.NewClient(ctx, opctx, client.logger)
-		if err != nil {
-			return err
-		}
-		return fn(ctx, opctx, dbClient, ref)
+		return fn(ctx, opctx, ref)
 	})
 	if err != nil {
 		t.Fatal(err)

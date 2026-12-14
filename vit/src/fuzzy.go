@@ -21,10 +21,6 @@ func (c *Client) FuzzyCandidates(ctx context.Context, path, query, selected stri
 
 	var out []string
 	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, _ string) error {
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
 
 		if strings.Contains(query, "@") {
 			assetPath, _, _ := strings.Cut(selected, "@")
@@ -34,7 +30,7 @@ func (c *Client) FuzzyCandidates(ctx context.Context, path, query, selected stri
 			}
 			repo := opctx.Repo()
 			ref := &types.Ref{RepoUID: repo.UID, RepoPath: repo.Path, Site: repo.Site, AssetPath: assetPath}
-			asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+			asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 			if err != nil {
 				return nil // unknown asset → no candidates
 			}

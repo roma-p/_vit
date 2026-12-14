@@ -55,12 +55,8 @@ func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*type
 		if err != nil {
 			return err
 		}
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
 
-		asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+		asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 		if err != nil {
 			return err
 		}
@@ -108,7 +104,6 @@ type operationMeta struct {
 func (o *operationMeta) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	return nil
 }
@@ -120,9 +115,8 @@ func (o *operationMeta) Locks() transaction.Locks {
 func (o *operationMeta) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.Ref, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.Ref, false)
 	if err != nil {
 		return err
 	}
@@ -155,9 +149,8 @@ func (o *operationMeta) PlanBlobUpdate(
 func (o *operationMeta) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.Ref, true)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.Ref, true)
 	if err != nil {
 		return err
 	}
@@ -171,7 +164,6 @@ func (o *operationMeta) DBUpdate(
 func (o *operationMeta) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
@@ -214,17 +206,12 @@ func (c *Client) runMeta(
 				[]any{"ref", ref.RelativePath()},
 			)
 		}
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
 
 		op := &operationMeta{Ref: ref, Set: set, Rm: rm}
 		if err := transaction.Run(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,

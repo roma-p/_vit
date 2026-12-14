@@ -31,15 +31,9 @@ func (c *Client) Status(ctx context.Context, path string) (*types.StatusResult, 
 			return err
 		}
 
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
 		r, err := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 			Opctx:     opctx,
 			BranchRef: ref,
-			DBClient:  dbClient,
 		})
 		if err != nil {
 			return err
@@ -59,7 +53,6 @@ func (c *Client) Status(ctx context.Context, path string) (*types.StatusResult, 
 type resolveChangeRecordRequest struct {
 	Opctx     *opcontext.OperationContext
 	BranchRef *types.Ref
-	DBClient  *db.Client
 	Prepared  *resolveChangeRecordResult
 }
 
@@ -83,7 +76,7 @@ func resolveChangeRecord(
 	}
 	workspacePath := fsutil.PathOS(request.BranchRef.RepoPath, rel)
 
-	jsonAsset, err := request.DBClient.GetJSONAssetFromRef(
+	jsonAsset, err := db.GetJSONAssetFromRef(
 		ctx,
 		request.Opctx,
 		request.BranchRef,

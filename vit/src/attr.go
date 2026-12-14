@@ -56,17 +56,13 @@ func (c *Client) AttrLs(ctx context.Context, path string) (*types.AttrResult, er
 
 	var out *types.AttrResult
 	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
+
+		treePath, err := db.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
 		if err != nil {
 			return err
 		}
 
-		treePath, err := dbClient.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
-		if err != nil {
-			return err
-		}
-
-		node, err := dbClient.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath)
+		node, err := db.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath)
 		if err != nil {
 			return err
 		}
@@ -93,7 +89,6 @@ type operationAttr struct {
 func (o *operationAttr) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	return nil
 }
@@ -108,9 +103,8 @@ func (o *operationAttr) Locks() transaction.Locks {
 func (o *operationAttr) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	node, err := dbClient.GetTreeNode(ctx, opctx, o.RepoRef.Path, o.TreePath)
+	node, err := db.GetTreeNode(ctx, opctx, o.RepoRef.Path, o.TreePath)
 	if err != nil {
 		return err
 	}
@@ -134,9 +128,8 @@ func (o *operationAttr) PlanBlobUpdate(
 func (o *operationAttr) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	h, err := dbClient.GetTreeNodeForWrite(ctx, opctx, o.RepoRef.Path, o.TreePath)
+	h, err := db.GetTreeNodeForWrite(ctx, opctx, o.RepoRef.Path, o.TreePath)
 	if err != nil {
 		return err
 	}
@@ -155,7 +148,6 @@ func (o *operationAttr) DBUpdate(
 func (o *operationAttr) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
@@ -199,12 +191,8 @@ func (c *Client) runAttr(
 
 	var out *types.AttrResult
 	err = c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
 
-		treePath, err := dbClient.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
+		treePath, err := db.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
 		if err != nil {
 			return err
 		}
@@ -214,7 +202,6 @@ func (c *Client) runAttr(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,

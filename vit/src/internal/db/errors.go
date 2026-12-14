@@ -1,33 +1,8 @@
 package db
 
 import (
-	"context"
-	"log/slog"
-
-	"vit/internal/opcontext"
 	"vit/internal/types"
 )
-
-type Client struct {
-	Logger *slog.Logger
-}
-
-func NewClient(
-	cxt context.Context,
-	opctx *opcontext.OperationContext,
-	logger *slog.Logger,
-) (*Client, error) {
-	ret := Client{
-		Logger: logger,
-	}
-
-	_, err := opctx.TreeIndex(cxt, opctx.RepoPath())
-	if err != nil {
-		return nil, err
-	}
-
-	return &ret, nil
-}
 
 // -- FILE LOCAL -------------------------------------------------------------
 

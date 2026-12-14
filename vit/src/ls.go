@@ -28,13 +28,9 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 
 	var out *types.LsResult
 	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
 		if strings.Contains(p, "@") {
-			out, err = lsObject(ctx, opctx, dbClient, p, req.Lineage)
+			var err error
+			out, err = lsObject(ctx, opctx, p, req.Lineage)
 			return err
 		}
 
@@ -51,14 +47,14 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 		if entry, ok := idx.PathToID[pInt]; ok {
 			switch entry.Type {
 			case types.TreeNodeTypeAsset:
-				out, err = lsAsset(ctx, opctx, dbClient, pInt)
+				out, err = lsAsset(ctx, opctx, pInt)
 				return err
 			case types.TreeNodeTypeDir:
 				out = lsDir(idx, pInt)
 				return nil
 			}
 		}
-		out, err = lsObject(ctx, opctx, dbClient, p, req.Lineage)
+		out, err = lsObject(ctx, opctx, p, req.Lineage)
 		return err
 	})
 	if err != nil {
@@ -90,12 +86,11 @@ func lsDir(idx *cache.TreeIndex, dirPath string) *types.LsResult {
 func lsAsset(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	assetPath string,
 ) (*types.LsResult, error) {
 	repo := opctx.Repo()
 	ref := &types.Ref{RepoUID: repo.UID, RepoPath: repo.Path, Site: repo.Site, AssetPath: assetPath}
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +126,6 @@ func lsAsset(
 func lsObject(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	pathOrRef string,
 	lineageDepth int,
 ) (*types.LsResult, error) {
@@ -139,7 +133,7 @@ func lsObject(
 	if err != nil {
 		return nil, err
 	}
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +160,12 @@ func lsObject(
 		return nil, err
 	}
 
-	g, _ := db.GetDependencies(ctx, opctx, dbClient, ref)
-	usedBy, _ := db.GetUsedBy(ctx, opctx, dbClient, ref)
-	producedBy, _ := db.GetProducedBy(ctx, opctx, dbClient, ref)
+	g, _ := db.GetDependencies(ctx, opctx, ref)
+	usedBy, _ := db.GetUsedBy(ctx, opctx, ref)
+	producedBy, _ := db.GetProducedBy(ctx, opctx, ref)
 	var lineage *types.DepGraph
 	if lineageDepth != 0 {
-		lineage, _ = db.GetLineage(ctx, opctx, dbClient, ref, lineageDepth)
+		lineage, _ = db.GetLineage(ctx, opctx, ref, lineageDepth)
 	}
 	if lineage != nil && len(lineage.Edges) == 0 {
 		lineage = nil

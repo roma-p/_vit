@@ -13,13 +13,13 @@ import (
 	"vit/internal/types"
 )
 
-func (c *Client) GetJSONAssetFromRef(
+func GetJSONAssetFromRef(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	ref *types.Ref,
 	forWrite bool,
 ) (*JSONAsset, error) {
-	jsonTreeNode, found, err := c.resolveJSONTreeNode(ctx, opctx, ref.RepoPath, ref.AssetPath, false)
+	jsonTreeNode, found, err := resolveJSONTreeNode(ctx, opctx, ref.RepoPath, ref.AssetPath, false)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (c *Client) GetJSONAssetFromRef(
 
 // assetUIDFromIndex returns an asset's UID from tree index rather than reading
 // tree leaf source of truth.
-func (c *Client) assetUIDFromIndex(
+func assetUIDFromIndex(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	idx *cache.TreeIndex,
@@ -59,7 +59,7 @@ func (c *Client) assetUIDFromIndex(
 	if e, ok := idx.PathToID[ref.AssetPath]; ok && e.Type == types.TreeNodeTypeAsset && e.AssetUID != "" {
 		return e.AssetUID, nil
 	}
-	asset, err := c.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return "", err
 	}
@@ -75,13 +75,13 @@ type AddAssetToTreeRequest struct {
 	Attrs             map[string]string
 }
 
-func (c *Client) AddAssetToTree(
+func AddAssetToTree(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	request AddAssetToTreeRequest,
 ) (*JSONAsset, *JSONTreeNode, error) {
 	treePath := fsutil.PathInternal(request.TreePath)
-	closestPath, err := c.IsAssetPathAvailable(ctx, opctx, request.RepoRef.Path, request.TreePath)
+	closestPath, err := IsAssetPathAvailable(ctx, opctx, request.RepoRef.Path, request.TreePath)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,7 +102,7 @@ func (c *Client) AddAssetToTree(
 		return nil, nil, err
 	}
 
-	node, err := c.createAssetTreeNode(
+	node, err := createAssetTreeNode(
 		ctx, opctx,
 		request.RepoRef,
 		treePath,
@@ -123,7 +123,7 @@ func (c *Client) AddAssetToTree(
 	return asset, node, nil
 }
 
-func (c *Client) IsAssetPathAvailable(
+func IsAssetPathAvailable(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath string,
@@ -157,7 +157,7 @@ func (c *Client) IsAssetPathAvailable(
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func (c *Client) createAssetTreeNode(
+func createAssetTreeNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoRef *types.RepoRef,
@@ -192,7 +192,7 @@ func (c *Client) createAssetTreeNode(
 
 	for _, d := range subDirs[:len(subDirs)-1] {
 		currDir = fsutil.PathInternal(currDir, d)
-		jsonTreeNode, err := c.createNewJSONTreeNode(
+		jsonTreeNode, err := createNewJSONTreeNode(
 			ctx, opctx,
 			repoRef.Path,
 			currDir,
@@ -206,7 +206,7 @@ func (c *Client) createAssetTreeNode(
 		parentID = jsonTreeNode.Data.ID
 	}
 
-	ret, err := c.createNewJSONTreeNode(
+	ret, err := createNewJSONTreeNode(
 		ctx, opctx,
 		repoRef.Path,
 		treePath,

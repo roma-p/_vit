@@ -48,18 +48,12 @@ func (c *Client) Branch(
 			return err
 		}
 
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
 		op := &operationBranch{InputRef: ref, BranchNames: req.Names, Meta: req.Meta}
 
 		if err := transaction.Run(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,
@@ -113,13 +107,12 @@ type operationBranch struct {
 func (o *operationBranch) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	if o.empty {
 		return nil
 	}
 	var err error
-	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef)
+	o.productTargets, err = productEdgesForRef(ctx, opctx, o.InputRef)
 	if err != nil {
 		return err
 	}
@@ -127,7 +120,6 @@ func (o *operationBranch) Prepare(
 		r, err := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 			Opctx:     opctx,
 			BranchRef: o.InputRef,
-			DBClient:  dbClient,
 		})
 		if err != nil {
 			return err
@@ -136,7 +128,7 @@ func (o *operationBranch) Prepare(
 		o.preparedContent = r.PrevCommitContentNode
 		return nil
 	}
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
 	if err != nil {
 		return err
 	}
@@ -163,9 +155,8 @@ func (o *operationBranch) Locks() transaction.Locks {
 func (o *operationBranch) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
 	if err != nil {
 		return err
 	}
@@ -187,7 +178,6 @@ func (o *operationBranch) Validate(
 		r, cErr := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 			Opctx:     opctx,
 			BranchRef: o.InputRef,
-			DBClient:  dbClient,
 			Prepared:  o.prepared,
 		})
 		if cErr != nil {
@@ -225,7 +215,7 @@ func (o *operationBranch) Validate(
 
 	// prepare creating, on every product, the branches it does not have yet.
 	for _, pt := range o.productTargets {
-		tAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, pt.targetRef, false)
+		tAsset, err := db.GetJSONAssetFromRef(ctx, opctx, pt.targetRef, false)
 		if err != nil {
 			return err
 		}
@@ -249,7 +239,7 @@ func (o *operationBranch) Validate(
 			BranchNames: missing,
 			empty:       true,
 		}
-		if err := sub.Validate(ctx, opctx, dbClient); err != nil {
+		if err := sub.Validate(ctx, opctx); err != nil {
 			return err
 		}
 		o.productBranches = append(o.productBranches, sub)
@@ -307,16 +297,15 @@ func (o *operationBranch) PlanBlobUpdate(
 func (o *operationBranch) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	// product sub-branches first, then self.
 	for _, sub := range o.productBranches {
-		if err := sub.DBUpdate(ctx, opctx, dbClient); err != nil {
+		if err := sub.DBUpdate(ctx, opctx); err != nil {
 			return err
 		}
 	}
 
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.InputRef, true)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, true)
 	if err != nil {
 		return err
 	}
@@ -373,17 +362,16 @@ func (o *operationBranch) DBUpdate(
 func (o *operationBranch) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
 	for _, sub := range o.productBranches {
-		sub.Finish(ctx, opctx, dbClient, logger, p)
+		sub.Finish(ctx, opctx, logger, p)
 	}
 
 	// best-effort per branch: one failed presentation does not skip the others.
 	for _, outputRef := range o.outputRefs {
-		if ws, ok := o.finishBranch(ctx, opctx, dbClient, logger, p, outputRef); ok {
+		if ws, ok := o.finishBranch(ctx, opctx, logger, p, outputRef); ok {
 			o.BranchWorkspacePaths = append(o.BranchWorkspacePaths, ws)
 		}
 	}
@@ -392,7 +380,6 @@ func (o *operationBranch) Finish(
 func (o *operationBranch) finishBranch(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 	outputRef *types.Ref,
@@ -414,7 +401,7 @@ func (o *operationBranch) finishBranch(
 	}
 
 	// Present the branch's inherited sources (deep-copied from the root commit).
-	g, err := db.GetDependencies(ctx, opctx, dbClient, outputRef)
+	g, err := db.GetDependencies(ctx, opctx, outputRef)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "branch: dep graph read failed", "branch", name, "err", err)
 		return ws, true

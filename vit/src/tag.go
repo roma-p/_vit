@@ -43,11 +43,6 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 			ref.Site = opctx.Site()
 		}
 
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
 		op := &operationTag{
 			InputRef:  ref,
 			TagFamily: req.Family,
@@ -59,7 +54,6 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,
@@ -122,10 +116,9 @@ type taggedProduct struct {
 func (o *operationTag) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	var err error
-	o.productTargets, err = productEdgesForRef(ctx, opctx, dbClient, o.InputRef)
+	o.productTargets, err = productEdgesForRef(ctx, opctx, o.InputRef)
 	if err != nil {
 		return err
 	}
@@ -133,7 +126,7 @@ func (o *operationTag) Prepare(
 		return nil
 	}
 	o.oc = o.newCommitOperation()
-	return o.oc.prepareChanges(ctx, opctx, dbClient)
+	return o.oc.prepareChanges(ctx, opctx)
 }
 
 func (o *operationTag) Locks() transaction.Locks {
@@ -151,7 +144,6 @@ func (o *operationTag) Locks() transaction.Locks {
 func (o *operationTag) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	if o.TagFamily == "" {
 		return types.NewVitError(
@@ -163,7 +155,7 @@ func (o *operationTag) Validate(
 
 	o.targetSite = opctx.RepoRefFor(o.InputRef.RepoUID).Site
 
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
 	if err != nil {
 		return err
 	}
@@ -178,7 +170,7 @@ func (o *operationTag) Validate(
 		if o.oc == nil {
 			o.oc = o.newCommitOperation()
 		}
-		err := o.oc.Validate(ctx, opctx, dbClient)
+		err := o.oc.Validate(ctx, opctx)
 		if types.IsErrCode(err, types.ErrNoChangeToCommit) {
 			branchCommit, err := db.GetBranchCommit(asset.Data, o.InputRef.BranchName)
 			if err != nil {
@@ -223,15 +215,14 @@ func (o *operationTag) PlanBlobUpdate(
 func (o *operationTag) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.InputRef, true)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, true)
 	if err != nil {
 		return err
 	}
 
 	if o.doCommit {
-		if err := o.oc.DBUpdate(ctx, opctx, dbClient); err != nil {
+		if err := o.oc.DBUpdate(ctx, opctx); err != nil {
 			return err
 		}
 		o.targetCommit = o.oc.NewCommitID
@@ -242,7 +233,7 @@ func (o *operationTag) DBUpdate(
 		return err
 	}
 
-	if err := o.tagProducts(ctx, opctx, dbClient, commit); err != nil {
+	if err := o.tagProducts(ctx, opctx, commit); err != nil {
 		return err
 	}
 
@@ -291,26 +282,25 @@ func (o *operationTag) originTagProductDeps() types.AssetDependencies {
 func (o *operationTag) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
 	var products []*presentation
 	if o.doCommit {
 		for _, pc := range o.oc.productCommits {
-			products = append(products, commitPresentation(ctx, opctx, dbClient, logger, pc))
+			products = append(products, commitPresentation(ctx, opctx, logger, pc))
 		}
 	}
 	for _, pt := range o.productTags {
-		products = append(products, tagPresentation(ctx, opctx, dbClient, logger, pt.outputRef, pt.contentNode))
+		products = append(products, tagPresentation(ctx, opctx, logger, pt.outputRef, pt.contentNode))
 	}
 	presentAll(ctx, opctx, logger, p, products)
 
 	var origin []*presentation
 	if o.doCommit {
-		origin = append(origin, commitPresentation(ctx, opctx, dbClient, logger, o.oc))
+		origin = append(origin, commitPresentation(ctx, opctx, logger, o.oc))
 	}
-	originTag := tagPresentation(ctx, opctx, dbClient, logger, o.outputRef, o.contentNode)
+	originTag := tagPresentation(ctx, opctx, logger, o.outputRef, o.contentNode)
 	origin = append(origin, originTag)
 	presentAll(ctx, opctx, logger, p, origin)
 	o.TagWorkspacePath = originTag.workspace
@@ -319,7 +309,6 @@ func (o *operationTag) Finish(
 func (o *operationTag) tagProducts(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	originCommit *types.AssetCommit,
 ) error {
 	for name, dep := range originCommit.Dependencies {
@@ -329,7 +318,7 @@ func (o *operationTag) tagProducts(
 		prodRef := dep.RefResolved
 		prodSite := opctx.RepoRefFor(prodRef.RepoUID).Site
 
-		prodAsset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, prodRef, true)
+		prodAsset, err := db.GetJSONAssetFromRef(ctx, opctx, prodRef, true)
 		if err != nil {
 			return err
 		}

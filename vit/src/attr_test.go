@@ -243,9 +243,9 @@ func attrPairs(t *testing.T, env *locksEnv, path string) []string {
 func readTreeNode(t *testing.T, env *locksEnv, treePath string) *types.TreeNode {
 	t.Helper()
 	var node *types.TreeNode
-	withCommitContext(t, env.client, env.branch(treePath), func(ctx context.Context, opctx *opcontext.OperationContext, dbClient *db.Client, _ *types.Ref) error {
+	withCommitContext(t, env.client, env.branch(treePath), func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
 		var err error
-		node, err = dbClient.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath)
+		node, err = db.GetTreeNode(ctx, opctx, opctx.RepoPath(), treePath)
 		return err
 	})
 	return node

@@ -47,16 +47,10 @@ func (c *Client) SourcePull(
 			}
 			op.RefConsumer = refConsumer
 
-			dbClient, err := db.NewClient(ctx, opctx, c.logger)
-			if err != nil {
-				return err
-			}
-
 			return transaction.Run(
 				ctx,
 				transaction.Request{
 					Opctx:     opctx,
-					DBClient:  dbClient,
 					Presenter: presenter,
 					Operation: op,
 					Logger:    c.logger,
@@ -118,9 +112,8 @@ func (o *operationSourcePull) Locks() transaction.Locks {
 func (o *operationSourcePull) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	if err := o.Validate(ctx, opctx, dbClient); err != nil {
+	if err := o.Validate(ctx, opctx); err != nil {
 		return err
 	}
 	for _, u := range o.Updates {
@@ -133,9 +126,8 @@ func (o *operationSourcePull) Prepare(
 func (o *operationSourcePull) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	assetJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefConsumer, false)
+	assetJSON, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefConsumer, false)
 	if err != nil {
 		return err
 	}
@@ -166,7 +158,7 @@ func (o *operationSourcePull) Validate(
 			)
 		}
 
-		srcJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, dep.RefSpec, false)
+		srcJSON, err := db.GetJSONAssetFromRef(ctx, opctx, dep.RefSpec, false)
 		if err != nil {
 			return err
 		}
@@ -180,7 +172,7 @@ func (o *operationSourcePull) Validate(
 			continue
 		}
 
-		if err := checkNoCycle(ctx, opctx, dbClient, o.RefConsumer, newTarget, newCommit, o.checked); err != nil {
+		if err := checkNoCycle(ctx, opctx, o.RefConsumer, newTarget, newCommit, o.checked); err != nil {
 			return err
 		}
 
@@ -206,19 +198,18 @@ func (o *operationSourcePull) PlanBlobUpdate(
 func (o *operationSourcePull) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	if len(o.Updates) == 0 {
 		return nil
 	}
 
-	assetJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefConsumer, true)
+	assetJSON, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefConsumer, true)
 	if err != nil {
 		return err
 	}
 
 	for _, u := range o.Updates {
-		if err := db.AddSource(ctx, opctx, dbClient, db.AddSourceRequest{
+		if err := db.AddSource(ctx, opctx, db.AddSourceRequest{
 			Asset:       assetJSON.Data,
 			BranchName:  o.RefConsumer.BranchName,
 			SourceName:  u.Name,
@@ -235,14 +226,13 @@ func (o *operationSourcePull) DBUpdate(
 func (o *operationSourcePull) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
 	if len(o.Updates) == 0 {
 		return
 	}
-	g, err := db.GetDependencies(ctx, opctx, dbClient, o.RefConsumer)
+	g, err := db.GetDependencies(ctx, opctx, o.RefConsumer)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "source pull: dep graph read failed", "err", err)
 		return

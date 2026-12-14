@@ -19,16 +19,14 @@ import (
 func GetLineage(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 	depth int,
 ) (*types.DepGraph, error) {
-	fwd, err := GetDependencies(ctx, opctx, dbClient, ref)
+	fwd, err := GetDependencies(ctx, opctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	w := &lineageWalker{ctx: ctx, opctx: opctx, dbClient: dbClient,
-		g: types.NewDepGraph(), done: map[string]int{}, depth: depth}
+	w := &lineageWalker{ctx: ctx, opctx: opctx, g: types.NewDepGraph(), done: map[string]int{}, depth: depth}
 	// the source closure is already in the forward graph: only its producers are
 	// lineage. Marked done so an ancestry walk reaching it does not re-expand it.
 	closure := fwd.SourceClosure(ref)
@@ -46,12 +44,11 @@ func GetLineage(
 // -- FILE LOCAL -------------------------------------------------------------
 
 type lineageWalker struct {
-	ctx      context.Context
-	opctx    *opcontext.OperationContext
-	dbClient *Client
-	g        *types.DepGraph
-	done     map[string]int // objects already expanded, at their shallowest generation (also guards cycles)
-	depth    int            // generations of producers to walk up, <= 0 for all
+	ctx   context.Context
+	opctx *opcontext.OperationContext
+	g     *types.DepGraph
+	done  map[string]int // objects already expanded, at their shallowest generation (also guards cycles)
+	depth int            // generations of producers to walk up, <= 0 for all
 }
 
 // addProducers links obj to each of its producers, generation gen, and walks them as ancestry.
@@ -59,7 +56,7 @@ func (w *lineageWalker) addProducers(obj *types.Ref, gen int) error {
 	if w.depth > 0 && gen > w.depth {
 		return nil
 	}
-	producers, err := producersOf(w.ctx, w.opctx, w.dbClient, obj)
+	producers, err := producersOf(w.ctx, w.opctx, obj)
 	if err != nil {
 		return err
 	}
@@ -96,7 +93,7 @@ func (w *lineageWalker) walkAncestor(obj *types.Ref, gen int) error {
 	if err := w.addNode(obj); err != nil {
 		return err
 	}
-	asset, err := w.dbClient.GetJSONAssetFromRef(w.ctx, w.opctx, obj, false)
+	asset, err := GetJSONAssetFromRef(w.ctx, w.opctx, obj, false)
 	if err != nil {
 		return err
 	}
@@ -124,7 +121,7 @@ func (w *lineageWalker) walkAncestor(obj *types.Ref, gen int) error {
 }
 
 func (w *lineageWalker) addNode(obj *types.Ref) error {
-	asset, err := w.dbClient.GetJSONAssetFromRef(w.ctx, w.opctx, obj, false)
+	asset, err := GetJSONAssetFromRef(w.ctx, w.opctx, obj, false)
 	if err != nil {
 		return err
 	}

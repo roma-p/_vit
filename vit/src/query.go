@@ -22,12 +22,8 @@ func (c *Client) Query(ctx context.Context, path string, req types.QueryRequest)
 	}
 	var out *types.QueryResult
 	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
-		out, err = dbClient.Query(ctx, opctx, opctx.RepoPath(), fsutil.PathInternal(p), req)
+		var err error
+		out, err = db.Query(ctx, opctx, opctx.RepoPath(), fsutil.PathInternal(p), req)
 		if err != nil {
 			return err
 		}

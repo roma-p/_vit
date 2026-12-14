@@ -59,11 +59,6 @@ func (c *Client) Add(
 	) error {
 		assetPath = fsutil.PathInternal(assetPath)
 
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 		op.Meta = req.Meta
 
@@ -71,7 +66,6 @@ func (c *Client) Add(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,
@@ -135,7 +129,6 @@ func newOperationAdd(repoRef *types.RepoRef, assetPath, src string, attrs map[st
 func (o *operationAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	return nil
 }
@@ -147,7 +140,6 @@ func (o *operationAdd) Locks() transaction.Locks {
 func (o *operationAdd) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	for k := range o.Attrs {
 		if err := types.CheckAttrKey(k); err != nil {
@@ -163,7 +155,7 @@ func (o *operationAdd) Validate(
 		return name == types.DefaultBranchName
 	})
 
-	o.closestPathFound, err = dbClient.IsAssetPathAvailable(
+	o.closestPathFound, err = db.IsAssetPathAvailable(
 		ctx, opctx,
 		o.RepoRef.Path,
 		o.AssetPath,
@@ -213,11 +205,10 @@ func (o *operationAdd) PlanBlobUpdate(
 func (o *operationAdd) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	o.baselineTimeStamp = fsutil.ServerNow(fsutil.PathOS(o.RepoRef.Path, ".vit"))
 
-	asset, node, err := dbClient.AddAssetToTree(
+	asset, node, err := db.AddAssetToTree(
 		ctx,
 		opctx,
 		db.AddAssetToTreeRequest{
@@ -263,7 +254,6 @@ func (o *operationAdd) DBUpdate(
 func (o *operationAdd) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	_ *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {

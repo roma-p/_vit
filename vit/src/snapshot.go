@@ -44,11 +44,6 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 			return err
 		}
 
-		dbClient, err := db.NewClient(ctx, opctx, c.logger)
-		if err != nil {
-			return err
-		}
-
 		op := &operationCommit{
 			Ref:        ref,
 			Message:    req.Message,
@@ -60,7 +55,6 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,
@@ -122,32 +116,29 @@ func (o *operationCommit) Locks() transaction.Locks {
 func (o *operationCommit) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	products, err := productEdgesForRef(ctx, opctx, dbClient, o.Ref)
+	products, err := productEdgesForRef(ctx, opctx, o.Ref)
 	if err != nil {
 		return err
 	}
 	o.productCommits = productCommitOperations(products, o.Message, o.IsSnapshot)
-	return o.prepareChanges(ctx, opctx, dbClient)
+	return o.prepareChanges(ctx, opctx)
 }
 
 func (o *operationCommit) prepareChanges(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	r, err := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 		Opctx:     opctx,
 		BranchRef: o.Ref,
-		DBClient:  dbClient,
 	})
 	if err != nil {
 		return err
 	}
 	o.prepared = r
 	for _, pc := range o.productCommits {
-		if err := pc.prepareChanges(ctx, opctx, dbClient); err != nil {
+		if err := pc.prepareChanges(ctx, opctx); err != nil {
 			return err
 		}
 	}
@@ -157,12 +148,10 @@ func (o *operationCommit) prepareChanges(
 func (o *operationCommit) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	r, err := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 		Opctx:     opctx,
 		BranchRef: o.Ref,
-		DBClient:  dbClient,
 		Prepared:  o.prepared,
 	})
 	if err != nil {
@@ -175,7 +164,7 @@ func (o *operationCommit) Validate(
 
 	kept := o.productCommits[:0]
 	for _, pc := range o.productCommits {
-		if err := pc.Validate(ctx, opctx, dbClient); err != nil {
+		if err := pc.Validate(ctx, opctx); err != nil {
 			if isNoChangeToCommit(err) {
 				continue
 			}
@@ -230,14 +219,13 @@ func (o *operationCommit) PlanBlobUpdate(
 func (o *operationCommit) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	// product resolved first so flush first!
 	var produced map[string]*types.Ref
 	if len(o.productCommits) > 0 {
 		produced = make(map[string]*types.Ref, len(o.productCommits))
 		for _, pc := range o.productCommits {
-			if err := pc.DBUpdate(ctx, opctx, dbClient); err != nil {
+			if err := pc.DBUpdate(ctx, opctx); err != nil {
 				return err
 			}
 			produced[pc.ProductName] = types.NewRefCommit(
@@ -246,7 +234,7 @@ func (o *operationCommit) DBUpdate(
 		}
 	}
 
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.Ref, true)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.Ref, true)
 	if err != nil {
 		return err
 	}
@@ -280,20 +268,19 @@ func (o *operationCommit) DBUpdate(
 func (o *operationCommit) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
 	var products []*presentation
 	for _, pc := range o.productCommits {
-		products = append(products, commitPresentation(ctx, opctx, dbClient, logger, pc))
+		products = append(products, commitPresentation(ctx, opctx, logger, pc))
 	}
 	presentAll(ctx, opctx, logger, p, products)
 	for i, pc := range o.productCommits {
 		pc.CommitPath = products[i].workspace
 	}
 
-	origin := commitPresentation(ctx, opctx, dbClient, logger, o)
+	origin := commitPresentation(ctx, opctx, logger, o)
 	presentAll(ctx, opctx, logger, p, []*presentation{origin})
 	o.CommitPath = origin.workspace
 }
@@ -302,11 +289,10 @@ func (o *operationCommit) Finish(
 func (o *operationCommit) dependencyGraph(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 ) (*types.Ref, *types.DepGraph) {
 	commitRef := types.NewRefCommit(o.Ref.RepoRef(), o.Ref.AssetPath, o.NewCommitID)
-	g, err := db.GetDependencies(ctx, opctx, dbClient, commitRef)
+	g, err := db.GetDependencies(ctx, opctx, commitRef)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "commit: dep graph read failed", "err", err)
 	}
@@ -343,10 +329,9 @@ type originProduct struct {
 func productEdgesForRef(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	ref *types.Ref,
 ) ([]originProduct, error) {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return nil, err
 	}

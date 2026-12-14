@@ -14,27 +14,27 @@ import (
 
 type JSONTreeNode = fsutil.JSONHandler[types.TreeNode]
 
-func (c *Client) GetTreeNode(
+func GetTreeNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, treePath string,
 ) (*types.TreeNode, error) {
-	node, err := c.getTreeNode(ctx, opctx, repoPath, treePath, false)
+	node, err := getTreeNode(ctx, opctx, repoPath, treePath, false)
 	if err != nil {
 		return nil, err
 	}
 	return node.Data, nil
 }
 
-func (c *Client) GetTreeNodeForWrite(
+func GetTreeNodeForWrite(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, treePath string,
 ) (*JSONTreeNode, error) {
-	return c.getTreeNode(ctx, opctx, repoPath, treePath, true)
+	return getTreeNode(ctx, opctx, repoPath, treePath, true)
 }
 
-func (c *Client) ResolveAssetPath(
+func ResolveAssetPath(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, path string,
@@ -50,7 +50,7 @@ func (c *Client) ResolveAssetPath(
 	return "", newErrNotAnAssetPath(idx, repoPath, p)
 }
 
-func (c *Client) createNewJSONTreeNode(
+func createNewJSONTreeNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, treePath, parentID string,
@@ -84,7 +84,7 @@ func (c *Client) createNewJSONTreeNode(
 	return ret, nil
 }
 
-func (c *Client) resolveJSONTreeNode(
+func resolveJSONTreeNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, treeNodePath string,
@@ -114,13 +114,13 @@ func (c *Client) resolveJSONTreeNode(
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func (c *Client) getTreeNode(
+func getTreeNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	repoPath, treePath string,
 	forWrite bool,
 ) (*JSONTreeNode, error) {
-	node, found, err := c.resolveJSONTreeNode(ctx, opctx, repoPath, treePath, forWrite)
+	node, found, err := resolveJSONTreeNode(ctx, opctx, repoPath, treePath, forWrite)
 	if err != nil {
 		return nil, err
 	}

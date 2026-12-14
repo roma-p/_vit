@@ -69,28 +69,24 @@ func (c *GraphCache) setForward(ref *types.Ref, g *types.DepGraph) error {
 func GetDependencies(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 ) (*types.DepGraph, error) {
 	isMoving := ref.IsMutable()
 	if isMoving {
-		return buildDependencies(ctx, opctx, dbClient, ref)
+		return buildDependencies(ctx, opctx, ref)
 	}
-	cached, err := cachedClosures(ctx, opctx, dbClient, []*types.Ref{ref})
+	cached, err := cachedClosures(ctx, opctx, []*types.Ref{ref})
 	if err != nil {
 		return nil, err
 	}
 	if cached[0] != nil {
 		return cached[0], nil
 	}
-	g, err := buildDependencies(ctx, opctx, dbClient, ref)
+	g, err := buildDependencies(ctx, opctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	err = keepClosure(ctx, opctx, dbClient, ref, g)
-	if err != nil && dbClient.Logger != nil {
-		dbClient.Logger.Debug("dep graph closure not kept", "ref", ref.RelativePath(), "err", err)
-	}
+	_ = keepClosure(ctx, opctx, ref, g)
 	return g, nil
 }
 
@@ -98,10 +94,9 @@ func GetDependencies(
 func CheckSourceAddNoCycle(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	consumer, target *types.Ref,
 ) error {
-	g, err := GetDependencies(ctx, opctx, dbClient, target)
+	g, err := GetDependencies(ctx, opctx, target)
 	if err != nil {
 		return err
 	}
@@ -113,12 +108,11 @@ func CheckSourceAddNoCycle(
 func buildDependencies(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	root *types.Ref,
 ) (*types.DepGraph, error) {
 	g := types.NewDepGraph()
 
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, root, false)
+	asset, err := GetJSONAssetFromRef(ctx, opctx, root, false)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +128,7 @@ func buildDependencies(
 			children = append(children, dep.RefResolved)
 		}
 	}
-	cached, err := cachedClosures(ctx, opctx, dbClient, children)
+	cached, err := cachedClosures(ctx, opctx, children)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +146,7 @@ func buildDependencies(
 			}
 			childG := childGraphs[child]
 			if childG == nil {
-				if childG, err = GetDependencies(ctx, opctx, dbClient, child); err != nil {
+				if childG, err = GetDependencies(ctx, opctx, child); err != nil {
 					return nil, err
 				}
 			}
@@ -160,7 +154,7 @@ func buildDependencies(
 		case types.AssetDependencyProduct:
 			provider := productProvider(root, dep)
 			if provider != nil {
-				if err := addProductTargetNode(ctx, opctx, dbClient, g, provider); err != nil {
+				if err := addProductTargetNode(ctx, opctx, g, provider); err != nil {
 					return nil, err
 				}
 			}
@@ -186,11 +180,10 @@ func productProvider(root *types.Ref, dep *types.AssetDependency) *types.Ref {
 func addProductTargetNode(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	g *types.DepGraph,
 	target *types.Ref,
 ) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, target, false)
+	asset, err := GetJSONAssetFromRef(ctx, opctx, target, false)
 	if err != nil {
 		return err
 	}
@@ -259,11 +252,10 @@ func dependenciesForRef(
 func keepClosure(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	ref *types.Ref,
 	g *types.DepGraph,
 ) error {
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return err
 	}
@@ -291,7 +283,6 @@ func keepClosure(
 func cachedClosures(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	refs []*types.Ref,
 ) ([]*types.DepGraph, error) {
 	out := make([]*types.DepGraph, len(refs))

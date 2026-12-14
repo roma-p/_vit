@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"vit/internal/blob"
-	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
 	"vit/internal/types"
@@ -17,7 +16,7 @@ import (
 // Run runs an operation within its transaction, step by step below.
 func Run(ctx context.Context, r Request) error {
 	// 1. Prepare, before any transaction: read only, it gathers what Locks needs to declare.
-	if err := r.Operation.Prepare(ctx, r.Opctx, r.DBClient); err != nil {
+	if err := r.Operation.Prepare(ctx, r.Opctx); err != nil {
 		return err
 	}
 
@@ -59,7 +58,6 @@ func Run(ctx context.Context, r Request) error {
 
 type Request struct {
 	Opctx     *opcontext.OperationContext
-	DBClient  *db.Client
 	Presenter workspace.Presenter
 	Operation Operation
 	Logger    *slog.Logger
@@ -102,7 +100,7 @@ func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *ph
 	r.Opctx.JSONPool.DropReadCache()
 	r.Opctx.DropTreeIndexes()
 
-	if err := r.Operation.Validate(ctx, r.Opctx, r.DBClient); err != nil {
+	if err := r.Operation.Validate(ctx, r.Opctx); err != nil {
 		return err
 	}
 	phases.mark("validate")
@@ -124,7 +122,7 @@ func executeTransaction(
 	phases.mark("blob")
 
 	// 5. Database update, in memory: the files it changes are locked, nothing is written yet.
-	if err := r.Operation.DBUpdate(ctx, r.Opctx, r.DBClient); err != nil {
+	if err := r.Operation.DBUpdate(ctx, r.Opctx); err != nil {
 		return nil, err
 	}
 	phases.mark("db_update")
@@ -148,7 +146,7 @@ func executeTransaction(
 	phases.mark("flush")
 
 	// 8. Finish: the presentation in the workspace, best effort: what fails here fails no operation.
-	r.Operation.Finish(ctx, r.Opctx, r.DBClient, r.Logger, r.Presenter)
+	r.Operation.Finish(ctx, r.Opctx, r.Logger, r.Presenter)
 	phases.mark("finish")
 	return intents, concurrent
 }

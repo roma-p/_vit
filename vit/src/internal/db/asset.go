@@ -237,7 +237,6 @@ func ResolveCommitForDependency(a *types.Asset, ref *types.Ref) (*types.Ref, str
 func AddSource(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	r AddSourceRequest,
 ) error {
 	branchCommit, err := GetBranchCommit(r.Asset, r.BranchName)
@@ -254,7 +253,7 @@ func AddSource(
 		RefResolved: r.RefResolved,
 		Commit:      r.CommitID,
 	}
-	return addReader(ctx, opctx, dbClient, r.RefResolved, readerOf(r.Asset, types.AssetDependencySource))
+	return addReader(ctx, opctx, r.RefResolved, readerOf(r.Asset, types.AssetDependencySource))
 }
 
 type AddSourceRequest = struct {
@@ -270,7 +269,6 @@ type AddSourceRequest = struct {
 func AddProduct(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *Client,
 	r AddProductRequest,
 ) error {
 	branchCommit, err := GetBranchCommit(r.Asset, r.BranchName)
@@ -285,7 +283,7 @@ func AddProduct(
 		Type:    types.AssetDependencyProduct,
 		RefSpec: r.RefSpec,
 	}
-	return addReader(ctx, opctx, dbClient, r.RefSpec, readerOf(r.Asset, types.AssetDependencyProduct))
+	return addReader(ctx, opctx, r.RefSpec, readerOf(r.Asset, types.AssetDependencyProduct))
 }
 
 // MirrorProductsOnBranch points each product of a new branch of the asset at the product's branch of

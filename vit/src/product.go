@@ -65,11 +65,6 @@ func (c *Client) ProductAdd(
 				return err
 			}
 
-			dbClient, err := db.NewClient(ctx, opctx, c.logger)
-			if err != nil {
-				return err
-			}
-
 			op := &operationProductAdd{
 				RefOrigin:   refOrigin,
 				RefTarget:   refTarget,
@@ -79,7 +74,6 @@ func (c *Client) ProductAdd(
 
 			if err := transaction.Run(ctx, transaction.Request{
 				Opctx:     opctx,
-				DBClient:  dbClient,
 				Presenter: presenter,
 				Operation: op,
 				Logger:    c.logger,
@@ -129,9 +123,8 @@ type operationProductAdd struct {
 func (o *operationProductAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	assetExists, branchExists, err := productTargetState(ctx, opctx, dbClient, o.RefTarget)
+	assetExists, branchExists, err := productTargetState(ctx, opctx, o.RefTarget)
 	if err != nil {
 		return err
 	}
@@ -164,9 +157,8 @@ func (o *operationProductAdd) Locks() transaction.Locks {
 func (o *operationProductAdd) Validate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
-	assetJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefOrigin, false)
+	assetJSON, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefOrigin, false)
 	if err != nil {
 		return err
 	}
@@ -179,10 +171,10 @@ func (o *operationProductAdd) Validate(
 	}
 
 	if o.addOp != nil {
-		return o.addOp.Validate(ctx, opctx, dbClient)
+		return o.addOp.Validate(ctx, opctx)
 	}
 
-	target, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefTarget, false)
+	target, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefTarget, false)
 	if err != nil {
 		return newErrProductTargetNotFound(o.RefTarget, err)
 	}
@@ -209,7 +201,7 @@ func (o *operationProductAdd) Validate(
 		BranchNames: []string{o.RefTarget.BranchName},
 		empty:       true,
 	}
-	return o.branchOp.Validate(ctx, opctx, dbClient)
+	return o.branchOp.Validate(ctx, opctx)
 }
 
 func (o *operationProductAdd) PlanBlobUpdate(
@@ -229,7 +221,6 @@ func (o *operationProductAdd) PlanBlobUpdate(
 func (o *operationProductAdd) DBUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 ) error {
 	// resolve target asset FIRST!
 	// so it will be written first on the DB.
@@ -240,21 +231,21 @@ func (o *operationProductAdd) DBUpdate(
 	// doing ht other way could lead to the origin asset referencing a product taht
 	// don't exist, which is a bug.
 	if o.addOp != nil {
-		if err := o.addOp.DBUpdate(ctx, opctx, dbClient); err != nil {
+		if err := o.addOp.DBUpdate(ctx, opctx); err != nil {
 			return err
 		}
 	}
 	if o.branchOp != nil {
-		if err := o.branchOp.DBUpdate(ctx, opctx, dbClient); err != nil {
+		if err := o.branchOp.DBUpdate(ctx, opctx); err != nil {
 			return err
 		}
 	}
 
-	assetJSON, err := dbClient.GetJSONAssetFromRef(ctx, opctx, o.RefOrigin, true)
+	assetJSON, err := db.GetJSONAssetFromRef(ctx, opctx, o.RefOrigin, true)
 	if err != nil {
 		return err
 	}
-	return db.AddProduct(ctx, opctx, dbClient, db.AddProductRequest{
+	return db.AddProduct(ctx, opctx, db.AddProductRequest{
 		Asset:       assetJSON.Data,
 		BranchName:  o.RefOrigin.BranchName,
 		ProductName: o.ProductName,
@@ -265,15 +256,14 @@ func (o *operationProductAdd) DBUpdate(
 func (o *operationProductAdd) Finish(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	logger *slog.Logger,
 	p workspace.Presenter,
 ) {
 	if o.addOp != nil {
-		o.addOp.Finish(ctx, opctx, dbClient, logger, p)
+		o.addOp.Finish(ctx, opctx, logger, p)
 	}
 	if o.branchOp != nil {
-		o.branchOp.Finish(ctx, opctx, dbClient, logger, p)
+		o.branchOp.Finish(ctx, opctx, logger, p)
 	}
 
 	if err := workspace.PresentProduct(
@@ -295,7 +285,6 @@ func (o *operationProductAdd) HistorySummary() string {
 func productTargetState(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	dbClient *db.Client,
 	ref *types.Ref,
 ) (assetExists, branchExists bool, err error) {
 	idx, err := opctx.TreeIndex(ctx, ref.RepoPath)
@@ -306,7 +295,7 @@ func productTargetState(
 	if !ok || entry.Type != types.TreeNodeTypeAsset || entry.AssetUID == "" {
 		return false, false, nil
 	}
-	asset, err := dbClient.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return false, false, err
 	}
