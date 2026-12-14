@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -364,6 +365,32 @@ func TestATreeNodeFileGoneDuringAnOperationIsPathNotFound(t *testing.T) {
 
 		if !types.IsErrCode(err, types.ErrPathNotFound) {
 			t.Errorf("node file gone: %v, want %s", err, types.ErrPathNotFound)
+		}
+		return nil
+	})
+}
+
+// An asset file gone while its tree node still names it is an internal error naming the asset, after the
+// reads that let NFS show a file being replaced.
+func TestAnAssetFileGoneIsAnInternalErrorNamingTheAsset(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq20/sh010")
+
+	withCommitContext(t, env.client, env.branch("seq20/sh010"), func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
+		node, err := db.GetTreeNode(ctx, opctx, opctx.RepoPath(), "seq20/sh010", false)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(fsutil.StorePath(opctx.RepoPath(), types.StoreKindAsset, node.Data.AssetID, ".json")); err != nil {
+			return err
+		}
+
+		_, err = db.GetJSONAssetFromRef(ctx, opctx, ref, false)
+
+		var verr *types.VitError
+		isAssetNamed := errors.As(err, &verr) && verr.Name == types.ErrDBInternal && strings.Contains(err.Error(), "seq20/sh010")
+		if !isAssetNamed {
+			t.Errorf("asset file gone: %v", err)
 		}
 		return nil
 	})

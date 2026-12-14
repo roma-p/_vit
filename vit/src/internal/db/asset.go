@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"vit/internal/fsutil"
@@ -343,17 +342,15 @@ func resolveJSONAsset(
 	forWrite bool,
 ) (*JSONAsset, bool, error) {
 	jsonPath := pathJSONAsset(repoRef.Path, uid)
-	isHeldByThisOperation := opctx.JSONPool.Holds(jsonPath)
-	if !isHeldByThisOperation {
-		err := fsutil.RetryRead(3, func() error {
-			_, serr := os.Stat(jsonPath)
-			return serr
-		})
-		if fsutil.IsNotExist(err) {
-			return nil, false, newErrObjectIndexNotFound(repoRef.Path, assetPath, uid)
-		}
+	var ret *JSONAsset
+	err := fsutil.RetryRead(3, func() error {
+		var rerr error
+		ret, rerr = fsutil.ResolveHandler[types.Asset](ctx, opctx.JSONPool, jsonPath, forWrite, nil)
+		return rerr
+	})
+	if fsutil.IsNotExist(err) {
+		return nil, false, newErrObjectIndexNotFound(repoRef.Path, assetPath, uid)
 	}
-	ret, err := fsutil.ResolveHandler[types.Asset](ctx, opctx.JSONPool, jsonPath, forWrite, nil)
 	if err != nil {
 		return nil, false, err
 	}
