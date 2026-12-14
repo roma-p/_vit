@@ -147,6 +147,18 @@ func NewArgParser(name string, posArgs []string, optArgs []string) *CmdParser {
 	return &ret
 }
 
+// Clone returns a copy of the parser holding no parsed value, its definitions shared: each run parses its
+// own arguments, so that commands run at once in one process (a session) never share them.
+func (a *CmdParser) Clone() *CmdParser {
+	fresh := *a
+	fresh.FlagArgs = make(map[string]any, len(a.FlagArgs))
+	fresh.ArgsMap = nil
+	fresh.Variadic = nil
+	fresh.UsePager = false
+	fresh.resetFlagSet()
+	return &fresh
+}
+
 func (a *CmdParser) resetFlagSet() {
 	a.FlagSet = flag.NewFlagSet(a.Name, flag.ContinueOnError)
 	for name, def := range a.flagDefs {

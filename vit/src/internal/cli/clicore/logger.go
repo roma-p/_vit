@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"strings"
 )
 
@@ -55,15 +54,15 @@ func newCliLogger(opt OutputOpt) *slog.Logger {
 	var handler slog.Handler
 
 	if opt.JSON {
-		handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+		handler = slog.NewJSONHandler(opt.Stderr, &slog.HandlerOptions{Level: level})
 	} else if opt.Debug {
-		handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		handler = slog.NewTextHandler(opt.Stderr, &slog.HandlerOptions{
 			Level:     level,
 			AddSource: true,
 		})
 	} else {
 		handler = &customLogHandler{
-			w:         os.Stderr,
+			w:         opt.Stderr,
 			level:     level,
 			showLevel: opt.Verbose,
 		}

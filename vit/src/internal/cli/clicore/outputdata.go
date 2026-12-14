@@ -1,6 +1,7 @@
 package clicore
 
 import (
+	"io"
 	"vit/internal/types"
 )
 
@@ -8,6 +9,9 @@ type OutputOpt struct {
 	Verbose bool
 	Debug   bool
 	JSON    bool
+	// Stdout and Stderr are the writers of a command: those of the process when nil.
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // JSON related data  --------------------------------------------------------

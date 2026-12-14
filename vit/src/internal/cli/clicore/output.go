@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"vit/internal/types"
@@ -60,10 +61,18 @@ type Output struct {
 }
 
 func NewOutput(opt OutputOpt) *Output {
+	if opt.Stdout == nil {
+		opt.Stdout = os.Stdout
+	}
+	if opt.Stderr == nil {
+		opt.Stderr = os.Stderr
+	}
+	mu := &sync.Mutex{}
+	opt.Stdout, opt.Stderr = lockedUnlessFile(opt.Stdout, mu), lockedUnlessFile(opt.Stderr, mu)
 	return &Output{
 		Logger: newCliLogger(opt),
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+		Stdout: opt.Stdout,
+		Stderr: opt.Stderr,
 		Option: opt,
 	}
 }
@@ -326,4 +335,22 @@ func (o *Output) jsonToStd(jsonStdout jsonStdout, stderr bool) {
 		std = o.Stdout
 	}
 	fmt.Fprintln(std, string(jsonData))
+}
+
+func lockedUnlessFile(w io.Writer, mu *sync.Mutex) io.Writer {
+	if _, isFile := w.(*os.File); isFile {
+		return w
+	}
+	return &lockedWriter{mu: mu, w: w}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
