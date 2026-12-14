@@ -6,8 +6,9 @@ type ClientCaches struct {
 	Repos       *Repos
 	TreeIndexes *TreeIndexes
 	AttrIndexes *AttrIndexes
+	Closures    *Closures
 }
 
 func NewClientCaches() *ClientCaches {
-	return &ClientCaches{Repos: NewRepos(), TreeIndexes: NewTreeIndexes(), AttrIndexes: NewAttrIndexes()}
+	return &ClientCaches{Repos: NewRepos(), TreeIndexes: NewTreeIndexes(), AttrIndexes: NewAttrIndexes(), Closures: NewClosures()}
 }

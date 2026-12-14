@@ -2,11 +2,14 @@ package vit_test
 
 import (
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"vit"
 	"vit/internal/types"
 )
 
@@ -93,7 +96,7 @@ func TestAClosureKeptForABranchIsNotRead(t *testing.T) {
 	}
 }
 
-// The closure of a version is kept by its first read, and found there next.
+// The closure of a version is kept in the cache file of its asset by the first command that reads it.
 func TestTheClosureOfAVersionIsKeptByItsFirstRead(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("asset/rig"), types.AddRequest{Src: env.fileSrc("rig.ma", "R")}))
@@ -106,7 +109,9 @@ func TestTheClosureOfAVersionIsKeptByItsFirstRead(t *testing.T) {
 		}
 	}
 
-	must(env.Ls(ctx, env.abs("shot/anim")+"@tag=publish@name=001", types.LsRequest{}))
+	command := must(vit.NewClient(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), nil))
+
+	must(command.Ls(ctx, env.abs("shot/anim")+"@tag=publish@name=001", types.LsRequest{}))
 
 	uid := assetUIDOf(t, env.repoPath, "shot/anim")
 	path := filepath.Join(env.repoPath, ".vit", "store", "docs", uid[:2], "depgraph_"+uid+".json")

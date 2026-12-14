@@ -220,6 +220,15 @@ func (r *Ref) RepoRef() *RepoRef {
 	return &RepoRef{UID: r.RepoUID, Path: r.RepoPath, Site: r.Site}
 }
 
+// copied is a copy of the ref, nil for nil.
+func (r *Ref) copied() *Ref {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	return &c
+}
+
 // Key identifies the object a ref names across repos: two repos may hold the same asset path.
 func (r *Ref) Key() string {
 	return r.RepoUID + "\x00" + r.RelativePath()

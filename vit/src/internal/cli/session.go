@@ -15,8 +15,8 @@ import (
 )
 
 // Session serves the commands a program sends on in, one JSON-RPC 2.0 request per line, and answers each
-// on out with its id. The commands run at once on one client: its caches (the tree index and the
-// attribute index of each repo) stay between them. Every command is the user who started the session. It returns once in is closed and every command answered.
+// on out with its id. The commands run at once on one client: its caches (the tree index, the attribute
+// index and the dependency closures of each repo) stay between them. Every command is the user who started the session. It returns once in is closed and every command answered.
 //
 //	run    {"cwd": dir, "args": [command line]} -> {"exit": code, "stdout": text, "stderr": text}
 //	       with "stream": true, each line of its output is sent as it is written, in an output

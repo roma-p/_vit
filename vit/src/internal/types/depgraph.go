@@ -98,6 +98,18 @@ func (d *DepGraph) Merge(other *DepGraph) {
 	}
 }
 
+// Clone copies the graph, its refs included: the copy can change without changing the graph.
+func (d *DepGraph) Clone() *DepGraph {
+	c := NewDepGraph()
+	c.Merge(&DepGraph{Nodes: d.Nodes})
+	c.Edges = make([]DependencyGraphEdge, len(d.Edges))
+	for i, e := range d.Edges {
+		e.Consumer, e.RefSpec, e.Provider = e.Consumer.copied(), e.RefSpec.copied(), e.Provider.copied()
+		c.Edges[i] = e
+	}
+	return c
+}
+
 // SourceClosure returns root and every object reachable from it through SOURCE
 // edges only, root first.
 func (d *DepGraph) SourceClosure(root *Ref) []*Ref {

@@ -281,21 +281,27 @@ func keepClosure(
 	if err := fsutil.NewJSONHandlerFromPath(cachePath, cache).Write(); err != nil {
 		return newErrDBInternal(err, "could not write dep graph cache")
 	}
+	opctx.Caches().Closures.Keep(ref, g)
 	return nil
 }
 
-// readGraphCache reads the cache file of owner's asset. Forward closures in the former layout (one
-// full closure per object) are converted, so the cache is not lost.
-// cachedClosures reads the cached closures of refs, in parallel: each is a small file read, bound by the
-// filesystem's latency. A ref with no cached closure gets nil.
+// cachedClosures returns the cached closures of refs: those the client kept, then the others from their
+// cache files, read in parallel (each is a small file read, bound by the filesystem's latency) and kept by
+// the client. A ref with no cached closure gets nil.
 func cachedClosures(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	dbClient *Client,
 	refs []*types.Ref,
 ) ([]*types.DepGraph, error) {
+	out := make([]*types.DepGraph, len(refs))
 	paths := make([]string, len(refs))
 	for i, ref := range refs {
+		kept, isKept := opctx.Caches().Closures.Get(ref)
+		if isKept {
+			out[i] = kept
+			continue
+		}
 		idx, err := opctx.TreeIndex(ctx, ref.RepoPath)
 		if err != nil {
 			return nil, err
@@ -304,7 +310,6 @@ func cachedClosures(
 			paths[i] = pathDepGraph(ref.RepoPath, entry.AssetUID)
 		}
 	}
-	out := make([]*types.DepGraph, len(refs))
 	errs := make([]error, len(refs))
 	var wg sync.WaitGroup
 	for i, path := range paths {
@@ -330,9 +335,17 @@ func cachedClosures(
 			return nil, err
 		}
 	}
+	for i, path := range paths {
+		isReadFromFile := path != "" && out[i] != nil
+		if isReadFromFile {
+			opctx.Caches().Closures.Keep(refs[i], out[i])
+		}
+	}
 	return out, nil
 }
 
+// readGraphCache reads the cache file of owner's asset. Forward closures in the former layout (one
+// full closure per object) are converted, so the cache is not lost.
 func readGraphCache(path string) (*GraphCache, error) {
 	b, err := os.ReadFile(path)
 	if fsutil.IsNotExist(err) {
