@@ -54,8 +54,6 @@ func BaseInternal(p string) string { return path.Base(filepath.ToSlash(p)) }
 
 func ExtOS(p string) string { return filepath.Ext(filepath.FromSlash(p)) }
 
-func ExtInternal(p string) string { return path.Ext(filepath.ToSlash(p)) }
-
 // --- Abs ---
 
 func AbsOS(p string) (string, error) { return filepath.Abs(filepath.FromSlash(p)) }

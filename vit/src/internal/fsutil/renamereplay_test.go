@@ -62,18 +62,3 @@ func TestWriteFileAtomicStillFailsWhenTheRenameDidNotHappen(t *testing.T) {
 		t.Fatalf("left: %v", names(entries))
 	}
 }
-
-func TestRemoveFileAtomicSurvivesAReplayedRename(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "node.json")
-	if err := os.WriteFile(path, []byte("v1"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	replayRename(t, true)
-
-	if err := RemoveFileAtomic(path); err != nil {
-		t.Fatalf("replayed rename reported as a failure: %v", err)
-	}
-	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 0 {
-		t.Fatalf("left: %v", names(entries))
-	}
-}

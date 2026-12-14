@@ -81,27 +81,6 @@ func TestAReversePointerIsCheckedAgainstItsPointer(t *testing.T) {
 	}
 }
 
-func TestRemovePointerRemovesItsReversePointer(t *testing.T) {
-	repo := t.TempDir()
-	rr := &types.RepoRef{UID: "repo", Path: repo}
-	a := types.NewRefCommit(rr, "sh010/anim", "aaaa")
-	presentAt(t, repo, "sh010/anim/snapshots/snapshot-a", a)
-
-	if err := RemovePointer(context.Background(), repo, filepath.Join(repo, "sh010/anim/snapshots/snapshot-a")); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := resolves(t, repo, a); ok {
-		t.Fatal("still resolves")
-	}
-	reverse, err := fsutil.NewJSONHandlerFromFile[RefPointers](refPointersPath(repo, a.AssetPath))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := reverse.Data.Workspaces[a.ObjectPath()]; ok {
-		t.Fatalf("reverse entry left: %v", reverse.Data.Workspaces)
-	}
-}
-
 func TestConcurrentPresentationsOfOneAssetAllResolve(t *testing.T) {
 	repo := t.TempDir()
 	rr := &types.RepoRef{UID: "repo", Path: repo}

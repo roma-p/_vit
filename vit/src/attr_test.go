@@ -253,7 +253,7 @@ func readTreeNode(t *testing.T, env *locksEnv, treePath string) *types.TreeNode 
 
 func rawAttrEntries(t *testing.T, env *locksEnv) []types.HistoryEntry {
 	t.Helper()
-	entries, _, err := history.ReadSince(env.repoPath, nil)
+	entries, err := history.ReadAllSites(env.repoPath)
 	if err != nil {
 		t.Fatal(err)
 	}

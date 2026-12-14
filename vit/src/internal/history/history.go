@@ -118,18 +118,6 @@ type Located struct {
 	At     Position
 }
 
-func ReadSince(repoPath string, c Cursor) ([]types.HistoryEntry, Cursor, error) {
-	located, next, err := ReadSinceAt(repoPath, c)
-	if err != nil {
-		return nil, nil, err
-	}
-	out := make([]types.HistoryEntry, 0, len(located))
-	for _, l := range located {
-		out = append(out, l.Entry)
-	}
-	return out, next, nil
-}
-
 // ReadSinceAt reads every entry after cursor, each with its position. A cursor pointing to a stream or
 // a segment that no longer exists, or past the end of a segment, is ErrCursorLost: the history it
 // followed was reset or lost.

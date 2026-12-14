@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"vit/internal/cache"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -46,24 +45,6 @@ func GetJSONAssetFromRef(
 		return nil, newErrTreeNodeAssetNotFound(ref.RepoPath, ref.AssetPath)
 	}
 	return assetNode, nil
-}
-
-// assetUIDFromIndex returns an asset's UID from tree index rather than reading
-// tree leaf source of truth.
-func assetUIDFromIndex(
-	ctx context.Context,
-	opctx *opcontext.OperationContext,
-	idx *cache.TreeIndex,
-	ref *types.Ref,
-) (string, error) {
-	if e, ok := idx.PathToID[ref.AssetPath]; ok && e.Type == types.TreeNodeTypeAsset && e.AssetUID != "" {
-		return e.AssetUID, nil
-	}
-	asset, err := GetJSONAssetFromRef(ctx, opctx, ref, false)
-	if err != nil {
-		return "", err
-	}
-	return asset.Data.AssetUID, nil
 }
 
 type AddAssetToTreeRequest struct {

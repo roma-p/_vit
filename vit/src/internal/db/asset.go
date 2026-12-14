@@ -162,19 +162,6 @@ func CheckCommitNotAlreadyOnTagFamily(a *types.Asset, commitID, tagFamily, siteU
 	return nil
 }
 
-func GetDependencyByName(
-	srcRef *types.Ref,
-	c *types.AssetCommit,
-	dependencyName string,
-) (*types.AssetDependency, error) {
-	ret, ok := c.Dependencies[dependencyName]
-	if !ok {
-		return nil, newErrDependencyNotFound(srcRef, dependencyName)
-	} else {
-		return ret, nil
-	}
-}
-
 func CheckDependencyNameAvailable(
 	ref *types.Ref,
 	c *types.AssetCommit,
@@ -626,18 +613,6 @@ func newErrObjectAlreadyExists(ref *types.Ref) error {
 		types.ErrAssetObjectAlreadyExists,
 		[]string{fmt.Sprintf("object already exists on asset %s", ref.AbsolutePath())},
 		[]any{"ref", ref},
-	)
-}
-
-func newErrDependencyNotFound(ref *types.Ref, dependencyName string) error {
-	return types.NewVitError(
-		types.ErrDependencyNotFound,
-		[]string{fmt.Sprintf(
-			"no dependency named '%s' found at %s",
-			dependencyName,
-			ref.AbsolutePath(),
-		)},
-		[]any{"ref", ref, "name", dependencyName},
 	)
 }
 

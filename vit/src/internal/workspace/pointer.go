@@ -113,30 +113,6 @@ func ResolveWorkspacePathFromRef(repoPath string, ref *types.Ref) (string, bool,
 	return rel, true, nil
 }
 
-func RemovePointer(ctx context.Context, repoPath, wsPath string) error {
-	rel, err := fsutil.RelInternal(repoPath, wsPath)
-	if err != nil {
-		return newErrWorkspaceInternal(err, "pointer: workspace path outside repo: "+wsPath)
-	}
-	path := pointerPath(repoPath, rel)
-	h, readErr := fsutil.NewJSONHandlerFromFile[Pointer](path)
-	if err := os.Remove(path); err != nil && !fsutil.IsNotExist(err) {
-		return newErrWorkspaceInternal(err, "pointer: remove failed for "+rel)
-	}
-	if readErr != nil {
-		return nil
-	}
-	obj := h.Data.Ref.ObjectPath()
-	if err := editRefPointers(ctx, repoPath, h.Data.Ref.AssetPath, func(w map[string]string) {
-		if w[obj] == rel {
-			delete(w, obj)
-		}
-	}); err != nil {
-		return newErrWorkspaceInternal(err, "pointer: reverse remove failed for "+rel)
-	}
-	return nil
-}
-
 // -- FILE LOCAL -------------------------------------------------------------
 
 func repoRefForPath(

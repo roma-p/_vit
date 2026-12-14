@@ -194,13 +194,13 @@ func record(t *testing.T, repo, site string, uids ...string) {
 
 func readSince(t *testing.T, repo string, c Cursor) ([]string, Cursor) {
 	t.Helper()
-	es, next, err := ReadSince(repo, c)
+	located, next, err := ReadSinceAt(repo, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var uids []string
-	for _, e := range es {
-		uids = append(uids, e.UID)
+	for _, l := range located {
+		uids = append(uids, l.Entry.UID)
 	}
 	return uids, next
 }

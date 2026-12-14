@@ -3,7 +3,6 @@ package fsutil
 import (
 	"fmt"
 	"os"
-	"time"
 )
 
 // WriteFileAtomic writes to filename via a temp file + sync + rename.
@@ -103,32 +102,7 @@ func AppendLine(path string, b []byte) error {
 	return nil
 }
 
-// RemoveFileAtomic removes a file by first renaming it to a temp name,
-// then deleting.
-func RemoveFileAtomic(filename string) error {
-	filename = PathOS(filename)
-	dir := DirOS(filename)
-	base := BaseOS(filename)
-	tmpFile := PathOS(dir, fmt.Sprintf(".%s.tmp.%d", base, time.Now().UnixNano()))
-
-	if err := renameOnce(filename, tmpFile); err != nil {
-		return fmt.Errorf("failed to move file to temp location: %w", err)
-	}
-	if err := os.Remove(tmpFile); err != nil {
-		return fmt.Errorf("failed to remove temp file: %w", err)
-	}
-	return nil
-}
-
 var renameFn = rename
-
-func renameOnce(src, dst string) error {
-	info, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	return renameKnown(src, dst, info)
-}
 
 // renameKnown renames src, whose identity is srcInfo, to dst. A rename replayed by an NFS client after
 // a lost reply fails with ENOENT although it happened: it succeeded when dst is now src's inode.
