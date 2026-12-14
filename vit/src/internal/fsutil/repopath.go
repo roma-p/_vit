@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,22 +24,43 @@ func CheckPathIsVitRepo(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-// ResolveUserPath makes a path a user gave absolute: from the current directory, or, starting with ":/",
-// from the root of the repo holding it.
-func ResolveUserPath(p string) (string, error) {
-	if len(p) < 2 || p[0] != ':' || (p[1] != '/' && p[1] != '\\') {
-		return AbsOS(p)
-	}
-	rest := p[2:]
-	cwd, err := os.Getwd()
+// ResolveUserPath makes a path a user gave absolute: from the working directory of ctx, or, starting with
+// ":/", from the root of the repo holding it.
+func ResolveUserPath(ctx context.Context, p string) (string, error) {
+	cwd, err := workDirOf(ctx)
 	if err != nil {
 		return "", err
 	}
+	isFromRepoRoot := len(p) >= 2 && p[0] == ':' && (p[1] == '/' || p[1] == '\\')
+	if !isFromRepoRoot {
+		if IsAbsOS(p) {
+			return AbsOS(p)
+		}
+		return AbsOS(PathOS(cwd, p))
+	}
+	rest := p[2:]
 	repo, _, err := FindVitRepoFromPath(cwd, false)
 	if err != nil {
 		return "", err
 	}
 	return PathOS(repo, rest), nil
+}
+
+// WithWorkDir gives ctx the directory the relative paths of a command are read from, in place of the
+// current directory of the process: each request of a session has its own.
+func WithWorkDir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, workDirKey{}, dir)
+}
+
+type workDirKey struct{}
+
+// workDirOf is the working directory of ctx, or the current directory of the process.
+func workDirOf(ctx context.Context) (string, error) {
+	dir, isGiven := ctx.Value(workDirKey{}).(string)
+	if isGiven && dir != "" {
+		return dir, nil
+	}
+	return os.Getwd()
 }
 
 // FindVitRepoFromPath walks up the directory tree from path to find a vit repository.

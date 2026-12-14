@@ -26,7 +26,7 @@ func (c *Client) SourceAdd(
 	if err := validateDependencyName(sourceName); err != nil {
 		return nil, err
 	}
-	pathObjectProvider, err := resolveUserPath(pathObjectProvider)
+	pathObjectProvider, err := resolveUserPath(ctx, pathObjectProvider)
 	if err != nil {
 		return nil, err
 	}

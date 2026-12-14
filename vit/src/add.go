@@ -36,8 +36,11 @@ func (c *Client) Add(
 
 	src := req.Src
 	if src != "" {
-		src = fsutil.PathOS(src)
-		_, err := os.Stat(src)
+		var err error
+		if src, err = resolveUserPath(ctx, src); err != nil {
+			return nil, err
+		}
+		_, err = os.Stat(src)
 		if err != nil {
 			return nil, newSourceNotFoundErr(assetPath, src)
 		}

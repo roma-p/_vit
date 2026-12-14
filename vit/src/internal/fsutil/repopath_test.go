@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,7 +156,32 @@ func TestResolveUserPathReadsFromTheCwdOrTheRepoRoot(t *testing.T) {
 		cases[`:\render\beauty`] = PathOS(root, "render", "beauty")
 	}
 	for in, want := range cases {
-		got, err := ResolveUserPath(in)
+		got, err := ResolveUserPath(context.Background(), in)
+		if err != nil || PathInternal(got) != PathInternal(want) {
+			t.Errorf("%s = %s (%v), want %s", in, got, err, want)
+		}
+	}
+}
+
+// The working directory given to a context is read in place of the process's: relative paths and :/
+// paths are resolved from it.
+func TestResolveUserPathReadsFromTheWorkDirOfTheContext(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(PathOS(repo, ".vit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shot := PathOS(repo, "shot")
+	if err := os.MkdirAll(shot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	ctx := WithWorkDir(context.Background(), shot)
+
+	for in, want := range map[string]string{
+		"render/beauty":   PathOS(shot, "render", "beauty"),
+		":/render/beauty": PathOS(repo, "render", "beauty"),
+	} {
+		got, err := ResolveUserPath(ctx, in)
 		if err != nil || PathInternal(got) != PathInternal(want) {
 			t.Errorf("%s = %s (%v), want %s", in, got, err, want)
 		}

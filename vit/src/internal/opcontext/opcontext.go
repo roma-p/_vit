@@ -55,7 +55,7 @@ func NewOperationContext(
 	}
 
 	userPath := fullAssetPath
-	fullAssetPath, err := fsutil.ResolveUserPath(fullAssetPath)
+	fullAssetPath, err := fsutil.ResolveUserPath(ctx, fullAssetPath)
 	if err != nil {
 		return nil, "", newErrNoRepo(userPath)
 	}

@@ -40,8 +40,8 @@ func (c *Client) withOperation(ctx context.Context, path string, fn func(*opcont
 // - 2. otherwise relative from user path or absolute
 // this does not concern the first path user give us, since this one is used to
 // resolve the repo path.
-func resolveUserPath(p string) (string, error) {
-	abs, err := fsutil.ResolveUserPath(p)
+func resolveUserPath(ctx context.Context, p string) (string, error) {
+	abs, err := fsutil.ResolveUserPath(ctx, p)
 	if err != nil {
 		return "", types.NewVitError(types.ErrInvalidInut, []string{"invalid path " + p + ": " + err.Error()}, []any{"path", p})
 	}

@@ -14,6 +14,10 @@ import (
 
 func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult, error) {
 	c.logger.Info("InitRepo", "path", path)
+	path, err := resolveUserPath(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 
 	// Check if directory already exists
 	if _, err := os.Stat(path); err == nil {
