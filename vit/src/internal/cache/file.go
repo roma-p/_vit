@@ -26,6 +26,15 @@ var (
 	ErrMissing   = fmt.Errorf("%w: missing", ErrToRebuild)
 )
 
+// ReadTries is how many reads confirm a missing file: one, or three when the file should be there (a file
+// replaced at that moment is missing for an instant on NFS).
+func ReadTries(confirm bool) int {
+	if confirm {
+		return 3
+	}
+	return 1
+}
+
 // ReadFile reads a cache file of format, confirming a missing file by tries reads: one missing is
 // ErrMissing, one unreadable or of another format ErrToRebuild.
 func ReadFile[T any](path string, format int, tries int) (*File[T], error) {

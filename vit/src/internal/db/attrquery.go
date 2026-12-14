@@ -11,15 +11,6 @@ import (
 	"vit/internal/types"
 )
 
-func (c *Client) GetAttrIndex(repoPath string) *AttrIndex {
-	i, ok := c.AttrIndexPool[repoPath]
-	if !ok {
-		i = NewAttrIndex(repoPath)
-		c.AttrIndexPool[repoPath] = i
-	}
-	return i
-}
-
 func (c *Client) Query(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
@@ -27,7 +18,7 @@ func (c *Client) Query(
 	req types.QueryRequest,
 ) (*types.QueryResult, error) {
 	keys := slices.Concat(req.With, req.Without, req.Fetch, slices.Collect(maps.Keys(req.Eq)))
-	shards, err := c.GetAttrIndex(repoPath).get(ctx, keys)
+	shards, err := opctx.Caches().AttrIndexes.Shards(ctx, repoPath, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -40,12 +31,12 @@ func (c *Client) Query(
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func evaluateQuery(req types.QueryRequest, under string, shards map[string]*attrShard, tree *cache.TreeIndex) *types.QueryResult {
+func evaluateQuery(req types.QueryRequest, under string, shards map[string]*cache.AttrShard, tree *cache.TreeIndex) *types.QueryResult {
 	uids := matchingUIDs(req, under, shards, tree)
 	if req.Set {
 		out := &types.QueryResult{Sets: make(map[string][]string, len(req.Fetch))}
 		for _, k := range req.Fetch {
-			out.Sets[k] = shards[k].valuesOf(uids)
+			out.Sets[k] = shards[k].ValuesOf(uids)
 		}
 		return out
 	}
@@ -56,13 +47,13 @@ func evaluateQuery(req types.QueryRequest, under string, shards map[string]*attr
 	return &types.QueryResult{Rows: rows}
 }
 
-func matchingUIDs(req types.QueryRequest, under string, shards map[string]*attrShard, tree *cache.TreeIndex) []string {
+func matchingUIDs(req types.QueryRequest, under string, shards map[string]*cache.AttrShard, tree *cache.TreeIndex) []string {
 	var sets [][]string
 	for k, v := range req.Eq {
 		sets = append(sets, shards[k].Values[v])
 	}
 	for _, k := range slices.Concat(req.With, req.Fetch) {
-		sets = append(sets, shards[k].allUIDs())
+		sets = append(sets, shards[k].UIDs())
 	}
 	var out []string
 	if len(sets) == 0 {
@@ -80,7 +71,7 @@ func matchingUIDs(req types.QueryRequest, under string, shards map[string]*attrS
 	}
 	var without [][]string
 	for _, k := range req.Without {
-		without = append(without, shards[k].allUIDs())
+		without = append(without, shards[k].UIDs())
 	}
 	out = slices.DeleteFunc(out, func(uid string) bool {
 		e, ok := tree.IDToPath[uid]
@@ -90,10 +81,10 @@ func matchingUIDs(req types.QueryRequest, under string, shards map[string]*attrS
 	return out
 }
 
-func fetchRows(req types.QueryRequest, shards map[string]*attrShard, tree *cache.TreeIndex, uids []string) []types.QueryRow {
+func fetchRows(req types.QueryRequest, shards map[string]*cache.AttrShard, tree *cache.TreeIndex, uids []string) []types.QueryRow {
 	values := make(map[string]map[string]string, len(req.Fetch))
 	for _, k := range req.Fetch {
-		values[k] = shards[k].valueByUID()
+		values[k] = shards[k].ValueByUID()
 	}
 	rows := make([]types.QueryRow, 0, len(uids))
 	for _, uid := range uids {
@@ -122,40 +113,6 @@ func distinctRows(rows []types.QueryRow, keys []string) []types.QueryRow {
 	}
 	slices.SortStableFunc(rows, func(a, b types.QueryRow) int { return slices.Compare(tuple(a), tuple(b)) })
 	return slices.CompactFunc(rows, func(a, b types.QueryRow) bool { return slices.Equal(tuple(a), tuple(b)) })
-}
-
-func (s *attrShard) allUIDs() []string {
-	var out []string
-	for _, uids := range s.Values {
-		out = append(out, uids...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-func (s *attrShard) valueByUID() map[string]string {
-	out := map[string]string{}
-	for v, uids := range s.Values {
-		for _, uid := range uids {
-			out[uid] = v
-		}
-	}
-	return out
-}
-
-func (s *attrShard) valuesOf(uids []string) []string {
-	in := make(map[string]bool, len(uids))
-	for _, uid := range uids {
-		in[uid] = true
-	}
-	var out []string
-	for v, us := range s.Values {
-		if slices.ContainsFunc(us, func(uid string) bool { return in[uid] }) {
-			out = append(out, v)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 func contains(sorted []string, uid string) bool {

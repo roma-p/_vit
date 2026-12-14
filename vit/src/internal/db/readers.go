@@ -192,7 +192,7 @@ func readerAssetsInRepo(
 	repo *types.RepoRef,
 	assetUIDs []string,
 ) ([]readerAsset, error) {
-	assets, _, err := fsutil.ReadStoreObjects[types.Asset](ctx, repo.Path, types.StoreKindAsset, assetUIDs, readTries(true))
+	assets, _, err := fsutil.ReadStoreObjects[types.Asset](ctx, repo.Path, types.StoreKindAsset, assetUIDs, cache.ReadTries(true))
 	if err != nil {
 		return nil, newErrDBInternal(err, "could not read the readers in "+repo.Path)
 	}

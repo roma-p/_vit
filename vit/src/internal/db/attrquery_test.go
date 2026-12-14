@@ -104,9 +104,9 @@ func queryTree() *cache.TreeIndex {
 	return tree
 }
 
-func queryShards() map[string]*attrShard {
-	shard := func(values map[string][]string) *attrShard { return &attrShard{Values: values} }
-	return map[string]*attrShard{
+func queryShards() map[string]*cache.AttrShard {
+	shard := func(values map[string][]string) *cache.AttrShard { return &cache.AttrShard{Values: values} }
+	return map[string]*cache.AttrShard{
 		"seq":  shard(map[string][]string{"20": {"ghost", "u2", "u3", "u4"}, "30": {"u1"}}),
 		"shot": shard(map[string][]string{"010": {"u1", "u3", "u4"}, "020": {"u2"}}),
 		"task": shard(map[string][]string{"lay": {"u5"}, "lgt": {"u3"}, "mod": {"u1", "u2", "u4"}}),

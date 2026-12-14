@@ -7,7 +7,6 @@ import (
 	"vit/internal/cache"
 
 	"vit/internal/config"
-	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/types"
 )
@@ -70,7 +69,7 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 	if err := cache.InitTreeIndex(path); err != nil {
 		return nil, err
 	}
-	if err := db.InitAttrIndex(path); err != nil {
+	if err := cache.InitAttrIndex(path); err != nil {
 		return nil, err
 	}
 

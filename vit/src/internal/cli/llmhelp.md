@@ -126,8 +126,8 @@ the scene would not read what was snapshotted with it.
 
 `vit session` keeps vit running and reads commands on stdin, one JSON-RPC 2.0 request per line; it answers
 each on stdout, one line, with the id of its request. Commands run at once and keep their caches between
-them (the tree of each repository), so a program running many commands should use a session rather than
-one `vit` per command. Every command is done as the user who
+them (the tree and the attributes of each repository), so a program running many commands should use a
+session rather than one `vit` per command. Every command is done as the user who
 started the session: a session serves one user.
 
 - `{"jsonrpc":"2.0","id":7,"method":"run","params":{"cwd":"<dir>","args":["--json","ls","anim"]}}`:

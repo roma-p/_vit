@@ -9,8 +9,7 @@ import (
 )
 
 type Client struct {
-	Logger        *slog.Logger
-	AttrIndexPool map[string]*AttrIndex
+	Logger *slog.Logger
 }
 
 func NewClient(
@@ -19,8 +18,7 @@ func NewClient(
 	logger *slog.Logger,
 ) (*Client, error) {
 	ret := Client{
-		AttrIndexPool: make(map[string]*AttrIndex),
-		Logger:        logger,
+		Logger: logger,
 	}
 
 	_, err := opctx.TreeIndex(cxt, opctx.RepoPath())

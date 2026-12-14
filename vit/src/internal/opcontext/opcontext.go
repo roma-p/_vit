@@ -159,6 +159,11 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 	return &types.RepoRef{UID: uid}
 }
 
+// Caches returns the caches of the client running the operation, shared with its other operations.
+func (o *OperationContext) Caches() *cache.ClientCaches {
+	return o.caches
+}
+
 // usedTreeIndex is the tree index of a repo for this operation, got from the client's cache at its first
 // use.
 func (o *OperationContext) usedTreeIndex(ctx context.Context, repoPath string) (*opTreeIndex, error) {
