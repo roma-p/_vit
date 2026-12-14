@@ -58,7 +58,7 @@ func (c *Client) createNewJSONTreeNode(
 ) (*JSONTreeNode, error) {
 	name := fsutil.BaseInternal(treePath)
 
-	treeIndex, err := opctx.TreeIndex(ctx, repoPath)
+	treeIndex, err := opctx.TreeIndexToEdit(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}

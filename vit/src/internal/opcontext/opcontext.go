@@ -25,18 +25,29 @@ type OperationContext struct {
 	RefConfigs      map[string]config.RepoConfig // repo uid -> config of that repo.
 	RefConfigsIndex map[string]string            // repo path -> repo uid
 
-	repos            *cache.Repos
+	caches           *cache.ClientCaches // the client's, shared by its operations
 	configsRefreshed bool
 
-	treeIndexes map[string]*cache.TreeIndex
+	usedTreeIndexes map[string]*opTreeIndex
 }
 
-func NewOperationContext(ctx context.Context, repos *cache.Repos, fullAssetPath string) (*OperationContext, string, error) {
+// opTreeIndex is the tree index of a repo for an operation: the shared version it got, or its own copy
+// once it created a node there.
+type opTreeIndex struct {
+	index *cache.TreeIndex
+	own   bool
+}
+
+func NewOperationContext(
+	ctx context.Context,
+	caches *cache.ClientCaches,
+	fullAssetPath string,
+) (*OperationContext, string, error) {
 	opctx := &OperationContext{
 		RefConfigs:      make(map[string]config.RepoConfig),
 		RefConfigsIndex: make(map[string]string),
-		repos:           repos,
-		treeIndexes:     make(map[string]*cache.TreeIndex),
+		caches:          caches,
+		usedTreeIndexes: make(map[string]*opTreeIndex),
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -49,7 +60,7 @@ func NewOperationContext(ctx context.Context, repos *cache.Repos, fullAssetPath 
 		return nil, "", newErrNoRepo(userPath)
 	}
 	fullAssetPath = fsutil.PathInternal(fullAssetPath)
-	repoPath, assetPath, err := repos.Root(fullAssetPath)
+	repoPath, assetPath, err := caches.Repos.Root(fullAssetPath)
 	if err != nil {
 		return nil, "", newErrNoRepo(userPath)
 	}
@@ -98,24 +109,35 @@ func (o *OperationContext) FillRepoPath(ref *types.Ref) {
 	}
 }
 
-// TreeIndex returns the tree index of a repo for this operation: read at its first use, then the same
-// until DropTreeIndexes.
+// TreeIndex returns the tree index of a repo for this operation: the version the client's cache gives at
+// its first use, then the same until DropTreeIndexes, or the operation's own copy once it created a node.
 func (o *OperationContext) TreeIndex(ctx context.Context, repoPath string) (*cache.TreeIndex, error) {
-	treeIndex, isRead := o.treeIndexes[repoPath]
-	if isRead {
-		return treeIndex, nil
-	}
-	treeIndex, err := cache.GetTreeIndex(ctx, repoPath)
+	used, err := o.usedTreeIndex(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}
-	o.treeIndexes[repoPath] = treeIndex
-	return treeIndex, nil
+	return used.index, nil
 }
 
-// DropTreeIndexes forgets the tree indexes read: the next use reads them again, up to date.
+// TreeIndexToEdit returns the tree index of a repo the operation adds the nodes it creates to. The version
+// it got may be shared with other operations: the first node created copies it, and the copy becomes the
+// index of this operation, so that no other one sees a node before it is written.
+func (o *OperationContext) TreeIndexToEdit(ctx context.Context, repoPath string) (*cache.TreeIndex, error) {
+	used, err := o.usedTreeIndex(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	if !used.own {
+		used.index = used.index.Clone()
+		used.own = true
+	}
+	return used.index, nil
+}
+
+// DropTreeIndexes forgets the tree indexes used, copies included: the next use gets them again, up to
+// date.
 func (o *OperationContext) DropTreeIndexes() {
-	o.treeIndexes = make(map[string]*cache.TreeIndex)
+	o.usedTreeIndexes = make(map[string]*opTreeIndex)
 }
 
 // RepoRefFor returns the repo of uid. A uid no loaded config knows makes the loaded configs be checked
@@ -135,6 +157,22 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 		return ref
 	}
 	return &types.RepoRef{UID: uid}
+}
+
+// usedTreeIndex is the tree index of a repo for this operation, got from the client's cache at its first
+// use.
+func (o *OperationContext) usedTreeIndex(ctx context.Context, repoPath string) (*opTreeIndex, error) {
+	used := o.usedTreeIndexes[repoPath]
+	if used != nil {
+		return used, nil
+	}
+	index, err := o.caches.TreeIndexes.Get(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	used = &opTreeIndex{index: index}
+	o.usedTreeIndexes[repoPath] = used
+	return used, nil
 }
 
 // knownRepoRef finds the repo of uid in the loaded configs, or at the path another repo registered for
@@ -168,7 +206,7 @@ func (o *OperationContext) knownRepoRef(uid string) (*types.RepoRef, bool) {
 
 func (o *OperationContext) refreshConfigs() {
 	for repoPath := range o.RefConfigsIndex {
-		rConfig, err := o.repos.ConfigForceRefresh(repoPath)
+		rConfig, err := o.caches.Repos.ConfigForceRefresh(repoPath)
 		if err != nil {
 			continue
 		}
@@ -178,11 +216,11 @@ func (o *OperationContext) refreshConfigs() {
 
 // RepoRoot returns the root of the repo holding path, and path relative to it.
 func (o *OperationContext) RepoRoot(path string) (string, string, error) {
-	return o.repos.Root(path)
+	return o.caches.Repos.Root(path)
 }
 
 func (o *OperationContext) AddRepoConfig(repoPath string) (string, error) {
-	rConfig, err := o.repos.Config(repoPath)
+	rConfig, err := o.caches.Repos.Config(repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -208,11 +246,11 @@ func (o *OperationContext) ResolveRepoUIDFromPath(repoPath string) (string, erro
 // calling this ensure json pool will be released.
 func WithOperationContext(
 	ctx context.Context,
-	repos *cache.Repos,
+	caches *cache.ClientCaches,
 	path string,
 	fn func(*OperationContext, string) error,
 ) error {
-	opctx, resolvedPath, err := NewOperationContext(ctx, repos, path)
+	opctx, resolvedPath, err := NewOperationContext(ctx, caches, path)
 	if err != nil {
 		return err
 	}

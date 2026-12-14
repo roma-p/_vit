@@ -39,6 +39,15 @@ func (t *TreeIndex) AddPath(path, uid string, treeNodeType types.TreeNodeType) {
 	t.PathToID[path] = TreeIndexEntry{Data: uid, Type: treeNodeType}
 }
 
+// Clone copies the index: the copy can change without changing the index.
+func (t *TreeIndex) Clone() *TreeIndex {
+	return &TreeIndex{
+		IDToPath: maps.Clone(t.IDToPath),
+		PathToID: maps.Clone(t.PathToID),
+		Cursor:   maps.Clone(t.Cursor),
+	}
+}
+
 func InitTreeIndex(repoPath string) error {
 	if err := writeTreeIndex(repoPath, &TreeIndex{Cursor: history.Cursor{}}); err != nil {
 		return newErrInternal(err, "failed to write the tree index")
@@ -46,10 +55,10 @@ func InitTreeIndex(repoPath string) error {
 	return nil
 }
 
-// GetTreeIndex returns the tree index of a repo: read from its file and brought up to date from the
+// loadTreeIndex returns the tree index of a repo: read from its file and brought up to date from the
 // history, or rebuilt from the store when missing, unreadable, of another format or following a lost
 // history. A path holding no repo has none.
-func GetTreeIndex(ctx context.Context, repoPath string) (*TreeIndex, error) {
+func loadTreeIndex(ctx context.Context, repoPath string) (*TreeIndex, error) {
 	// 1. a path holding no repo (a repo not mounted, moved) has no index: nothing is written there.
 	if !fsutil.CheckPathIsVitRepo(repoPath) {
 		return nil, newErrRepoNotMounted(repoPath)
@@ -145,16 +154,25 @@ func scanTreeIndex(ctx context.Context, repoPath string, cursor history.Cursor) 
 	return treeIndex, nil
 }
 
-// refreshTreeIndex brings the index up to date from its cursor (changedTreeNodes): a node created or
-// moved gets its path from its parent, a node moved renames every path under it, a node gone removes
-// them.
+// refreshTreeIndex brings the index up to date from its cursor (ChangedTreeNodes), in place: for an
+// index no one else holds yet.
 func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error {
-	// 1. the tree nodes intents changed since the cursor, read again: a node gone removes its path and
-	//    everything under it.
 	changed, err := ChangedTreeNodes(ctx, repoPath, t.Cursor)
 	if err != nil {
 		return err
 	}
+	rowChanged, err := t.apply(changed)
+	if err != nil {
+		return err
+	}
+	return keepTreeIndex(repoPath, t, rowChanged, changed.Read)
+}
+
+// apply sets the nodes changed in the index and removes those gone: a node created or moved gets its path
+// from its parent, a node moved renames every path under it, a node gone removes them. The cursor moves
+// to the one read along. It tells whether a row changed.
+func (t *TreeIndex) apply(changed *ChangedNodes) (bool, error) {
+	// 1. a node gone removes its path and everything under it.
 	read := changed.Nodes
 	rowChanged := false
 	for _, uid := range changed.Gone {
@@ -171,7 +189,7 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 	paths := map[string]string{}
 	for uid := range read {
 		if _, err := pathOfReadNode(t, read, paths, uid); err != nil {
-			return err
+			return false, err
 		}
 	}
 	byDepth := slices.SortedFunc(maps.Keys(read), func(a, b string) int {
@@ -182,14 +200,36 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 			rowChanged = true
 		}
 	}
-
-	// 3. the cursor moves; the file is written when a row changed, or when the history to read again
-	//    behind it grew too long.
 	t.Cursor = changed.Next
-	if MustBeWritten(rowChanged, changed.Read) {
-		if err := writeTreeIndex(repoPath, t); err != nil {
-			return newErrInternal(err, "failed to write tree index")
-		}
+	return rowChanged, nil
+}
+
+// next is the version of a shared index after changes, leaving it whole: a copy with the changes applied
+// when rows change, else the same rows with the new cursor. The file is kept up to date.
+func (t *TreeIndex) next(repoPath string, changed *ChangedNodes) (*TreeIndex, error) {
+	hasRowChanges := len(changed.Nodes) > 0 || len(changed.Gone) > 0
+	next := &TreeIndex{IDToPath: t.IDToPath, PathToID: t.PathToID}
+	if hasRowChanges {
+		next = t.Clone()
+	}
+	rowChanged, err := next.apply(changed)
+	if err != nil {
+		return nil, err
+	}
+	if err := keepTreeIndex(repoPath, next, rowChanged, changed.Read); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+// keepTreeIndex writes the index file when a row changed, or when the history to read again behind it
+// grew too long.
+func keepTreeIndex(repoPath string, t *TreeIndex, rowChanged bool, entriesRead int) error {
+	if !MustBeWritten(rowChanged, entriesRead) {
+		return nil
+	}
+	if err := writeTreeIndex(repoPath, t); err != nil {
+		return newErrInternal(err, "failed to write tree index")
 	}
 	return nil
 }

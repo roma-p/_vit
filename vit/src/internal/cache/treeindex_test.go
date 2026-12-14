@@ -59,7 +59,7 @@ func TestTreeIndexInTheOldFormatIsRebuilt(t *testing.T) {
 		}
 	}
 
-	idx, err := GetTreeIndex(context.Background(), repo)
+	idx, err := loadTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestTreeIndexFollowsNodesCreatedWhileItIsRead(t *testing.T) {
 		}
 	}()
 	readIndex := func() *TreeIndex {
-		idx, err := GetTreeIndex(context.Background(), repo)
+		idx, err := loadTreeIndex(context.Background(), repo)
 		if err != nil {
 			t.Error(err)
 		}
@@ -175,7 +175,7 @@ func TestAnInitialisedTreeIndexIsNotRebuilt(t *testing.T) {
 	}
 	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
 
-	idx, err := GetTreeIndex(context.Background(), repo)
+	idx, err := loadTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestATreeIndexRebuildKeepsTheHistoryHead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	idx, err := GetTreeIndex(context.Background(), repo)
+	idx, err := loadTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func treeNodeUnder(t *testing.T, repo, id, name, parent string, typ types.TreeNo
 
 func refreshedTreeIndex(t *testing.T, repo string) *TreeIndex {
 	t.Helper()
-	idx, err := GetTreeIndex(context.Background(), repo)
+	idx, err := loadTreeIndex(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}

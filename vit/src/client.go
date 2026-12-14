@@ -13,7 +13,7 @@ import (
 type Client struct {
 	logger   *slog.Logger
 	progress types.ProgressWriter
-	repos    *cache.Repos
+	caches   *cache.ClientCaches
 }
 
 func NewClient(ctx context.Context, logger *slog.Logger, progress types.ProgressWriter) (*Client, error) {
@@ -24,7 +24,7 @@ func NewClient(ctx context.Context, logger *slog.Logger, progress types.Progress
 	return &Client{
 		logger:   logger,
 		progress: progress,
-		repos:    cache.NewRepos(),
+		caches:   cache.NewClientCaches(),
 	}, nil
 }
 
@@ -32,7 +32,7 @@ func (c *Client) Dispose() {
 }
 
 func (c *Client) withOperation(ctx context.Context, path string, fn func(*opcontext.OperationContext, string) error) error {
-	return opcontext.WithOperationContext(ctx, c.repos, path, fn)
+	return opcontext.WithOperationContext(ctx, c.caches, path, fn)
 }
 
 // resolveUserPath transform path user gave according following rules:

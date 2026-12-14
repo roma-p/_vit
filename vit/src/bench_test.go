@@ -41,6 +41,22 @@ func BenchmarkAttrQuery(b *testing.B) {
 	}
 }
 
+// BenchmarkAttrQueryNewClient is a query run as a single command: a new client, so no tree index kept
+// from one query to the next. BenchmarkAttrQuery keeps one client, as a session does.
+func BenchmarkAttrQueryNewClient(b *testing.B) {
+	_, repo := benchRepo(b)
+	req := types.QueryRequest{Eq: map[string]string{"seq": "seq20"}, Fetch: []string{"shot"}, Set: true}
+	for b.Loop() {
+		client, err := NewClient(ctx(), slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := client.Query(ctx(), repo, req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkAttrQueryRebuild(b *testing.B) {
 	client, repo := benchRepo(b)
 	req := types.QueryRequest{Eq: map[string]string{"seq": "seq20"}, Fetch: []string{"shot"}, Set: true}

@@ -2,11 +2,14 @@ package vit_test
 
 import (
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"vit"
 
 	"vit/internal/history"
 	"vit/internal/types"
@@ -193,7 +196,8 @@ func TestTheTreeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
 		if err := os.Remove(filepath.Join(env.repoPath, ".vit", "cache", "tree_index.json")); err != nil {
 			t.Fatal(err)
 		}
-		must(env.Ls(ctx, env.repoPath, types.LsRequest{}))
+		fresh := must(vit.NewClient(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), nil))
+		must(fresh.Ls(ctx, env.repoPath, types.LsRequest{}))
 		rebuilt := treeIndexRows(t, env.repoPath)
 		if !reflect.DeepEqual(fromHistory, rebuilt) || len(rebuilt) == 0 {
 			t.Fatalf("%s: from the history %v\nrebuilt %v", env.repoPath, fromHistory, rebuilt)
