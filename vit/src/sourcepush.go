@@ -31,11 +31,6 @@ func (c *Client) SourcePush(
 	}
 	c.logger.Info("SourcePush", "path", path)
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	restrict := map[string]bool{}
 	for _, r := range consumers {
 		restrict[r.Key()] = true
@@ -43,7 +38,7 @@ func (c *Client) SourcePush(
 
 	op := &operationSourcePush{restrict: restrict}
 
-	err = c.withOperation(
+	err := c.withOperation(
 		ctx,
 		path,
 		func(opctx *opcontext.OperationContext, pathProducer string) error {
@@ -61,18 +56,12 @@ func (c *Client) SourcePush(
 			}
 			op.Producer = producer
 
-			return transaction.Run(
+			return c.runTransaction(
 				ctx,
 				transaction.Request{
 					Opctx:     opctx,
-					Presenter: presenter,
 					Operation: op,
-					Logger:    c.logger,
-					Progress:  c.progress,
 					Command:   types.CommandSourcePush,
-					User:      opctx.User,
-					RepoPath:  opctx.RepoPath(),
-					Timestamp: opctx.TimeStamp,
 					Ref:       producer, // history subject = the producer, not a consumer
 				},
 			)

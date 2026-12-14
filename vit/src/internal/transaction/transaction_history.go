@@ -86,7 +86,7 @@ func newIntent(r Request, tids []TransactionID, repoPath string, changes []types
 	e.UID = fsutil.GenerateUID(8)
 	e.Changes = changes
 
-	isSubjectRepo := fsutil.PathOS(repoPath) == fsutil.PathOS(r.RepoPath)
+	isSubjectRepo := fsutil.PathOS(repoPath) == fsutil.PathOS(r.Opctx.RepoPath())
 	if isSubjectRepo {
 		e.NodeID, e.Attrs = attrChangesOf(r.Operation)
 		return intent{repoPath: repoPath, site: r.Opctx.Site(), entry: e}, nil
@@ -133,8 +133,8 @@ func newHistoryEntry(r Request, tids []TransactionID) types.HistoryEntry {
 	e := types.HistoryEntry{
 		Command:   r.Command,
 		Message:   r.Message,
-		User:      r.User,
-		Timestamp: r.Timestamp,
+		User:      r.Opctx.User,
+		Timestamp: r.Opctx.TimeStamp,
 	}
 	if subject != nil {
 		e.Ref = subject

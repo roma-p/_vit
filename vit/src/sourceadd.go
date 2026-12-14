@@ -38,11 +38,6 @@ func (c *Client) SourceAdd(
 		"sourceName", sourceName,
 	)
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	var aliasPath string
 	err = c.withOperation(
 		ctx,
@@ -67,18 +62,12 @@ func (c *Client) SourceAdd(
 				NewDepedencyName: sourceName,
 			}
 
-			if err := transaction.Run(
+			if err := c.runTransaction(
 				ctx,
 				transaction.Request{
 					Opctx:     opctx,
-					Presenter: presenter,
 					Operation: op,
-					Logger:    c.logger,
-					Progress:  c.progress,
 					Command:   types.CommandSourceAdd,
-					User:      opctx.User,
-					RepoPath:  opctx.RepoPath(),
-					Timestamp: opctx.TimeStamp,
 				},
 			); err != nil {
 				return err

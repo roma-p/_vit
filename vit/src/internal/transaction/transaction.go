@@ -29,7 +29,7 @@ func Run(ctx context.Context, r Request) error {
 	}
 	phases := newPhaseTimer()
 	defer phases.log(r)
-	tx, err := beginTransaction(ctx, tids, transactionPayload{Command: r.Command, User: r.User, Modified: r.Timestamp})
+	tx, err := beginTransaction(ctx, tids, transactionPayload{Command: r.Command, User: r.Opctx.User, Modified: r.Opctx.TimeStamp})
 	if err != nil {
 		return err
 	}
@@ -63,10 +63,7 @@ type Request struct {
 	Logger    *slog.Logger
 	Progress  types.ProgressWriter
 
-	Command   types.VitCommand
-	User      string
-	RepoPath  string
-	Timestamp time.Time
+	Command types.VitCommand
 
 	Ref     *types.Ref
 	Message string
@@ -96,7 +93,7 @@ func transactionIDsOf(locks Locks) []TransactionID {
 // reads taken before them may be stale: Validate re-reads the source of truth.
 func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *phaseTimer) error {
 	phases.mark("start")
-	r.Timestamp, r.Opctx.TimeStamp = now, now
+	r.Opctx.TimeStamp = now
 	r.Opctx.JSONPool.DropReadCache()
 	r.Opctx.DropTreeIndexes()
 

@@ -46,14 +46,9 @@ func (c *Client) Add(
 		}
 	}
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	var pathbranch string
 
-	err = c.withOperation(ctx, assetPath, func(
+	err := c.withOperation(ctx, assetPath, func(
 		opctx *opcontext.OperationContext,
 		assetPath string, // assetPath is internal here.
 	) error {
@@ -62,18 +57,12 @@ func (c *Client) Add(
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 		op.Meta = req.Meta
 
-		if err := transaction.Run(
+		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				Presenter: presenter,
 				Operation: op,
-				Logger:    c.logger,
-				Progress:  c.progress,
 				Command:   types.CommandAdd,
-				User:      opctx.User,
-				RepoPath:  opctx.RepoPath(),
-				Timestamp: opctx.TimeStamp,
 			},
 		); err != nil {
 			return err

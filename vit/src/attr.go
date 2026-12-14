@@ -184,13 +184,9 @@ func (c *Client) runAttr(
 	set map[string]string,
 	rm []string,
 ) (*types.AttrResult, error) {
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
 
 	var out *types.AttrResult
-	err = c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 
 		treePath, err := db.ResolveAssetPath(ctx, opctx, opctx.RepoPath(), p)
 		if err != nil {
@@ -198,18 +194,12 @@ func (c *Client) runAttr(
 		}
 
 		op := &operationAttr{RepoRef: opctx.Repo(), TreePath: treePath, Set: set, Rm: rm}
-		if err := transaction.Run(
+		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				Presenter: presenter,
 				Operation: op,
-				Logger:    c.logger,
-				Progress:  c.progress,
 				Command:   command,
-				User:      opctx.User,
-				RepoPath:  opctx.RepoPath(),
-				Timestamp: opctx.TimeStamp,
 				Ref:       types.NewRefEmpty(opctx.RepoPath(), treePath),
 			},
 		); err != nil {

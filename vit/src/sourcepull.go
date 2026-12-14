@@ -27,14 +27,9 @@ func (c *Client) SourcePull(
 	}
 	c.logger.Info("SourcePull", "path", path, "sourceNames", sourceNames)
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	op := &operationSourcePull{SourceNames: sourceNames}
 
-	err = c.withOperation(
+	err := c.withOperation(
 		ctx,
 		path,
 		func(opctx *opcontext.OperationContext, pathConsumer string) error {
@@ -47,18 +42,12 @@ func (c *Client) SourcePull(
 			}
 			op.RefConsumer = refConsumer
 
-			return transaction.Run(
+			return c.runTransaction(
 				ctx,
 				transaction.Request{
 					Opctx:     opctx,
-					Presenter: presenter,
 					Operation: op,
-					Logger:    c.logger,
-					Progress:  c.progress,
 					Command:   types.CommandSourcePull,
-					User:      opctx.User,
-					RepoPath:  opctx.RepoPath(),
-					Timestamp: opctx.TimeStamp,
 				},
 			)
 		},

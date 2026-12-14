@@ -7,7 +7,9 @@ import (
 	"vit/internal/cache"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
+	"vit/internal/transaction"
 	"vit/internal/types"
+	"vit/internal/workspace"
 )
 
 type Client struct {
@@ -44,6 +46,17 @@ func (c *Client) Dispose() {
 
 func (c *Client) withOperation(ctx context.Context, path string, fn func(*opcontext.OperationContext, string) error) error {
 	return opcontext.WithOperationContext(ctx, c.caches, path, fn)
+}
+
+// runTransaction runs the operation of r within its transaction, with the client's logger, progress and
+// workspace presenter.
+func (c *Client) runTransaction(ctx context.Context, r transaction.Request) error {
+	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
+	if err != nil {
+		return err
+	}
+	r.Presenter, r.Logger, r.Progress = presenter, c.logger, c.progress
+	return transaction.Run(ctx, r)
 }
 
 // resolveUserPath transform path user gave according following rules:

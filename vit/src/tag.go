@@ -22,14 +22,9 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 		return nil, err
 	}
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	var tagWorkspacePath string
 
-	err = c.withOperation(ctx, path, func(
+	err := c.withOperation(ctx, path, func(
 		opctx *opcontext.OperationContext,
 		path string, // path is internal here.
 	) error {
@@ -50,18 +45,12 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 			Meta:      req.Meta,
 		}
 
-		if err := transaction.Run(
+		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				Presenter: presenter,
 				Operation: op,
-				Logger:    c.logger,
-				Progress:  c.progress,
 				Command:   types.CommandTag,
-				User:      opctx.User,
-				RepoPath:  opctx.RepoPath(),
-				Timestamp: opctx.TimeStamp,
 				Message:   req.Message,
 				Ref:       ref,
 			},

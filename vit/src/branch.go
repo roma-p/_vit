@@ -33,13 +33,8 @@ func (c *Client) Branch(
 		return nil, err
 	}
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	var branchWorkspacePaths []string
-	err = c.withOperation(ctx, path, func(
+	err := c.withOperation(ctx, path, func(
 		opctx *opcontext.OperationContext,
 		path string, // internal here
 	) error {
@@ -50,18 +45,12 @@ func (c *Client) Branch(
 
 		op := &operationBranch{InputRef: ref, BranchNames: req.Names, Meta: req.Meta}
 
-		if err := transaction.Run(
+		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				Presenter: presenter,
 				Operation: op,
-				Logger:    c.logger,
-				Progress:  c.progress,
 				Command:   types.CommandBranch,
-				User:      opctx.User,
-				RepoPath:  opctx.RepoPath(),
-				Timestamp: opctx.TimeStamp,
 				Ref:       ref,
 			},
 		); err != nil {

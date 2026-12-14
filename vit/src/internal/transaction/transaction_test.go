@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"vit/internal/config"
 	"vit/internal/fsutil"
 	"vit/internal/history"
 	"vit/internal/opcontext"
@@ -364,11 +365,7 @@ func TestAnOperationIsDatedByTheServerClockOfItsTransactionFile(t *testing.T) {
 	repo := t.TempDir()
 	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
-	opctx := &opcontext.OperationContext{
-		User:      "tester",
-		TimeStamp: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
-		JSONPool:  fsutil.NewJSONHandlerPool(),
-	}
+	opctx := newTestOpctx(repo, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 	t.Cleanup(opctx.Close)
 	var staked, seen time.Time
 	op := &docOperation{path: doc, value: "after", duringValidate: func() {
@@ -384,9 +381,6 @@ func TestAnOperationIsDatedByTheServerClockOfItsTransactionFile(t *testing.T) {
 		Operation: op,
 		Logger:    slog.New(slog.DiscardHandler),
 		Command:   types.CommandTag,
-		User:      opctx.User,
-		RepoPath:  repo,
-		Timestamp: opctx.TimeStamp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -408,7 +402,7 @@ func TestTransactionLogsItsPhases(t *testing.T) {
 	doc := testDoc(repo)
 	writeDoc(t, doc, "before")
 	var logs bytes.Buffer
-	opctx := &opcontext.OperationContext{User: "tester", TimeStamp: time.Now(), JSONPool: fsutil.NewJSONHandlerPool()}
+	opctx := newTestOpctx(repo, time.Now())
 	t.Cleanup(opctx.Close)
 
 	err := Run(context.Background(), Request{
@@ -416,9 +410,6 @@ func TestTransactionLogsItsPhases(t *testing.T) {
 		Operation: &attrDocOperation{&docOperation{path: doc, value: "after"}},
 		Logger:    slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Command:   types.CommandAttrSet,
-		User:      opctx.User,
-		RepoPath:  repo,
-		Timestamp: opctx.TimeStamp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -551,21 +542,26 @@ func runDoc(t *testing.T, repo string, op Operation) error {
 
 func runDocCtx(t *testing.T, ctx context.Context, repo string, op Operation) error {
 	t.Helper()
-	opctx := &opcontext.OperationContext{
-		User:      "tester",
-		TimeStamp: time.Now(),
-		JSONPool:  fsutil.NewJSONHandlerPool(),
-	}
+	opctx := newTestOpctx(repo, time.Now())
 	t.Cleanup(opctx.Close)
 	return Run(ctx, Request{
 		Opctx:     opctx,
 		Operation: op,
 		Logger:    slog.New(slog.DiscardHandler),
 		Command:   types.CommandTag,
-		User:      opctx.User,
-		RepoPath:  repo,
-		Timestamp: opctx.TimeStamp,
 	})
+}
+
+// newTestOpctx is the context of an operation of user tester in repo, dated ts.
+func newTestOpctx(repo string, ts time.Time) *opcontext.OperationContext {
+	return &opcontext.OperationContext{
+		User:            "tester",
+		TimeStamp:       ts,
+		JSONPool:        fsutil.NewJSONHandlerPool(),
+		CurrRepoUID:     "repo",
+		RefConfigs:      map[string]config.RepoConfig{"repo": {RepoUID: "repo", RepoPath: repo}},
+		RefConfigsIndex: map[string]string{repo: "repo"},
+	}
 }
 
 func tidFiles(t *testing.T, repo string) []string {

@@ -39,11 +39,6 @@ func (c *Client) ProductAdd(
 		"create", create,
 	)
 
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
-
 	var aliasPath string
 	err = c.withOperation(
 		ctx,
@@ -72,16 +67,10 @@ func (c *Client) ProductAdd(
 				Create:      create,
 			}
 
-			if err := transaction.Run(ctx, transaction.Request{
+			if err := c.runTransaction(ctx, transaction.Request{
 				Opctx:     opctx,
-				Presenter: presenter,
 				Operation: op,
-				Logger:    c.logger,
-				Progress:  c.progress,
 				Command:   types.CommandProductAdd,
-				User:      opctx.User,
-				RepoPath:  refOrigin.RepoPath,
-				Timestamp: opctx.TimeStamp,
 				Ref:       refOrigin,
 			}); err != nil {
 				return err

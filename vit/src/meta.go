@@ -189,13 +189,9 @@ func (c *Client) runMeta(
 	set map[string]json.RawMessage,
 	rm []string,
 ) (*types.MetaResult, error) {
-	presenter, err := workspace.ResolvePresenter(ctx, c.logger)
-	if err != nil {
-		return nil, err
-	}
 
 	var out *types.MetaResult
-	err = c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
+	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		ref, err := resolveMetaInputRef(ctx, opctx, p)
 		if err != nil {
 			return err
@@ -208,18 +204,12 @@ func (c *Client) runMeta(
 		}
 
 		op := &operationMeta{Ref: ref, Set: set, Rm: rm}
-		if err := transaction.Run(
+		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
 				Opctx:     opctx,
-				Presenter: presenter,
 				Operation: op,
-				Logger:    c.logger,
-				Progress:  c.progress,
 				Command:   command,
-				User:      opctx.User,
-				RepoPath:  opctx.RepoPath(),
-				Timestamp: opctx.TimeStamp,
 				Ref:       ref,
 			},
 		); err != nil {
