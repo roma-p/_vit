@@ -4,7 +4,10 @@
 // Layout: per site, streamCount append streams, an entry going to the stream of its asset path (the
 // entries of an asset keep their order), each stream with its own lock,
 //
-//	.vit/history/<siteKey>/<NN>/seg-NNNNNN.jsonl
+//	.vit/history/<siteKey>/<NN>/seg-NNNNNN-<uid>.jsonl
+//
+// The uid makes each segment unique: a history reset writes segments of other names, so a cursor into
+// the former one is lost (ErrCursorLost), never read on into a new segment of the same number.
 package history
 
 import (
@@ -31,7 +34,7 @@ const (
 	lockName        = ".lock"
 	segmentPrefix   = "seg-"
 	segmentSuffix   = ".jsonl"
-	segmentFormat   = "seg-%06d.jsonl"
+	segmentFormat   = "seg-%06d-%s.jsonl"
 	streamCount     = 16
 	streamFormat    = "%02d"
 )
@@ -482,7 +485,7 @@ func nextSegmentName(currentPath string) string {
 		base = strings.TrimSuffix(base, segmentSuffix)
 		fmt.Sscanf(base, "%d", &n)
 	}
-	return fmt.Sprintf(segmentFormat, n+1)
+	return fmt.Sprintf(segmentFormat, n+1, fsutil.GenerateUID(8))
 }
 
 func readSegment(path string) ([]types.HistoryEntry, error) {

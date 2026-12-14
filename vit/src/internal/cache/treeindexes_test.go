@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vit/internal/fsutil"
-	"vit/internal/history"
 	"vit/internal/types"
 )
 
@@ -65,8 +63,9 @@ func TestTreeIndexesPublishANewVersionAndKeepTheFormerWhole(t *testing.T) {
 	}
 }
 
-// A version whose cursor points into a history reset (its stream gone) is read again, rebuilt from the
-// store.
+// A version whose cursor points into a history reset is read again, rebuilt from the store: here the
+// new history of the same stream is longer than the one the cursor followed, and the node it adds sits
+// before the place the cursor was at.
 func TestTreeIndexesRebuildAVersionWhoseHistoryWasReset(t *testing.T) {
 	repo := newCachedRepo(t)
 	c := NewTreeIndexes()
@@ -79,12 +78,8 @@ func TestTreeIndexesRebuildAVersionWhoseHistoryWasReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeNode(t, repo, "u2abcdef", types.TreeNodeTypeAsset, nil)
-	e := types.HistoryEntry{UID: fsutil.GenerateUID(8), NodeID: "u2abcdef", Changes: []types.StoreChange{{Kind: types.StoreKindTreeNode, ID: "u2abcdef"}}}
-	for _, entry := range []types.HistoryEntry{e, {Done: e.UID}} {
-		if err := history.Record(context.Background(), repo, "another-site", entry); err != nil {
-			t.Fatal(err)
-		}
-	}
+	recordNodeChange(t, repo, "u2abcdef")
+	recordNodeChange(t, repo, "u1abcdef")
 
 	got, err := c.Get(context.Background(), repo)
 	if err != nil || len(got.PathToID) != 2 {

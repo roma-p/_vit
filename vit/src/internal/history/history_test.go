@@ -50,7 +50,7 @@ func TestReadSinceCrossesSegments(t *testing.T) {
 	record(t, repo, "", "a")
 	_, c := readSince(t, repo, nil)
 	dir := streamDir(repo, "", "")
-	if err := os.WriteFile(fsutil.PathOS(dir, nextSegmentName("seg-000001.jsonl")), []byte(`{"uid":"b"}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(fsutil.PathOS(dir, nextSegmentName(activeSegment(t, dir))), []byte(`{"uid":"b"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	record(t, repo, "", "c")
@@ -68,7 +68,7 @@ func TestReadSinceCrossesSegments(t *testing.T) {
 func TestReadSinceSkipsATornLine(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
-	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	seg := activeSegment(t, streamDir(repo, "", ""))
 	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestHeadIsTheEndOfEveryStream(t *testing.T) {
 func TestReadSinceAtLocatesEachEntry(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "paris", "a")
-	seg := fsutil.PathOS(streamDir(repo, "paris", ""), fmt.Sprintf(segmentFormat, 1))
+	seg := activeSegment(t, streamDir(repo, "paris", ""))
 	if err := fsutil.AppendLine(seg, []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestALostLockIsTakenAgainAndTheEntryAppended(t *testing.T) {
 func TestAnEntryAppendedAfterATornLineIsRead(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
-	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	seg := activeSegment(t, streamDir(repo, "", ""))
 	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestReadSinceDoesNotReadASegmentReadAlready(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a")
 	_, c := readSince(t, repo, nil)
-	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	seg := activeSegment(t, streamDir(repo, "", ""))
 	if err := os.Chmod(seg, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestReadSinceReadsOnlyWhatWasAppended(t *testing.T) {
 	repo := t.TempDir()
 	record(t, repo, "", "a", "b")
 	_, c := readSince(t, repo, nil)
-	seg := fsutil.PathOS(streamDir(repo, "", ""), "seg-000001.jsonl")
+	seg := activeSegment(t, streamDir(repo, "", ""))
 	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -389,6 +389,10 @@ func TestACursorIntoAHistoryResetIsLost(t *testing.T) {
 			_ = os.RemoveAll(fsutil.PathOS(repo, ".vit", dirName))
 			record(t, repo, "", "b")
 		},
+		"replaced by a longer one": func(repo string, c Cursor) {
+			_ = os.RemoveAll(fsutil.PathOS(repo, ".vit", dirName))
+			record(t, repo, "", "b", "b2", "b3", "b4", "b5")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -401,4 +405,14 @@ func TestACursorIntoAHistoryResetIsLost(t *testing.T) {
 			}
 		})
 	}
+}
+
+// activeSegment is the path of the segment a stream appends to.
+func activeSegment(t *testing.T, dir string) string {
+	t.Helper()
+	path, _, err := findActiveSegment(dir)
+	if err != nil || path == "" {
+		t.Fatalf("no segment in %s: %v", dir, err)
+	}
+	return path
 }
