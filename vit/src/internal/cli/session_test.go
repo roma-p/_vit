@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,6 +139,73 @@ func TestASessionAnswersAPanicAndGoesOn(t *testing.T) {
 	}
 	if answers["2"].Error != nil || answers["2"].Result == nil {
 		t.Fatalf("the other command: %+v", answers["2"])
+	}
+}
+
+// A streamed run sends each line of its output as an output notification, all before its answer, which
+// only has its exit code.
+func TestASessionStreamsTheOutputOfARun(t *testing.T) {
+	base, cleanup := testutils.TempDir(t, "vit-session-*")
+	t.Cleanup(cleanup)
+	var setup bytes.Buffer
+	if code := Run(context.Background(), Request{Args: []string{"init", "repo"}, Dir: base, Stdout: &setup, Stderr: &setup}); code != 0 {
+		t.Fatalf("init: %s", setup.String())
+	}
+	in := `{"jsonrpc":"2.0","id":1,"method":"run","params":{"cwd":"` + filepath.Join(base, "repo") + `","args":["--json","ls","nowhere"],"stream":true}}` + "\n"
+	var out bytes.Buffer
+
+	Session(context.Background(), strings.NewReader(in), &out)
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var streamed []string
+	for _, line := range lines[:len(lines)-1] {
+		var n struct {
+			Method string       `json:"method"`
+			Params outputParams `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(line), &n); err != nil || n.Method != "output" || string(n.Params.ID) != "1" {
+			t.Fatalf("not an output notification of run 1: %s", line)
+		}
+		streamed = append(streamed, n.Params.Stream+": "+n.Params.Line)
+	}
+	var answer struct {
+		ID     json.RawMessage `json:"id"`
+		Result map[string]any  `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &answer); err != nil || string(answer.ID) != "1" {
+		t.Fatalf("last line is not the answer: %s", lines[len(lines)-1])
+	}
+	if answer.Result["exit"] != float64(1) || answer.Result["stdout"] != nil {
+		t.Fatalf("answer %v: want exit 1 and no output", answer.Result)
+	}
+	if !slices.ContainsFunc(streamed, func(l string) bool { return strings.HasPrefix(l, "stdout: ") && strings.Contains(l, "PointerNotFound") }) {
+		t.Fatalf("the error line was not streamed: %v", streamed)
+	}
+}
+
+// A last line written without its end of line is streamed too.
+func TestASessionStreamsALastLineWithoutEndOfLine(t *testing.T) {
+	var out bytes.Buffer
+	s := &session{out: &out, running: map[string]context.CancelFunc{}, runCommand: func(_ context.Context, r Request) int {
+		_, _ = io.WriteString(r.Stdout, "first\nla")
+		_, _ = io.WriteString(r.Stdout, "st")
+		return 0
+	}}
+
+	s.handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"run","params":{"args":["ls"],"stream":true}}`))
+	s.wg.Wait()
+
+	var streamed []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var n struct {
+			Params outputParams `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &n) == nil && n.Params.Stream == "stdout" {
+			streamed = append(streamed, n.Params.Line)
+		}
+	}
+	if !slices.Equal(streamed, []string{"first", "last"}) {
+		t.Fatalf("streamed %q", streamed)
 	}
 }
 

@@ -19,6 +19,8 @@ import (
 // stay between them. Every command is the user who started the session. It returns once in is closed and every command answered.
 //
 //	run    {"cwd": dir, "args": [command line]} -> {"exit": code, "stdout": text, "stderr": text}
+//	       with "stream": true, each line of its output is sent as it is written, in an output
+//	       notification {"id", "stream": "stdout"|"stderr", "line"}, and the answer only has its exit code
 //	cancel {"id": id of a run}, a notification: that command is cancelled
 func Session(ctx context.Context, in io.Reader, out io.Writer) int {
 	client, err := vit.NewClient(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
@@ -73,14 +75,27 @@ type rpcError struct {
 }
 
 type runParams struct {
-	Cwd  string   `json:"cwd"`
-	Args []string `json:"args"`
+	Cwd    string   `json:"cwd"`
+	Args   []string `json:"args"`
+	Stream bool     `json:"stream"`
 }
 
 type runResult struct {
 	Exit   int    `json:"exit"`
-	Stdout string `json:"stdout"`
-	Stderr string `json:"stderr"`
+	Stdout string `json:"stdout,omitempty"`
+	Stderr string `json:"stderr,omitempty"`
+}
+
+type rpcNotification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
+
+type outputParams struct {
+	ID     json.RawMessage `json:"id"`
+	Stream string          `json:"stream"`
+	Line   string          `json:"line"`
 }
 
 type cancelParams struct {
@@ -160,9 +175,54 @@ func (s *session) runOne(ctx context.Context, id json.RawMessage, p runParams) (
 			answer = rpcResponse{ID: id, Error: &rpcError{rpcInternalError, fmt.Sprintf("vit failed: %v", recovered)}}
 		}
 	}()
+	if p.Stream {
+		stdout := &lineNotifier{s: s, id: id, stream: "stdout"}
+		stderr := &lineNotifier{s: s, id: id, stream: "stderr"}
+		code := s.runCommand(ctx, Request{Args: p.Args, Dir: p.Cwd, Stdout: stdout, Stderr: stderr, Client: s.client})
+		stdout.flush()
+		stderr.flush()
+		return rpcResponse{ID: id, Result: runResult{Exit: code}}
+	}
 	var stdout, stderr bytes.Buffer
 	code := s.runCommand(ctx, Request{Args: p.Args, Dir: p.Cwd, Stdout: &stdout, Stderr: &stderr, Client: s.client})
 	return rpcResponse{ID: id, Result: runResult{Exit: code, Stdout: stdout.String(), Stderr: stderr.String()}}
+}
+
+// lineNotifier sends each line written to it as an output notification of its run, once the line is whole.
+type lineNotifier struct {
+	s       *session
+	id      json.RawMessage
+	stream  string
+	mu      sync.Mutex
+	pending []byte
+}
+
+func (w *lineNotifier) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pending = append(w.pending, p...)
+	for {
+		end := bytes.IndexByte(w.pending, '\n')
+		if end < 0 {
+			return len(p), nil
+		}
+		w.send(string(w.pending[:end]))
+		w.pending = w.pending[end+1:]
+	}
+}
+
+// flush sends the last line, written without its end of line.
+func (w *lineNotifier) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.pending) > 0 {
+		w.send(string(w.pending))
+		w.pending = nil
+	}
+}
+
+func (w *lineNotifier) send(line string) {
+	w.s.write(rpcNotification{JSONRPC: "2.0", Method: "output", Params: outputParams{ID: w.id, Stream: w.stream, Line: line}})
 }
 
 func (s *session) cancel(id json.RawMessage) {

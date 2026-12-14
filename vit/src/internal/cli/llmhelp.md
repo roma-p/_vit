@@ -133,6 +133,9 @@ started the session: a session serves one user.
 - `{"jsonrpc":"2.0","id":7,"method":"run","params":{"cwd":"<dir>","args":["--json","ls","anim"]}}`:
   runs one command line from `cwd` (relative paths and `:/` are read from it); the answer is
   `{"jsonrpc":"2.0","id":7,"result":{"exit":0,"stdout":"...","stderr":"..."}}`, the output whole.
+- With `"stream": true` in the params of `run`, each line of the output is sent as soon as it is written,
+  in a notification `{"jsonrpc":"2.0","method":"output","params":{"id":7,"stream":"stdout","line":"..."}}`
+  (progress included), and the answer only carries `exit`.
 - `{"jsonrpc":"2.0","method":"cancel","params":{"id":7}}` cancels the command 7 (no answer of its own).
 - Answers come in the order commands end, not the order they were sent: match them by id. An id still
   running is refused (-32600), and so is a `run` without id.
