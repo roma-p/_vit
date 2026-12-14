@@ -26,7 +26,7 @@ func newCachedRepo(t *testing.T) string {
 // Nothing new in the history: every operation gets the same version, without reading the index file.
 func TestTreeIndexesGiveTheSameVersionWhenNothingChanged(t *testing.T) {
 	repo := newCachedRepo(t)
-	c := NewTreeIndexes()
+	c := NewTreeIndexes(NewAssets())
 	first, err := c.Get(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestTreeIndexesGiveTheSameVersionWhenNothingChanged(t *testing.T) {
 // A node changed in the history publishes a new version with it; the version held before stays whole.
 func TestTreeIndexesPublishANewVersionAndKeepTheFormerWhole(t *testing.T) {
 	repo := newCachedRepo(t)
-	c := NewTreeIndexes()
+	c := NewTreeIndexes(NewAssets())
 	former, err := c.Get(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestTreeIndexesPublishANewVersionAndKeepTheFormerWhole(t *testing.T) {
 // before the place the cursor was at.
 func TestTreeIndexesRebuildAVersionWhoseHistoryWasReset(t *testing.T) {
 	repo := newCachedRepo(t)
-	c := NewTreeIndexes()
+	c := NewTreeIndexes(NewAssets())
 	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
 	recordNodeChange(t, repo, "u1abcdef")
 	if _, err := c.Get(context.Background(), repo); err != nil {
@@ -96,7 +96,7 @@ func TestTreeIndexesWriteTheFileOnlyOnceItLagsTooFar(t *testing.T) {
 	RewriteLag = 4
 	t.Cleanup(func() { RewriteLag = lag })
 	repo := newCachedRepo(t)
-	c := NewTreeIndexes()
+	c := NewTreeIndexes(NewAssets())
 	if _, err := c.Get(context.Background(), repo); err != nil {
 		t.Fatal(err)
 	}

@@ -13,28 +13,23 @@ import (
 // ChangedTreeNodes reads again the tree nodes intents changed since cursor (history.ChangesSince):
 // the nodes read, the ids of those gone, and the cursor a cache keeps along with them.
 func ChangedTreeNodes(ctx context.Context, repoPath string, cursor history.Cursor) (*ChangedNodes, error) {
-	changes, err := history.ChangesSince(repoPath, cursor, types.StoreKindTreeNode)
-	if err != nil {
-		return nil, newErrHistoryRead(err)
-	}
-	ids := make([]string, 0, len(changes.Objects))
-	for _, c := range changes.Objects {
-		ids = append(ids, c.ID)
-	}
-	nodes, gone, err := fsutil.ReadStoreObjects[types.TreeNode](ctx, repoPath, types.StoreKindTreeNode, ids, confirmTries)
-	if err != nil {
-		return nil, newErrInternal(err, "failed to read the changed tree nodes")
-	}
-	return &ChangedNodes{Nodes: nodes, Gone: gone, Next: changes.Next, Read: changes.Read}, nil
+	return changedObjects(ctx, repoPath, cursor, types.StoreKindTreeNode)
 }
 
-// ChangedNodes is what ChangedTreeNodes read: the nodes, the ids of those gone, the cursor to keep and
-// how many history entries were read.
+// ChangedTreeNodesAndAssets is ChangedTreeNodes that also lists the assets intents changed, without
+// reading them: one read of the history for the tree index and the assets a client keeps.
+func ChangedTreeNodesAndAssets(ctx context.Context, repoPath string, cursor history.Cursor) (*ChangedNodes, error) {
+	return changedObjects(ctx, repoPath, cursor, types.StoreKindTreeNode, types.StoreKindAsset)
+}
+
+// ChangedNodes is what ChangedTreeNodes read: the nodes, the ids of those gone, the uids of the assets
+// changed (ChangedTreeNodesAndAssets only), the cursor to keep and how many history entries were read.
 type ChangedNodes struct {
-	Nodes map[string]*types.TreeNode
-	Gone  []string
-	Next  history.Cursor
-	Read  int
+	Nodes  map[string]*types.TreeNode
+	Gone   []string
+	Assets []string
+	Next   history.Cursor
+	Read   int
 }
 
 func ScanTreeNodeFiles(repoPath string) ([]string, error) {
@@ -91,3 +86,23 @@ func ReadTreeNodes(ctx context.Context, paths []string) ([]*types.TreeNode, erro
 // confirmTries is how many reads confirm a store file missing: on a network filesystem a file just
 // written may look missing to one read.
 const confirmTries = 3
+
+func changedObjects(ctx context.Context, repoPath string, cursor history.Cursor, kinds ...types.StoreKind) (*ChangedNodes, error) {
+	changes, err := history.ChangesSince(repoPath, cursor, kinds...)
+	if err != nil {
+		return nil, newErrHistoryRead(err)
+	}
+	var nodeIDs, assetUIDs []string
+	for _, c := range changes.Objects {
+		if c.Kind == types.StoreKindAsset {
+			assetUIDs = append(assetUIDs, c.ID)
+		} else {
+			nodeIDs = append(nodeIDs, c.ID)
+		}
+	}
+	nodes, gone, err := fsutil.ReadStoreObjects[types.TreeNode](ctx, repoPath, types.StoreKindTreeNode, nodeIDs, confirmTries)
+	if err != nil {
+		return nil, newErrInternal(err, "failed to read the changed tree nodes")
+	}
+	return &ChangedNodes{Nodes: nodes, Gone: gone, Assets: assetUIDs, Next: changes.Next, Read: changes.Read}, nil
+}
