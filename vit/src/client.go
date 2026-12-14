@@ -28,6 +28,17 @@ func NewClient(ctx context.Context, logger *slog.Logger, progress types.Progress
 	}, nil
 }
 
+// WithOutput returns the client writing its logs and its progress to these, for one request: its caches are
+// the same, shared with the client it comes from.
+func (c *Client) WithOutput(logger *slog.Logger, progress types.ProgressWriter) *Client {
+	if progress == nil {
+		progress = &types.ProgressWriterEmpty{}
+	}
+	withOutput := *c
+	withOutput.logger, withOutput.progress = logger, progress
+	return &withOutput
+}
+
 func (c *Client) Dispose() {
 }
 

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -17,25 +18,33 @@ import (
 func Main() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	return Run(ctx, Request{Args: os.Args[1:], Stdout: os.Stdout, Stderr: os.Stderr})
+}
 
-	if len(os.Args) == 2 && os.Args[1] == helpLLMFlag {
-		return handleHelpLLM()
+// Run runs one command and returns its exit code. It touches no state of the process (its arguments, its
+// current directory, its standard output): one process may run many at once.
+func Run(ctx context.Context, r Request) int {
+	if r.Dir != "" {
+		ctx = fsutil.WithWorkDir(ctx, r.Dir)
+	}
+	if len(r.Args) == 1 && r.Args[0] == helpLLMFlag {
+		return handleHelpLLM(r)
 	}
 
-	findRet := cmdDefinition.FindCmdTree(os.Args[1:])
+	findRet := cmdDefinition.FindCmdTree(r.Args)
 
 	// handling command errors / edge case.
 	switch findRet.Code {
 	case clicore.CmdFoundButNoArgs:
-		return handleCmdFoundButNoArgs(&findRet)
+		return handleCmdFoundButNoArgs(r, &findRet)
 	case clicore.CmdFoundAndHelpAsked:
-		return handleCmdFoundAndHelpAsked(&findRet)
+		return handleCmdFoundAndHelpAsked(r, &findRet)
 	case clicore.OnCmdBranchButNoArgs:
-		return handleOnBranchButNoArgs(&findRet)
+		return handleOnBranchButNoArgs(r, &findRet)
 	case clicore.OnCmdBranchAndHelpAsked:
-		return handleOnBranchAndHelpAsked(&findRet)
+		return handleOnBranchAndHelpAsked(r, &findRet)
 	case clicore.CmdNotFound:
-		return handleCmdNotFound(&findRet)
+		return handleCmdNotFound(r, &findRet)
 	case clicore.CmdFound:
 		{
 		} // normal scenario handled below.
@@ -43,22 +52,29 @@ func Main() int {
 		panic("unreachable")
 	}
 
-	subcmdparser := findRet.CmdParser
+	subcmdparser := findRet.CmdParser.Clone()
 	usageErr := subcmdparser.Parse(findRet.Args)
 
 	output := clicore.NewOutput(clicore.OutputOpt{
 		JSON:    *subcmdparser.GetFlag("json").(*bool),
 		Debug:   *subcmdparser.GetFlag("debug").(*bool),
 		Verbose: *subcmdparser.GetFlag("v").(*bool),
+		Stdout:  r.Stdout,
+		Stderr:  r.Stderr,
 	})
 
 	if usageErr != nil {
-		return handleCmdError(buildMinimalOutput(), usageErr)
+		return handleCmdError(buildMinimalOutput(r), usageErr)
 	}
 
-	client, err := vit.NewClient(ctx, output.Logger, output)
-	if err != nil {
-		return output.Process(nil, err)
+	client := r.Client
+	if client == nil {
+		var err error
+		if client, err = vit.NewClient(ctx, output.Logger, output); err != nil {
+			return output.Process(nil, err)
+		}
+	} else {
+		client = client.WithOutput(output.Logger, output)
 	}
 
 	cliResult, err := findRet.CmdFunc(ctx, client, subcmdparser)
@@ -74,33 +90,44 @@ func Main() int {
 	return output.Process(cliResult, err)
 }
 
-func handleCmdFoundButNoArgs(findRet *clicore.FindCmdResult) int {
-	return buildMinimalOutput().ProcessUsageError(
+// Request is one command to run: its arguments (without the program name), the directory its relative
+// paths are read from (the current directory of the process when empty), and the writers of its output.
+// Client, when given, is shared with other commands: its caches outlive the command.
+type Request struct {
+	Args   []string
+	Dir    string
+	Stdout io.Writer
+	Stderr io.Writer
+	Client *vit.Client
+}
+
+func handleCmdFoundButNoArgs(r Request, findRet *clicore.FindCmdResult) int {
+	return buildMinimalOutput(r).ProcessUsageError(
 		usageNoArgs, findRet.CmdParser.Usage, "command", findRet.CmdName,
 	)
 }
 
-func handleCmdFoundAndHelpAsked(findRet *clicore.FindCmdResult) int {
-	output := buildMinimalOutput()
+func handleCmdFoundAndHelpAsked(r Request, findRet *clicore.FindCmdResult) int {
+	output := buildMinimalOutput(r)
 	output.HumanReadableToStd(findRet.CmdParser.Usage, false)
 	return clicore.ExitSuccess
 }
 
-func handleOnBranchButNoArgs(findRet *clicore.FindCmdResult) int {
-	return buildMinimalOutput().ProcessUsageError(
+func handleOnBranchButNoArgs(r Request, findRet *clicore.FindCmdResult) int {
+	return buildMinimalOutput(r).ProcessUsageError(
 		usageNoSubcommand, rootHelpFooter(findRet), "command", findRet.CmdName,
 	)
 }
 
-func handleOnBranchAndHelpAsked(findRet *clicore.FindCmdResult) int {
-	output := buildMinimalOutput()
+func handleOnBranchAndHelpAsked(r Request, findRet *clicore.FindCmdResult) int {
+	output := buildMinimalOutput(r)
 	output.HumanReadableToStd(rootHelpFooter(findRet), false)
 	return clicore.ExitSuccess
 }
 
-func handleHelpLLM() int {
+func handleHelpLLM(r Request) int {
 	help, err := llmHelp()
-	output := buildMinimalOutput()
+	output := buildMinimalOutput(r)
 	if err != nil {
 		return output.Process(nil, err)
 	}
@@ -115,8 +142,8 @@ func rootHelpFooter(findRet *clicore.FindCmdResult) []string {
 	return append(findRet.Usage, "", "For agents: vit "+helpLLMFlag+" (concepts, rules and every command)")
 }
 
-func handleCmdNotFound(findRet *clicore.FindCmdResult) int {
-	output := buildMinimalOutput()
+func handleCmdNotFound(r Request, findRet *clicore.FindCmdResult) int {
+	output := buildMinimalOutput(r)
 	output.Logger.Error("invalid command", "command", findRet.CmdName)
 	message := append([]string{fmt.Sprintf("unknown command: %s", findRet.CmdName)}, findRet.Usage...)
 	return output.ProcessUsageError(usageUnknownCommand, message, "command", findRet.CmdName)
@@ -131,13 +158,15 @@ func handleCmdError(output *clicore.Output, err *clicore.UsageError) int {
 	return output.ProcessUsageError(string(err.ErrorType), []string{err.Message}, "command", err.Command)
 }
 
-func buildMinimalOutput() *clicore.Output {
+func buildMinimalOutput(r Request) *clicore.Output {
 	// minimal output use to capture basic flagset
 	// to try to catch stderr/out/log related flags in case of error.
 	return clicore.NewOutput(clicore.OutputOpt{
-		JSON:    hasFlag(os.Args[1:], "json"),
-		Debug:   hasFlag(os.Args[1:], "debug"),
-		Verbose: hasFlag(os.Args[1:], "v"),
+		JSON:    hasFlag(r.Args, "json"),
+		Debug:   hasFlag(r.Args, "debug"),
+		Verbose: hasFlag(r.Args, "v"),
+		Stdout:  r.Stdout,
+		Stderr:  r.Stderr,
 	})
 }
 
