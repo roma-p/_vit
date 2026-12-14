@@ -554,3 +554,60 @@ func TestAttrIndexesServeOperationsAtOnce(t *testing.T) {
 		t.Fatalf("after the writes: %v %v", shards["task"].Values, err)
 	}
 }
+
+// A shard followed in memory by a long-lived client is not written again after each change, as every
+// client following the repo would: only once it lags RewriteLag entries behind. A client reading it
+// from its file still writes it back when its values changed.
+func TestAFollowedAttrShardIsWrittenOnlyOnceItLagsTooFar(t *testing.T) {
+	lag := RewriteLag
+	RewriteLag = 4
+	t.Cleanup(func() { RewriteLag = lag })
+	repo := t.TempDir()
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "anim"})
+	indexes := NewAttrIndexes()
+	shards := func(c *AttrIndexes) map[string]*AttrShard {
+		t.Helper()
+		got, err := c.Shards(context.Background(), repo, []string{"task"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	diskValues := func() map[string][]string {
+		t.Helper()
+		disk, err := readAttrShard(repo, "task", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return disk.Values
+	}
+	shards(indexes)
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "mod"})
+	recordAttr(t, repo, "u1", "task")
+	shards(indexes)
+
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "lay"})
+	recordAttr(t, repo, "u1", "task")
+	if got := shards(indexes)["task"].Values; got["lay"] == nil {
+		t.Fatalf("followed: %v", got)
+	}
+	if disk := diskValues(); disk["lay"] != nil {
+		t.Fatalf("written after a change followed in memory: %v", disk)
+	}
+
+	if got := shards(NewAttrIndexes())["task"].Values; got["lay"] == nil {
+		t.Fatalf("another client: %v", got)
+	}
+	if disk := diskValues(); disk["lay"] == nil {
+		t.Fatalf("a client reading the shard from its file did not write its change back: %v", disk)
+	}
+
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "cfx"})
+	recordAttr(t, repo, "u1", "task")
+	writeNode(t, repo, "u1", types.TreeNodeTypeAsset, map[string]string{"task": "fx"})
+	recordAttr(t, repo, "u1", "task")
+	shards(indexes)
+	if disk := diskValues(); disk["fx"] == nil {
+		t.Fatalf("not written once RewriteLag entries behind: %v", disk)
+	}
+}

@@ -115,10 +115,3 @@ func Rebuild[T any](
 // RewriteLag is how many history entries a cache file may lag behind before it is rewritten though
 // none of its data changed.
 var RewriteLag = 1000
-
-// MustBeWritten tells whether a cache file is written after following the history: when its data
-// changed, or when the history to read again behind it grew too long.
-func MustBeWritten(dataChanged bool, entriesRead int) bool {
-	historyBehindIsLong := entriesRead >= RewriteLag
-	return dataChanged || historyBehindIsLong
-}

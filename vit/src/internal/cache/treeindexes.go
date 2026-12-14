@@ -18,8 +18,9 @@ type TreeIndexes struct {
 }
 
 type sharedTreeIndex struct {
-	mu      sync.Mutex // one refresh of this repo at a time: the other repos are never blocked by it
-	version *TreeIndex
+	mu        sync.Mutex // one refresh of this repo at a time: the other repos are never blocked by it
+	version   *TreeIndex
+	unwritten int // history entries followed in memory since the file was last read or written
 }
 
 func NewTreeIndexes() *TreeIndexes {
@@ -57,12 +58,20 @@ func (c *TreeIndexes) Get(ctx context.Context, repoPath string) (*TreeIndex, err
 	}
 
 	// 3. a new version: a copy when rows change, else the same rows (they never change) with the new
-	//    cursor; the file is kept up to date as by a single command.
-	next, err := shared.version.next(repoPath, changed)
+	//    cursor. The file is written only once it lags too far: a long-lived client following every
+	//    change would write it again after each one, as many times as clients follow the repo.
+	next, err := shared.version.next(changed)
 	if err != nil {
 		return nil, err
 	}
 	shared.version = next
+	shared.unwritten += changed.Read
+	if shared.unwritten >= RewriteLag {
+		if err := keepTreeIndex(repoPath, next); err != nil {
+			return nil, err
+		}
+		shared.unwritten = 0
+	}
 	return next, nil
 }
 
@@ -84,6 +93,6 @@ func (s *sharedTreeIndex) readFromFile(ctx context.Context, repoPath string) (*T
 	if err != nil {
 		return nil, err
 	}
-	s.version = version
+	s.version, s.unwritten = version, 0
 	return version, nil
 }

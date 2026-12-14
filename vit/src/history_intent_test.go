@@ -144,8 +144,12 @@ func TestTheAttributeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
 	}
 }
 
+// treeIndexRows reads the rows of the tree index file as the next command leaves it: a new client reads
+// the file, follows the history and writes it back when rows changed (a long-lived client does not).
 func treeIndexRows(t *testing.T, repo string) []any {
 	t.Helper()
+	next := must(vit.NewClient(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), nil))
+	must(next.Ls(ctx, repo, types.LsRequest{}))
 	b, err := os.ReadFile(filepath.Join(repo, ".vit", "cache", "tree_index.json"))
 	if err != nil {
 		t.Fatal(err)

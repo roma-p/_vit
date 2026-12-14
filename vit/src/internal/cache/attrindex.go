@@ -39,6 +39,9 @@ type attrIndex struct {
 type AttrShard struct {
 	Cursor history.Cursor      `json:"cursor"`
 	Values map[string][]string `json:"values"`
+
+	followed  bool // caught up in memory at least once since read from its file
+	unwritten int  // history entries followed in memory since its file was last read or written
 }
 
 // attrIndexBuild is what the last full build of the index left: its history cursor and the keys it
@@ -243,8 +246,10 @@ func (i *attrIndex) refreshShardsFromHistory(ctx context.Context, shards map[str
 		}
 	}
 
-	// 3. move every asked shard to the same cursor; write it only when its values changed or when the
-	//    history to replay behind its file grew too long.
+	// 3. move every asked shard to the same cursor. A shard just read from its file is written back
+	//    when its values changed; a shard already followed in memory (a long-lived client) only when the
+	//    history to replay behind its file grew too long, else every client following the repo would
+	//    write it again after each change.
 	for k, s := range out {
 		if maps.Equal(s.Cursor, next) {
 			continue
@@ -254,8 +259,13 @@ func (i *attrIndex) refreshShardsFromHistory(ctx context.Context, shards map[str
 			out[k] = s
 		}
 		s.Cursor = next
-		if MustBeWritten(changedKeys[k], changed.Read) {
+		s.unwritten += changed.Read
+		isJustReadFromFile := !s.followed
+		mustWrite := changedKeys[k] && isJustReadFromFile || s.unwritten >= RewriteLag
+		s.followed = true
+		if mustWrite {
 			storeAttrShard(i.repoPath, k, s)
+			s.unwritten = 0
 		}
 	}
 	return out, nil
@@ -264,7 +274,9 @@ func (i *attrIndex) refreshShardsFromHistory(ctx context.Context, shards map[str
 // newVersion returns a version of the shard to change: its own map of values, the uid lists still shared
 // until insert or drop copies the one it changes.
 func (s *AttrShard) newVersion() *AttrShard {
-	return &AttrShard{Cursor: s.Cursor, Values: maps.Clone(s.Values)}
+	next := *s
+	next.Values = maps.Clone(s.Values)
+	return &next
 }
 
 func (s *AttrShard) insert(value, uid string) {

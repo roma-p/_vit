@@ -2,10 +2,12 @@ package cache
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"vit/internal/history"
 	"vit/internal/types"
 )
 
@@ -84,5 +86,46 @@ func TestTreeIndexesRebuildAVersionWhoseHistoryWasReset(t *testing.T) {
 	got, err := c.Get(context.Background(), repo)
 	if err != nil || len(got.PathToID) != 2 {
 		t.Fatalf("after the history reset: %v (%v)", got, err)
+	}
+}
+
+// A client following the history in memory does not write the file again after each change, as every
+// client following the repo would: only once it lags RewriteLag entries behind.
+func TestTreeIndexesWriteTheFileOnlyOnceItLagsTooFar(t *testing.T) {
+	lag := RewriteLag
+	RewriteLag = 4
+	t.Cleanup(func() { RewriteLag = lag })
+	repo := newCachedRepo(t)
+	c := NewTreeIndexes()
+	if _, err := c.Get(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	fileCursor := func() history.Cursor {
+		t.Helper()
+		idx, err := readTreeIndex(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return idx.Cursor
+	}
+	written := fileCursor()
+
+	writeNode(t, repo, "u1abcdef", types.TreeNodeTypeAsset, nil)
+	recordNodeChange(t, repo, "u1abcdef")
+	got, err := c.Get(context.Background(), repo)
+	if err != nil || len(got.PathToID) != 1 {
+		t.Fatalf("followed: %v (%v)", got, err)
+	}
+	if !maps.Equal(fileCursor(), written) {
+		t.Fatal("the file was written after one change followed in memory")
+	}
+
+	writeNode(t, repo, "u2abcdef", types.TreeNodeTypeAsset, nil)
+	recordNodeChange(t, repo, "u2abcdef")
+	if _, err := c.Get(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if maps.Equal(fileCursor(), written) {
+		t.Fatal("the file was not written once RewriteLag entries behind")
 	}
 }

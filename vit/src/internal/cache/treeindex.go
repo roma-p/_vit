@@ -165,7 +165,11 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 	if err != nil {
 		return err
 	}
-	return keepTreeIndex(repoPath, t, rowChanged, changed.Read)
+	mustWrite := rowChanged || changed.Read >= RewriteLag
+	if !mustWrite {
+		return nil
+	}
+	return keepTreeIndex(repoPath, t)
 }
 
 // apply sets the nodes changed in the index and removes those gone: a node created or moved gets its path
@@ -205,29 +209,21 @@ func (t *TreeIndex) apply(changed *ChangedNodes) (bool, error) {
 }
 
 // next is the version of a shared index after changes, leaving it whole: a copy with the changes applied
-// when rows change, else the same rows with the new cursor. The file is kept up to date.
-func (t *TreeIndex) next(repoPath string, changed *ChangedNodes) (*TreeIndex, error) {
+// when rows change, else the same rows with the new cursor.
+func (t *TreeIndex) next(changed *ChangedNodes) (*TreeIndex, error) {
 	hasRowChanges := len(changed.Nodes) > 0 || len(changed.Gone) > 0
 	next := &TreeIndex{IDToPath: t.IDToPath, PathToID: t.PathToID}
 	if hasRowChanges {
 		next = t.Clone()
 	}
-	rowChanged, err := next.apply(changed)
-	if err != nil {
-		return nil, err
-	}
-	if err := keepTreeIndex(repoPath, next, rowChanged, changed.Read); err != nil {
+	if _, err := next.apply(changed); err != nil {
 		return nil, err
 	}
 	return next, nil
 }
 
-// keepTreeIndex writes the index file when a row changed, or when the history to read again behind it
-// grew too long.
-func keepTreeIndex(repoPath string, t *TreeIndex, rowChanged bool, entriesRead int) error {
-	if !MustBeWritten(rowChanged, entriesRead) {
-		return nil
-	}
+// keepTreeIndex writes the index file.
+func keepTreeIndex(repoPath string, t *TreeIndex) error {
 	if err := writeTreeIndex(repoPath, t); err != nil {
 		return newErrInternal(err, "failed to write tree index")
 	}
