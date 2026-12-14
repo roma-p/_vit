@@ -4,8 +4,11 @@ VIT Python API
 Generated automatically from VIT CLI command tree.
 """
 
+import itertools
 import json
 import logging
+import os
+import queue
 import subprocess
 import threading
 from typing import Optional, Dict, Any, List, Union, Iterator, TypedDict
@@ -43,7 +46,12 @@ class EmptyResult(TypedDict):
 GenericResult = Dict[str, Any]
 
 class VitClient:
-    """VIT Python API Client"""
+    """VIT Python API Client.
+
+    The client runs its commands in one `vit session`, started at its first command and kept for the
+    next ones (vit keeps its caches between them): close() it, or use the client in a `with` block.
+    Commands may run at once from several threads.
+    """
 
     def __init__(self, vit_binary_path: str, logger: Optional[logging.Logger] = None):
         """
@@ -55,6 +63,24 @@ class VitClient:
         """
         self.vit_binary_path = vit_binary_path
         self.logger = logger
+        self._session: Optional[subprocess.Popen] = None
+        self._session_lock = threading.Lock()
+        self._runs: Dict[int, "queue.Queue"] = {}
+        self._ids = itertools.count(1)
+
+    def close(self) -> None:
+        """End the vit session of the client, once the commands it was sent are answered."""
+        with self._session_lock:
+            if self._session is not None:
+                self._session.stdin.close()
+                self._session.wait()
+                self._session = None
+
+    def __enter__(self) -> "VitClient":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
 
     # Generated methods
 {{range .Methods}}
@@ -105,9 +131,9 @@ class VitClient:
 {{end}}
     def _run(self, args: List[str]) -> Iterator[Dict[str, Any]]:
         """
-        Run a VIT command as a generator.
+        Run a VIT command as a generator, in the session of the client.
 
-        Yields NDJSON progress updates and returns the final result.
+        Yields NDJSON progress updates as vit writes them and returns the final result.
 
         Args:
             args: Command arguments
@@ -122,56 +148,18 @@ class VitClient:
             VitError: If the command fails
         """
         # Always add --json and -v flags
-        cmd = [self.vit_binary_path, "--json", "-v"] + args
-
+        run_id, lines = self._start(["--json", "-v"] + args)
+        result_lines = []
+        error_line = None
         try:
-            process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1  # Line buffered
-            )
-
-            # Handle stderr in a separate thread for logging
-            def process_stderr():
-                if process.stderr:
-                    for line in process.stderr:
-                        line = line.strip()
-                        if not line or not self.logger:
-                            continue
-                        try:
-                            log_msg = json.loads(line)
-                            # Standard slog JSON format has "level" and "msg" fields
-                            if "level" in log_msg and "msg" in log_msg:
-                                level = log_msg.get("level", "INFO").upper()
-                                msg = log_msg.get("msg", "")
-
-                                # Extract attributes (everything except time, level, msg)
-                                attrs = {k: v for k, v in log_msg.items()
-                                       if k not in ("time", "level", "msg")}
-
-                                # Map VIT log level to Python logging level
-                                py_level = getattr(logging, level, logging.INFO)
-
-                                # Log with extra attributes
-                                if attrs:
-                                    self.logger.log(py_level, msg, extra=attrs)
-                                else:
-                                    self.logger.log(py_level, msg)
-                        except (json.JSONDecodeError, AttributeError):
-                            # Skip non-JSON lines or malformed log messages
-                            pass
-
-            # Start stderr processing thread
-            stderr_thread = threading.Thread(target=process_stderr, daemon=True)
-            stderr_thread.start()
-
-            # Read stdout line by line (NDJSON format)
-            result_lines = []
-            error_line = None
-
-            for line in process.stdout:
+            while True:
+                stream, line = lines.get()
+                if stream == "answer":
+                    answer = line
+                    break
+                if stream == "stderr":
+                    self._log(line)
+                    continue
                 line = line.strip()
                 if not line:
                     continue
@@ -179,67 +167,138 @@ class VitClient:
                 # Parse NDJSON line
                 try:
                     data = json.loads(line)
-                    msg_type = data.get("type")
-
-                    if msg_type == "progress":
-                        # Progress update - yield it
-                        yield data
-                    elif msg_type == "output":
-                        # Result line - collect it
-                        result = data.get("result", {})
-                        # Handle StringResult with "string" field
-                        if isinstance(result, dict) and "string" in result:
-                            result_lines.append(result["string"])
-                        # Handle StringListResult with "string_list" field
-                        elif isinstance(result, dict) and "string_list" in result:
-                            result_lines.extend(result["string_list"])
-                        # Handle complex result types (e.g., AssetInfoResult)
-                        else:
-                            # Return the full result object
-                            return result
-                    elif msg_type == "error":
-                        # Error line - save for later
-                        error_line = data
                 except json.JSONDecodeError:
                     # Not valid JSON, skip
-                    pass
-
-            # Wait for process to complete
-            returncode = process.wait()
-
-            # Wait for stderr thread to finish
-            stderr_thread.join(timeout=1.0)
-
-            if returncode == 0:
-                # Success - return collected result lines as string_list
-                return {"string_list": result_lines}
-            else:
-                # Error - raise exception from error line
-                if error_line and "error" in error_line:
-                    err = error_line["error"]
-                    error_type = err.get("type", "unknown")
-
-                    if error_type == "standard":
-                        raise VitStandardError(
-                            command=" ".join(args),
-                            name=err.get("name", "UnknownError"),
-                            message=err.get("message", []),
-                            extra=err.get("extra", {})
-                        )
-                    elif error_type == "internal":
-                        raise VitInternalError(
-                            command=" ".join(args),
-                            message="\n".join(err.get("message", ["Internal error"]))
-                        )
+                    continue
+                msg_type = data.get("type")
+                if msg_type == "progress":
+                    # Progress update - yield it
+                    yield data
+                elif msg_type == "output":
+                    # Result line - collect it
+                    result = data.get("result", {})
+                    # Handle StringResult with "string" field
+                    if isinstance(result, dict) and "string" in result:
+                        result_lines.append(result["string"])
+                    # Handle StringListResult with "string_list" field
+                    elif isinstance(result, dict) and "string_list" in result:
+                        result_lines.extend(result["string_list"])
+                    # Handle complex result types (e.g., AssetInfoResult)
                     else:
-                        raise VitError(
-                            command=" ".join(args),
-                            message=err.get("raw_err", "Unknown error")
-                        )
-                else:
-                    raise VitError(" ".join(args), "Command failed with no error message")
+                        # Return the full result object
+                        return result
+                elif msg_type == "error":
+                    # Error line - save for later
+                    error_line = data
+        finally:
+            self._runs.pop(run_id, None)
 
+        if answer is None:
+            raise VitError(" ".join(args), "the vit session ended")
+        if "error" in answer:
+            raise VitError(" ".join(args), answer["error"].get("message", "vit session error"))
+        if answer.get("result", {}).get("exit", 1) == 0:
+            # Success - return collected result lines as string_list
+            return {"string_list": result_lines}
+
+        # Error - raise exception from error line
+        if error_line and "error" in error_line:
+            err = error_line["error"]
+            error_type = err.get("type", "unknown")
+
+            if error_type == "standard":
+                raise VitStandardError(
+                    command=" ".join(args),
+                    name=err.get("name", "UnknownError"),
+                    message=err.get("message", []),
+                    extra=err.get("extra", {})
+                )
+            elif error_type == "internal":
+                raise VitInternalError(
+                    command=" ".join(args),
+                    message="\n".join(err.get("message", ["Internal error"]))
+                )
+            else:
+                raise VitError(
+                    command=" ".join(args),
+                    message=err.get("raw_err", "Unknown error")
+                )
+        raise VitError(" ".join(args), "Command failed with no error message")
+
+    def _start(self, args: List[str]):
+        """Send one command to the session, started if needed: returns its id and the queue its output
+        lines then its answer arrive on."""
+        with self._session_lock:
+            if self._session is None or self._session.poll() is not None:
+                self._session = self._open_session()
+            run_id = next(self._ids)
+            lines: "queue.Queue" = queue.Queue()
+            self._runs[run_id] = lines
+            request = {"jsonrpc": "2.0", "id": run_id, "method": "run",
+                       "params": {"cwd": os.getcwd(), "args": args, "stream": True}}
+            self._session.stdin.write(json.dumps(request) + "\n")
+            self._session.stdin.flush()
+        return run_id, lines
+
+    def _open_session(self) -> subprocess.Popen:
+        try:
+            session = subprocess.Popen(
+                [self.vit_binary_path, "session"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1  # Line buffered
+            )
         except FileNotFoundError:
             raise VitError("system", f"VIT binary not found: {self.vit_binary_path}")
-            return  # Make this a generator even in error case
-            yield  # Unreachable but makes this a generator function
+        threading.Thread(target=self._read_session, args=(session,), daemon=True).start()
+        return session
+
+    def _read_session(self, session: subprocess.Popen) -> None:
+        """Dispatch what the session writes to the commands waiting for it."""
+        for line in session.stdout:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if message.get("method") == "output":
+                params = message.get("params", {})
+                lines = self._runs.get(params.get("id"))
+                if lines is not None:
+                    lines.put((params.get("stream"), params.get("line", "")))
+            elif "id" in message:
+                lines = self._runs.get(message["id"])
+                if lines is not None:
+                    lines.put(("answer", message))
+        # The session ended: the commands still waiting get no answer.
+        for lines in list(self._runs.values()):
+            lines.put(("answer", None))
+
+    def _log(self, line: str) -> None:
+        """Pass a JSON log line of vit to the logger, if any."""
+        line = line.strip()
+        if not line or not self.logger:
+            return
+        try:
+            log_msg = json.loads(line)
+        except json.JSONDecodeError:
+            # Skip non-JSON lines
+            return
+        # Standard slog JSON format has "level" and "msg" fields
+        if not isinstance(log_msg, dict) or "level" not in log_msg or "msg" not in log_msg:
+            return
+        level = log_msg.get("level", "INFO").upper()
+        msg = log_msg.get("msg", "")
+
+        # Extract attributes (everything except time, level, msg)
+        attrs = {k: v for k, v in log_msg.items() if k not in ("time", "level", "msg")}
+
+        # Map VIT log level to Python logging level
+        py_level = getattr(logging, level, logging.INFO)
+
+        # Log with extra attributes
+        if attrs:
+            self.logger.log(py_level, msg, extra=attrs)
+        else:
+            self.logger.log(py_level, msg)
