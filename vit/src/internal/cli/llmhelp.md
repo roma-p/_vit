@@ -122,6 +122,24 @@ the scene would not read what was snapshotted with it.
 - Exit codes: 0 success, 1 error, 2 usage error. No command asks a question.
 - With `--json`, stderr only carries warnings and errors; `-v` or `--debug` adds more.
 
+## Session: many commands, one process
+
+`vit session` keeps vit running and reads commands on stdin, one JSON-RPC 2.0 request per line; it answers
+each on stdout, one line, with the id of its request. Commands run at once and keep their caches between
+them (the tree of each repository), so a program running many commands should use a session rather than
+one `vit` per command. Every command is done as the user who
+started the session: a session serves one user.
+
+- `{"jsonrpc":"2.0","id":7,"method":"run","params":{"cwd":"<dir>","args":["--json","ls","anim"]}}`:
+  runs one command line from `cwd` (relative paths and `:/` are read from it); the answer is
+  `{"jsonrpc":"2.0","id":7,"result":{"exit":0,"stdout":"...","stderr":"..."}}`, the output whole.
+- `{"jsonrpc":"2.0","method":"cancel","params":{"id":7}}` cancels the command 7 (no answer of its own).
+- Answers come in the order commands end, not the order they were sent: match them by id. An id still
+  running is refused (-32600), and so is a `run` without id.
+- A line that is not JSON answers error -32700, an unknown method -32601, `run` without `args` -32602, a
+  failure of vit itself -32603 (the session goes on).
+- The session ends when stdin closes, once every command is answered.
+
 ## Typical workflows
 
 ```sh

@@ -18,11 +18,15 @@ import (
 func Main() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	isSession := len(os.Args) == 2 && os.Args[1] == sessionCommand
+	if isSession {
+		return Session(ctx, os.Stdin, os.Stdout)
+	}
 	return Run(ctx, Request{Args: os.Args[1:], Stdout: os.Stdout, Stderr: os.Stderr})
 }
 
 // Run runs one command and returns its exit code. It touches no state of the process (its arguments, its
-// current directory, its standard output): one process may run many at once.
+// current directory, its standard output): a session runs many at once.
 func Run(ctx context.Context, r Request) int {
 	if r.Dir != "" {
 		ctx = fsutil.WithWorkDir(ctx, r.Dir)
@@ -139,7 +143,10 @@ func rootHelpFooter(findRet *clicore.FindCmdResult) []string {
 	if findRet.CmdName != cmdDefinition.Name {
 		return findRet.Usage
 	}
-	return append(findRet.Usage, "", "For agents: vit "+helpLLMFlag+" (concepts, rules and every command)")
+	return append(findRet.Usage, "",
+		"For agents: vit "+helpLLMFlag+" (concepts, rules and every command)",
+		"For programs running many commands: vit "+sessionCommand+" (JSON-RPC on stdin, see vit "+helpLLMFlag+")",
+	)
 }
 
 func handleCmdNotFound(r Request, findRet *clicore.FindCmdResult) int {
@@ -169,6 +176,9 @@ func buildMinimalOutput(r Request) *clicore.Output {
 		Stderr:  r.Stderr,
 	})
 }
+
+// sessionCommand runs vit as a session: see Session.
+const sessionCommand = "session"
 
 const (
 	usageNoArgs         = "NoArgs"
