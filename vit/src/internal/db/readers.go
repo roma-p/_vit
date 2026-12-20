@@ -188,33 +188,44 @@ func readerAssetsInRepo(
 	repo *types.RepoRef,
 	assetUIDs []string,
 ) ([]readerAsset, error) {
-	assets, _, err := fsutil.ReadStoreObjects[types.Asset](ctx, repo.Path, types.StoreKindAsset, assetUIDs, cache.ReadTries(true))
-	if err != nil {
-		return nil, newErrDBInternal(err, "could not read the readers in "+repo.Path)
-	}
 	treeIndex, err := opctx.TreeIndex(ctx, repo.Path)
 	if err != nil {
 		return nil, err
 	}
-	paths := assetPathsOf(treeIndex, assets)
-	var found []readerAsset
-	for uid, asset := range assets {
-		path, isInTheTree := paths[uid]
-		if !isInTheTree {
-			continue
+	paths := assetPathsOf(treeIndex, assetUIDs)
+	uids := slices.Sorted(maps.Keys(paths))
+	assets := make([]*types.Asset, len(uids))
+	err = fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(uids)), func(at int) error {
+		asset, err := readAsset(opctx, repo, paths[uids[at]], uids[at])
+		isGone := fsutil.IsNotExist(err)
+		if isGone {
+			return nil
 		}
-		asset.RepoUID, asset.RepoPath, asset.Site, asset.AssetPath = repo.UID, repo.Path, repo.Site, path
-		found = append(found, readerAsset{asset: asset, repo: repo})
+		assets[at] = asset
+		return err
+	})
+	if err != nil {
+		return nil, newErrDBInternal(err, "could not read the readers in "+repo.Path)
+	}
+	var found []readerAsset
+	for _, asset := range assets {
+		if asset != nil {
+			found = append(found, readerAsset{asset: asset, repo: repo})
+		}
 	}
 	slices.SortFunc(found, func(a, b readerAsset) int { return strings.Compare(a.asset.AssetPath, b.asset.AssetPath) })
 	return found, nil
 }
 
-// assetPathsOf finds the path of each asset in the tree index of its repo.
-func assetPathsOf(treeIndex *cache.TreeIndex, assets map[string]*types.Asset) map[string]string {
-	paths := make(map[string]string, len(assets))
+// assetPathsOf returns the path of each of uids in the tree index: an asset not in the tree has none.
+func assetPathsOf(treeIndex *cache.TreeIndex, uids []string) map[string]string {
+	wanted := make(map[string]bool, len(uids))
+	for _, uid := range uids {
+		wanted[uid] = true
+	}
+	paths := make(map[string]string, len(uids))
 	for _, entry := range treeIndex.IDToPath {
-		_, isWanted := assets[entry.AssetUID]
+		isWanted := wanted[entry.AssetUID]
 		if entry.Type == types.TreeNodeTypeAsset && isWanted {
 			paths[entry.AssetUID] = entry.Data
 		}

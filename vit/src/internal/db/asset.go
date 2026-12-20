@@ -344,9 +344,7 @@ func resolveJSONAsset(
 	jsonPath := pathJSONAsset(repoRef.Path, uid)
 	isFromCache := !forWrite && !opctx.InTransaction() && !opctx.JSONPool.Holds(jsonPath)
 	if isFromCache {
-		asset, err := opctx.Caches().Assets.Get(repoRef.Path, uid, func() (*types.Asset, int64, error) {
-			return loadAsset(opctx, repoRef, assetPath, jsonPath)
-		})
+		asset, err := readAsset(opctx, repoRef, assetPath, uid)
 		if fsutil.IsNotExist(err) {
 			return nil, false, newErrObjectIndexNotFound(repoRef.Path, assetPath, uid)
 		}
@@ -371,6 +369,20 @@ func resolveJSONAsset(
 
 	fillReadFields(opctx, repoRef, assetPath, ret.Data)
 	return ret, true, nil
+}
+
+// readAsset reads the asset uid at assetPath of repo, to read only: from the client's cache, or from its
+// file once the operation is in its transaction.
+func readAsset(opctx *opcontext.OperationContext, repo *types.RepoRef, assetPath, uid string) (*types.Asset, error) {
+	jsonPath := pathJSONAsset(repo.Path, uid)
+	load := func() (*types.Asset, int64, error) {
+		return loadAsset(opctx, repo, assetPath, jsonPath)
+	}
+	if opctx.InTransaction() {
+		asset, _, err := load()
+		return asset, err
+	}
+	return opctx.Caches().Assets.Get(repo.Path, uid, load)
 }
 
 // loadAsset reads an asset for the client's cache, its read fields filled: the version kept is shared.

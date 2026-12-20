@@ -69,6 +69,46 @@ func TestAnOperationInItsTransactionReadsTheAssetFile(t *testing.T) {
 	})
 }
 
+// The readers of an asset are read through the client's cache: their files gone behind vit's back, the
+// next listing of the same client still names them; an operation in its transaction no longer does.
+func TestTheReadersOfAnAssetAreReadThroughTheCache(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("lib/rig")
+	env.add("seq20/sh010")
+	env.add("seq20/sh020")
+	for _, shot := range []string{"seq20/sh010", "seq20/sh020"} {
+		env.must(env.client.SourceAdd(ctx(), env.branch(shot), env.branch("lib/rig"), "rig"))
+	}
+	usedBy := func() int {
+		t.Helper()
+		ls, err := env.client.Ls(ctx(), env.branch("lib/rig"), types.LsRequest{})
+		if err != nil || ls.Object == nil {
+			t.Fatalf("ls: %v", err)
+		}
+		return len(ls.Object.UsedBy)
+	}
+	if n := usedBy(); n != 2 {
+		t.Fatalf("used by %d, want 2", n)
+	}
+	for _, shot := range []string{"seq20/sh010", "seq20/sh020"} {
+		if err := os.Remove(assetFile(t, env, shot)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if n := usedBy(); n != 2 {
+		t.Fatalf("used by %d from the cache, want 2", n)
+	}
+	withCommitContext(t, env.client, env.branch("lib/rig"), func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
+		opctx.StartTransaction(time.Now())
+		readers, err := db.GetUsedBy(ctx, opctx, ref)
+		if err != nil || len(readers) != 0 {
+			t.Errorf("in a transaction, used by %d (%v), want none", len(readers), err)
+		}
+		return nil
+	})
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 // assetFile is the path of the asset file of assetPath.
