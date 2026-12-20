@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -224,5 +225,49 @@ func TestASessionRefusesARunWithoutID(t *testing.T) {
 	var answer rpcResponse
 	if err := json.Unmarshal(out.Bytes(), &answer); err != nil || answer.Error == nil || answer.Error.Code != rpcInvalidRequest || ran {
 		t.Fatalf("answer %s, ran %v", out.String(), ran)
+	}
+}
+
+// A subscription of a session is sent a changed notification for each change written to what it follows,
+// here a branch made by the session itself.
+func TestASessionNotifiesTheChangesItsSubscriptionsFollow(t *testing.T) {
+	base, cleanup := testutils.TempDir(t, "vit-session-*")
+	t.Cleanup(cleanup)
+	src := filepath.Join(base, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "anim.ma"), []byte("A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var setup bytes.Buffer
+	for _, args := range [][]string{{"init", "repo"}, {"add", "repo/shot/sh010/anim", "src"}} {
+		if code := Run(context.Background(), Request{Args: args, Dir: base, Stdout: &setup, Stderr: &setup}); code != 0 {
+			t.Fatalf("%v: %s", args, setup.String())
+		}
+	}
+	repo := filepath.Join(base, "repo")
+	in := `{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"cwd":"` + repo + `","paths":["shot"]}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"run","params":{"cwd":"` + repo + `","args":["branch","add","shot/sh010/anim@branch=base","wip"]}}` + "\n"
+	var out bytes.Buffer
+
+	Session(context.Background(), strings.NewReader(in), &out)
+
+	var changed []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var n struct {
+			Method string `json:"method"`
+			Params struct {
+				Subscription int    `json:"subscription"`
+				Asset        string `json:"asset"`
+				Command      string `json:"command"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &n) == nil && n.Method == "changed" {
+			changed = append(changed, fmt.Sprintf("%d %s %s", n.Params.Subscription, n.Params.Asset, n.Params.Command))
+		}
+	}
+	if !slices.Contains(changed, "1 shot/sh010/anim branch") {
+		t.Fatalf("changed notifications %q in %s", changed, out.String())
 	}
 }

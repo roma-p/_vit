@@ -137,6 +137,13 @@ started the session: a session serves one user.
   in a notification `{"jsonrpc":"2.0","method":"output","params":{"id":7,"stream":"stdout","line":"..."}}`
   (progress included), and the answer only carries `exit`.
 - `{"jsonrpc":"2.0","method":"cancel","params":{"id":7}}` cancels the command 7 (no answer of its own).
+- `{"jsonrpc":"2.0","id":8,"method":"subscribe","params":{"cwd":"<dir>","paths":["shot/sh010"]}}` follows
+  an asset, or a directory and everything under it (assets created later included); the answer is
+  `{"subscription":1}`. Every change written there is then sent as a notification
+  `{"jsonrpc":"2.0","method":"changed","params":{"subscription":1,"repo":"...","asset":"shot/sh010/lgt","command":"tag","by":"alice"}}`:
+  at once for the commands of the session, within about 2 s for any other process. `"command":"all"`
+  means anything may have changed (the history was reset): read again. `unsubscribe {"subscription":1}`
+  stops it. Nothing is watched while no subscription is open.
 - Answers come in the order commands end, not the order they were sent: match them by id. An id still
   running is refused (-32600), and so is a `run` without id.
 - A line that is not JSON answers error -32700, an unknown method -32601, `run` without `args` -32602, a

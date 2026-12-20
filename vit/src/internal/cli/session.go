@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 
 	"vit"
 	"vit/internal/cli/clicore"
+	"vit/internal/fsutil"
 )
 
 // Session serves the commands a program sends on in, one JSON-RPC 2.0 request per line, and answers each
@@ -23,8 +25,13 @@ import (
 //	       with "stream": true, each line of its output is sent as it is written, in an output
 //	       notification {"id", "stream": "stdout"|"stderr", "line"}, and the answer only has its exit code
 //	cancel {"id": id of a run}, a notification: that command is cancelled
+//	subscribe {"cwd": dir, "paths": [paths]} -> {"subscription": id}: every change written to the assets
+//	       under paths is sent in a changed notification {"subscription", "repo", "asset", "command", "by"}
+//	unsubscribe {"subscription": id} -> {}: that subscription stops
+//
+// Warnings (a subscription that could not notify) are logged on stderr.
 func Session(ctx context.Context, in io.Reader, out io.Writer) int {
-	client, err := vit.NewClient(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	client, err := vit.NewClient(ctx, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})), nil)
 	if err != nil {
 		return clicore.ExitGeneralError
 	}
@@ -36,6 +43,7 @@ func Session(ctx context.Context, in io.Reader, out io.Writer) int {
 		s.handle(ctx, bytes.Clone(lines.Bytes()))
 	}
 	s.wg.Wait()
+	client.UnsubscribeAll()
 	return clicore.ExitSuccess
 }
 
@@ -54,6 +62,19 @@ type session struct {
 
 	runningMu sync.Mutex
 	running   map[string]context.CancelFunc // id of a run in progress -> its cancel
+}
+
+type subscribeParams struct {
+	Cwd   string   `json:"cwd"`
+	Paths []string `json:"paths"`
+}
+
+type subscribeResult struct {
+	Subscription int `json:"subscription"`
+}
+
+type unsubscribeParams struct {
+	Subscription int `json:"subscription"`
 }
 
 type rpcRequest struct {
@@ -135,6 +156,23 @@ func (s *session) handle(ctx context.Context, line []byte) {
 		var p cancelParams
 		if err := json.Unmarshal(req.Params, &p); err == nil {
 			s.cancel(p.ID)
+		}
+	case "subscribe":
+		var p subscribeParams
+		if err := json.Unmarshal(req.Params, &p); err != nil || len(p.Paths) == 0 {
+			s.answer(rpcResponse{ID: req.ID, Error: &rpcError{rpcInvalidParams, "subscribe takes {cwd, paths}, paths not empty"}})
+			return
+		}
+		s.subscribe(ctx, req.ID, p)
+	case "unsubscribe":
+		var p unsubscribeParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			s.answer(rpcResponse{ID: req.ID, Error: &rpcError{rpcInvalidParams, "unsubscribe takes {subscription}"}})
+			return
+		}
+		s.client.Unsubscribe(p.Subscription)
+		if !isNotification {
+			s.answer(rpcResponse{ID: req.ID, Result: struct{}{}})
 		}
 	default:
 		if !isNotification {
@@ -232,6 +270,19 @@ func (s *session) cancel(id json.RawMessage) {
 	if cancel := s.running[string(id)]; cancel != nil {
 		cancel()
 	}
+}
+
+// subscribe follows the paths of p, read from its cwd: every change written to them is sent as a changed
+// notification {subscription, repo, asset, command, by}.
+func (s *session) subscribe(ctx context.Context, id json.RawMessage, p subscribeParams) {
+	subscription, err := s.client.Subscribe(fsutil.WithWorkDir(ctx, p.Cwd), p.Paths, func(c vit.Change) {
+		s.write(rpcNotification{JSONRPC: "2.0", Method: "changed", Params: c})
+	})
+	if err != nil {
+		s.answer(rpcResponse{ID: id, Error: &rpcError{rpcInvalidParams, "subscribe: " + err.Error()}})
+		return
+	}
+	s.answer(rpcResponse{ID: id, Result: subscribeResult{Subscription: subscription}})
 }
 
 func (s *session) forget(key string) {
