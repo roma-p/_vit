@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"vit/internal/fsutil"
 	"vit/internal/types"
@@ -415,4 +416,45 @@ func activeSegment(t *testing.T, dir string) string {
 		t.Fatalf("no segment in %s: %v", dir, err)
 	}
 	return path
+}
+
+// The marker of a site moves at every entry recorded: two stamps differ only when something was
+// recorded meanwhile.
+func TestTheMarkerOfASiteMovesAtEveryEntry(t *testing.T) {
+	repo := t.TempDir()
+	if sites, err := Sites(repo); err != nil || len(sites) != 0 {
+		t.Fatalf("no history: sites %v %v", sites, err)
+	}
+	stamps := func() map[string]time.Time {
+		t.Helper()
+		sites, err := Sites(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Stamps(repo, sites)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if stamps := stamps(); len(stamps) != 0 {
+		t.Fatalf("no history: %v", stamps)
+	}
+	record(t, repo, "", "a")
+	before := stamps()
+	if len(before) != 1 {
+		t.Fatalf("after an entry: %v", before)
+	}
+	again := stamps()
+	if !maps.EqualFunc(before, again, time.Time.Equal) {
+		t.Fatalf("moved without an entry: %v %v", before, again)
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	record(t, repo, "", "b")
+
+	after := stamps()
+	if maps.EqualFunc(before, after, time.Time.Equal) {
+		t.Fatalf("did not move with an entry: %v", after)
+	}
 }

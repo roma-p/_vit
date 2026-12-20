@@ -115,6 +115,50 @@ func TestChangesSinceIsNotHeldByAnIntentOfAnotherKind(t *testing.T) {
 	}
 }
 
+// DoneSince returns the intents done, and those whose writer died; not the aborted ones, nor one still
+// writing, which holds the cursor until it is done.
+func TestDoneSinceReturnsTheIntentsWritten(t *testing.T) {
+	repo := t.TempDir()
+	done := intentOn(types.StoreKindAsset, "a1")
+	aborted := intentOn(types.StoreKindAsset, "a2")
+	dead := intentOn(types.StoreKindAsset, "a3")
+	dead.Timestamp = time.Now().Add(-2 * fsutil.LockAcquireTimeout)
+	for _, e := range []types.HistoryEntry{done, {Done: done.UID}, aborted, {Aborted: aborted.UID}, dead} {
+		recordEntry(t, repo, e)
+	}
+	start, _ := Head(repo)
+	pending := intentOn(types.StoreKindAsset, "a4")
+	recordEntry(t, repo, pending)
+
+	uids, next := doneUIDs(t, repo, nil)
+	want := []string{done.UID, dead.UID}
+	slices.Sort(want)
+	if !slices.Equal(uids, want) || !maps.Equal(next, start) {
+		t.Fatalf("uids %v, next %v, want %v held at %v", uids, next, want, start)
+	}
+
+	recordEntry(t, repo, types.HistoryEntry{Done: pending.UID})
+	uids, next = doneUIDs(t, repo, next)
+	head, _ := Head(repo)
+	if !slices.Equal(uids, []string{pending.UID}) || !maps.Equal(next, head) {
+		t.Fatalf("once done: uids %v, next %v, want the head %v", uids, next, head)
+	}
+}
+
+func doneUIDs(t *testing.T, repo string, c Cursor) ([]string, Cursor) {
+	t.Helper()
+	done, next, err := DoneSince(repo, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uids []string
+	for _, e := range done {
+		uids = append(uids, e.UID)
+	}
+	slices.Sort(uids)
+	return uids, next
+}
+
 func TestHeadHoldsBeforeAnIntentWithoutOutcome(t *testing.T) {
 	repo := t.TempDir()
 	done := intentOn(types.StoreKindTreeNode, "n0")
