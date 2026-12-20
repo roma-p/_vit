@@ -11,7 +11,7 @@ import os
 import queue
 import subprocess
 import threading
-from typing import Optional, Dict, Any, List, Union, Iterator, TypedDict
+from typing import Callable, Optional, Dict, Any, List, Union, Iterator, TypedDict
 
 class VitError(Exception):
     """Base class for VIT errors"""
@@ -67,6 +67,9 @@ class VitClient:
         self._session_lock = threading.Lock()
         self._runs: Dict[int, "queue.Queue"] = {}
         self._ids = itertools.count(1)
+        self._subscriptions: Dict[int, Callable[[Dict[str, Any]], None]] = {}
+        self._changes: "queue.Queue" = queue.Queue()
+        threading.Thread(target=self._dispatch_changes, daemon=True).start()
 
     def close(self) -> None:
         """End the vit session of the client, once the commands it was sent are answered."""
@@ -75,6 +78,28 @@ class VitClient:
                 self._session.stdin.close()
                 self._session.wait()
                 self._session = None
+
+    def subscribe(self, paths: List[str], on_change: Callable[[Dict[str, Any]], None]) -> int:
+        """
+        Follow the assets under paths: an asset, or a directory and everything under it.
+
+        on_change is called with each change written there, {"subscription", "repo", "asset",
+        "command", "by"}, from a thread of the client: at once for the commands of this client, within
+        about 2 s for any other process. "command": "all" means anything may have changed: read again.
+        Paths are read from the current directory. The subscriptions end with the session (close()).
+
+        Returns:
+            int: the subscription, for unsubscribe()
+        """
+        answer = self._call("subscribe", {"cwd": os.getcwd(), "paths": list(paths)})
+        subscription = answer["subscription"]
+        self._subscriptions[subscription] = on_change
+        return subscription
+
+    def unsubscribe(self, subscription: int) -> None:
+        """Stop a subscription."""
+        self._subscriptions.pop(subscription, None)
+        self._call("unsubscribe", {"subscription": subscription})
 
     def __enter__(self) -> "VitClient":
         return self
@@ -226,19 +251,36 @@ class VitClient:
         raise VitError(" ".join(args), "Command failed with no error message")
 
     def _start(self, args: List[str]):
-        """Send one command to the session, started if needed: returns its id and the queue its output
-        lines then its answer arrive on."""
+        """Send one command to the session: returns its id and the queue its output lines then its
+        answer arrive on."""
+        return self._send("run", {"cwd": os.getcwd(), "args": args, "stream": True})
+
+    def _call(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Send a request to the session and wait for its result."""
+        call_id, replies = self._send(method, params)
+        try:
+            _, answer = replies.get()
+        finally:
+            self._runs.pop(call_id, None)
+        if answer is None:
+            raise VitError(method, "the vit session ended")
+        if "error" in answer:
+            raise VitError(method, answer["error"].get("message", "vit session error"))
+        return answer.get("result", {})
+
+    def _send(self, method: str, params: Dict[str, Any]):
+        """Send a request to the session, started if needed: returns its id and the queue what answers it
+        arrives on."""
         with self._session_lock:
             if self._session is None or self._session.poll() is not None:
                 self._session = self._open_session()
-            run_id = next(self._ids)
-            lines: "queue.Queue" = queue.Queue()
-            self._runs[run_id] = lines
-            request = {"jsonrpc": "2.0", "id": run_id, "method": "run",
-                       "params": {"cwd": os.getcwd(), "args": args, "stream": True}}
+            request_id = next(self._ids)
+            replies: "queue.Queue" = queue.Queue()
+            self._runs[request_id] = replies
+            request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
             self._session.stdin.write(json.dumps(request) + "\n")
             self._session.stdin.flush()
-        return run_id, lines
+        return request_id, replies
 
     def _open_session(self) -> subprocess.Popen:
         try:
@@ -267,6 +309,8 @@ class VitClient:
                 lines = self._runs.get(params.get("id"))
                 if lines is not None:
                     lines.put((params.get("stream"), params.get("line", "")))
+            elif message.get("method") == "changed":
+                self._changes.put(message.get("params", {}))
             elif "id" in message:
                 lines = self._runs.get(message["id"])
                 if lines is not None:
@@ -274,6 +318,19 @@ class VitClient:
         # The session ended: the commands still waiting get no answer.
         for lines in list(self._runs.values()):
             lines.put(("answer", None))
+
+    def _dispatch_changes(self) -> None:
+        """Call the callback of each change's subscription, out of the thread reading the session."""
+        while True:
+            change = self._changes.get()
+            on_change = self._subscriptions.get(change.get("subscription"))
+            if on_change is None:
+                continue
+            try:
+                on_change(change)
+            except Exception:
+                if self.logger:
+                    self.logger.exception("vit: a subscription callback failed")
 
     def _log(self, line: str) -> None:
         """Pass a JSON log line of vit to the logger, if any."""

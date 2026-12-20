@@ -174,7 +174,9 @@ impl Client {
 
         let mut full_args = vec!["--json".to_owned(), "-v".to_owned()];
         full_args.extend(args);
-        let replies = self.send(full_args).map_err(io_error)?;
+        let cwd = self.cwd().map_err(io_error)?;
+        let params = serde_json::json!({"cwd": cwd, "args": full_args, "stream": true});
+        let replies = self.send("run", params).map_err(io_error)?;
 
         let mut result = None;
         let mut failure = None;
@@ -206,7 +208,8 @@ impl Client {
                 }
             }
         }
-        let code = exit.map_err(|detail| io_error(std::io::Error::other(detail)))?;
+        let answer = exit.map_err(|detail| io_error(std::io::Error::other(detail)))?;
+        let code = answer.get("exit").and_then(serde_json::Value::as_i64).unwrap_or(-1);
 
         if let Some(failure) = failure {
             return Err(failure.into_error(command));
@@ -221,13 +224,58 @@ impl Client {
         serde_json::from_value(result).map_err(|e| Error::Parse { command, detail: e.to_string() })
     }
 
-    /// Sends one command to the session, started if needed: its output lines then its end come on
-    /// the receiver.
-    fn send(&self, args: Vec<String>) -> std::io::Result<mpsc::Receiver<Reply>> {
-        let cwd = match &self.dir {
-            Some(dir) => dir.clone(),
-            None => std::env::current_dir()?,
+    /// Follows the assets under `paths`: an asset, or a directory and everything under it. Each change
+    /// written there comes on the subscription's receiver: at once for the commands of this client,
+    /// within about 2 s for any other process; a `command` of `all` means anything may have changed.
+    /// The subscriptions end with the session of the client.
+    pub fn subscribe(&self, paths: &[&str]) -> Result<Subscription, Error> {
+        let command = format!("subscribe {}", paths.join(" "));
+        let io_error = |source| Error::Io { command: command.clone(), source };
+        let cwd = self.cwd().map_err(io_error)?;
+        let answer = self.call("subscribe", serde_json::json!({"cwd": cwd, "paths": paths}))
+            .map_err(|detail| io_error(std::io::Error::other(detail)))?;
+        let Some(id) = answer.get("subscription").and_then(serde_json::Value::as_u64) else {
+            return Err(Error::Parse { command, detail: "no subscription".to_owned() });
         };
+        let (tx, changes) = mpsc::channel();
+        let session = lock(&self.session);
+        if let Some(session) = session.as_ref() {
+            lock(&session.subscriptions).insert(id, tx);
+        }
+        Ok(Subscription { id, changes })
+    }
+
+    /// Stops a subscription.
+    pub fn unsubscribe(&self, id: u64) -> Result<(), Error> {
+        if let Some(session) = lock(&self.session).as_ref() {
+            lock(&session.subscriptions).remove(&id);
+        }
+        self.call("unsubscribe", serde_json::json!({"subscription": id}))
+            .map(|_| ())
+            .map_err(|detail| Error::Io { command: format!("unsubscribe {id}"), source: std::io::Error::other(detail) })
+    }
+
+    /// Sends a request to the session and waits for its result.
+    fn call(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+        let replies = self.send(method, params).map_err(|e| e.to_string())?;
+        for reply in replies {
+            if let Reply::Done(done) = reply {
+                return done;
+            }
+        }
+        Err("the vit session ended".to_owned())
+    }
+
+    /// The directory the paths of a request are read from.
+    fn cwd(&self) -> std::io::Result<PathBuf> {
+        match &self.dir {
+            Some(dir) => Ok(dir.clone()),
+            None => std::env::current_dir(),
+        }
+    }
+
+    /// Sends a request to the session, started if needed: what answers it comes on the receiver.
+    fn send(&self, method: &str, params: serde_json::Value) -> std::io::Result<mpsc::Receiver<Reply>> {
         let mut session = self.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let is_running = match session.as_mut() {
             Some(running) => matches!(running.child.try_wait(), Ok(None)),
@@ -241,12 +289,7 @@ impl Client {
         let id = session.next_id;
         let (tx, rx) = mpsc::channel();
         lock(&session.runs).insert(id, tx);
-        let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "run",
-            "params": {"cwd": cwd, "args": args, "stream": true},
-        });
+        let request = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let sent = match session.stdin.as_mut() {
             Some(stdin) => writeln!(stdin, "{request}").and_then(|()| stdin.flush()),
             None => Err(std::io::Error::other("the vit session is closed")),
@@ -265,6 +308,7 @@ struct Session {
     child: Child,
     stdin: Option<ChildStdin>,
     runs: Arc<Mutex<HashMap<u64, mpsc::Sender<Reply>>>>,
+    subscriptions: Arc<Mutex<HashMap<u64, mpsc::Sender<Change>>>>,
     next_id: u64,
 }
 
@@ -278,11 +322,12 @@ impl Session {
             .spawn()?;
         let stdin = child.stdin.take();
         let runs: Arc<Mutex<HashMap<u64, mpsc::Sender<Reply>>>> = Arc::default();
+        let subscriptions: Arc<Mutex<HashMap<u64, mpsc::Sender<Change>>>> = Arc::default();
         if let Some(stdout) = child.stdout.take() {
-            let runs = Arc::clone(&runs);
-            std::thread::spawn(move || read_session(stdout, &runs));
+            let (runs, subscriptions) = (Arc::clone(&runs), Arc::clone(&subscriptions));
+            std::thread::spawn(move || read_session(stdout, &runs, &subscriptions));
         }
-        Ok(Self { child, stdin, runs, next_id: 0 })
+        Ok(Self { child, stdin, runs, subscriptions, next_id: 0 })
     }
 }
 
@@ -302,30 +347,61 @@ fn positional(value: &str) -> Result<String, Error> {
     Ok(value.to_owned())
 }
 
-/// What the session tells a command: a line of its output, then its exit code, or why it has none.
+/// What the session tells a request: a line of its output, then its result, or why it has none.
 #[derive(Debug)]
 enum Reply {
     Out(String),
     Err(String),
-    Done(Result<i64, String>),
+    Done(Result<serde_json::Value, String>),
 }
 
-/// Dispatches what the session writes to the commands waiting for it.
-fn read_session(stdout: impl std::io::Read, runs: &Mutex<HashMap<u64, mpsc::Sender<Reply>>>) {
+/// A change written to what a subscription follows.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Change {
+    pub subscription: u64,
+    pub repo: String,
+    /// The path in the repo of the asset or directory changed.
+    pub asset: String,
+    /// The vit command that wrote it, or `all`: anything may have changed.
+    pub command: String,
+    #[serde(default)]
+    pub by: String,
+}
+
+/// A subscription: its changes come on `changes` until it is stopped or the session ends.
+#[derive(Debug)]
+pub struct Subscription {
+    pub id: u64,
+    pub changes: mpsc::Receiver<Change>,
+}
+
+/// Dispatches what the session writes to the requests waiting for it and to the subscriptions.
+fn read_session(
+    stdout: impl std::io::Read,
+    runs: &Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
+    subscriptions: &Mutex<HashMap<u64, mpsc::Sender<Change>>>,
+) {
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else { break };
         let Ok(message) = serde_json::from_str::<SessionMessage>(&line) else { continue };
         if message.method == "output" {
-            let Some(output) = message.params else { continue };
+            let Some(Ok(output)) = message.params.map(serde_json::from_value::<SessionOutput>) else { continue };
             let reply = if output.stream == "stderr" { Reply::Err(output.line) } else { Reply::Out(output.line) };
             if let Some(tx) = lock(runs).get(&output.id) {
                 let _ = tx.send(reply);
             }
             continue;
         }
+        if message.method == "changed" {
+            let Some(Ok(change)) = message.params.map(serde_json::from_value::<Change>) else { continue };
+            if let Some(tx) = lock(subscriptions).get(&change.subscription) {
+                let _ = tx.send(change);
+            }
+            continue;
+        }
         let Some(id) = message.id else { continue };
         let done = match (message.result, message.error) {
-            (Some(result), _) => Ok(result.exit),
+            (Some(result), _) => Ok(result),
             (None, Some(error)) => Err(error.message),
             (None, None) => Err("an answer without result".to_owned()),
         };
@@ -333,8 +409,9 @@ fn read_session(stdout: impl std::io::Read, runs: &Mutex<HashMap<u64, mpsc::Send
             let _ = tx.send(Reply::Done(done));
         }
     }
-    // The session ended: the commands still waiting get no answer.
+    // The session ended: the requests still waiting get no answer, the subscriptions end.
     lock(runs).clear();
+    lock(subscriptions).clear();
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -348,9 +425,9 @@ struct SessionMessage {
     #[serde(default)]
     id: Option<u64>,
     #[serde(default)]
-    params: Option<SessionOutput>,
+    params: Option<serde_json::Value>,
     #[serde(default)]
-    result: Option<SessionExit>,
+    result: Option<serde_json::Value>,
     #[serde(default)]
     error: Option<SessionError>,
 }
@@ -362,11 +439,6 @@ struct SessionOutput {
     stream: String,
     #[serde(default)]
     line: String,
-}
-
-#[derive(Deserialize)]
-struct SessionExit {
-    exit: i64,
 }
 
 #[derive(Deserialize)]
