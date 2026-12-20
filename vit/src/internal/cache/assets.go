@@ -24,6 +24,7 @@ type Assets struct {
 	// was forgotten is handed out but not kept.
 	forgotten     map[assetKey]uint64
 	repoForgotten map[string]uint64
+	allForgotten  uint64
 }
 
 // LoadAsset reads an asset from the truth: the asset, with what a reader fills on it, and the size
@@ -53,7 +54,7 @@ func (c *Assets) Get(repoPath, uid string, load LoadAsset) (*types.Asset, error)
 		kept.checkUnchanged()
 		return kept.asset, nil
 	}
-	forgotten, repoForgotten := c.forgotten[key], c.repoForgotten[repoPath]
+	forgotten, repoForgotten, allForgotten := c.forgotten[key], c.repoForgotten[repoPath], c.allForgotten
 	c.mu.Unlock()
 
 	// 2. otherwise it is read, out of the lock: other assets are served meanwhile.
@@ -65,7 +66,9 @@ func (c *Assets) Get(repoPath, uid string, load LoadAsset) (*types.Asset, error)
 	// 3. it is kept unless it was forgotten while it was read: the version read may be the former.
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	isForgottenMeanwhile := c.forgotten[key] != forgotten || c.repoForgotten[repoPath] != repoForgotten
+	isForgottenMeanwhile := c.forgotten[key] != forgotten ||
+		c.repoForgotten[repoPath] != repoForgotten ||
+		c.allForgotten != allForgotten
 	_, isKeptMeanwhile := c.kept[key]
 	if isForgottenMeanwhile || isKeptMeanwhile {
 		return asset, nil
@@ -94,6 +97,17 @@ func (c *Assets) ForgetRepo(repoPath string) {
 		if key.repo == repoPath {
 			c.drop(key)
 		}
+	}
+}
+
+// ForgetAll forgets every asset kept: what a reader fills on them (the paths of their dependencies)
+// depends on the repos known, which changed.
+func (c *Assets) ForgetAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.allForgotten++
+	for key := range c.kept {
+		c.drop(key)
 	}
 }
 
@@ -154,7 +168,11 @@ func (k *keptAsset) checkUnchanged() {
 	}
 }
 
+// fingerprintOf hashes the standard JSON of an asset: its own encoding orders its dependency table as a
+// map iterates, so two encodings of the same asset differ.
 func fingerprintOf(asset *types.Asset) [sha256.Size]byte {
-	data, _ := json.Marshal(asset)
+	data, _ := json.Marshal((*plainAsset)(asset))
 	return sha256.Sum256(data)
 }
+
+type plainAsset types.Asset

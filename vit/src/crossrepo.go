@@ -19,4 +19,5 @@ func (c *Client) registerCrossRepo(ctx context.Context, a, b *types.Ref) {
 	}
 	c.caches.Repos.Invalidate(a.RepoPath)
 	c.caches.Repos.Invalidate(b.RepoPath)
+	c.caches.Assets.ForgetAll()
 }

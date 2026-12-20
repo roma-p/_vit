@@ -911,3 +911,28 @@ func TestTheServerClockIsNotBehindAfterASlowScan(t *testing.T) {
 		t.Fatalf("the server clock looks %v behind after a 300 ms scan", behind)
 	}
 }
+
+// From its Validate on, an operation is in its transaction: the client's caches are for what it shows,
+// never for what it decides.
+func TestAnOperationIsInItsTransactionFromItsValidate(t *testing.T) {
+	repo := t.TempDir()
+	doc := testDoc(repo)
+	writeDoc(t, doc, "before")
+	opctx := newTestOpctx(repo, time.Now())
+	t.Cleanup(opctx.Close)
+	inTransactionBefore := opctx.InTransaction()
+	inTransactionInValidate := false
+	op := &docOperation{path: doc, value: "after"}
+	op.duringValidate = func() { inTransactionInValidate = opctx.InTransaction() }
+
+	err := Run(context.Background(), Request{
+		Opctx:     opctx,
+		Operation: op,
+		Logger:    slog.New(slog.DiscardHandler),
+		Command:   types.CommandTag,
+	})
+
+	if err != nil || inTransactionBefore || !inTransactionInValidate {
+		t.Fatalf("err %v, in a transaction before %v, in Validate %v", err, inTransactionBefore, inTransactionInValidate)
+	}
+}

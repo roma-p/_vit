@@ -118,6 +118,15 @@ func jsonRead[T any](filename string) (*T, []byte, error) {
 	return nil, nil, fmt.Errorf("failed to read JSON after %d attempts: %w", jsonReadMaxRetries, lastErr)
 }
 
+// ReadJSON reads a JSON file and tells its size: a cache bounded by the size of what it keeps needs it.
+func ReadJSON[T any](path string) (*T, int64, error) {
+	data, raw, err := jsonRead[T](path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, int64(len(raw)), nil
+}
+
 // ReadJSONConfirmed reads a JSON file with NewJSONHandlerFromFile, retrying a failure NFS may only show
 // for a moment (a lookup missing a file another client is replacing): a file still missing after the
 // tries is reported absent, nil and no error.

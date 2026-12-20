@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"vit/internal/cache"
 
 	vit "vit"
 	testutils "vit/internal/testhelpers"
@@ -14,6 +15,11 @@ import (
 )
 
 var ctx = context.Background()
+
+// Every test of the API checks that no read changes an asset the client's cache shares.
+func init() {
+	cache.VerifyKeptAssets = true
+}
 
 // vitEnv is an isolated vit environment for a test: an embedded *vit.Client
 // and temp repo dir. It also provides helpers to avoid boiler plate tests.

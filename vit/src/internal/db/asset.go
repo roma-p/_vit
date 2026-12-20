@@ -342,6 +342,20 @@ func resolveJSONAsset(
 	forWrite bool,
 ) (*JSONAsset, bool, error) {
 	jsonPath := pathJSONAsset(repoRef.Path, uid)
+	isFromCache := !forWrite && !opctx.InTransaction() && !opctx.JSONPool.Holds(jsonPath)
+	if isFromCache {
+		asset, err := opctx.Caches().Assets.Get(repoRef.Path, uid, func() (*types.Asset, int64, error) {
+			return loadAsset(opctx, repoRef, assetPath, jsonPath)
+		})
+		if fsutil.IsNotExist(err) {
+			return nil, false, newErrObjectIndexNotFound(repoRef.Path, assetPath, uid)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		return fsutil.NewJSONHandlerFromPath(jsonPath, asset), true, nil
+	}
+
 	var ret *JSONAsset
 	err := fsutil.RetryRead(3, func() error {
 		var rerr error
@@ -355,17 +369,38 @@ func resolveJSONAsset(
 		return nil, false, err
 	}
 
-	// commodity, not persisted in json, not source of truth
-	// just to avoid having to carry multiple data object.
-	ret.Data.AssetPath = assetPath
-	ret.Data.RepoPath = repoRef.Path
-	ret.Data.RepoUID = repoRef.UID
-	ret.Data.Site = repoRef.Site
-
-	// same for every ref in dependencies.
-	fillDependencyRepoPaths(opctx, ret.Data)
-
+	fillReadFields(opctx, repoRef, assetPath, ret.Data)
 	return ret, true, nil
+}
+
+// loadAsset reads an asset for the client's cache, its read fields filled: the version kept is shared.
+func loadAsset(
+	opctx *opcontext.OperationContext,
+	repoRef *types.RepoRef,
+	assetPath, jsonPath string,
+) (*types.Asset, int64, error) {
+	var asset *types.Asset
+	var size int64
+	err := fsutil.RetryRead(3, func() error {
+		var rerr error
+		asset, size, rerr = fsutil.ReadJSON[types.Asset](jsonPath)
+		return rerr
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	fillReadFields(opctx, repoRef, assetPath, asset)
+	return asset, size, nil
+}
+
+// fillReadFields fills what a reader of an asset needs and its file does not hold: where it is, and the
+// repo path of every ref of its dependencies.
+func fillReadFields(opctx *opcontext.OperationContext, repoRef *types.RepoRef, assetPath string, asset *types.Asset) {
+	asset.AssetPath = assetPath
+	asset.RepoPath = repoRef.Path
+	asset.RepoUID = repoRef.UID
+	asset.Site = repoRef.Site
+	fillDependencyRepoPaths(opctx, asset)
 }
 
 // fillDependencyRepoPaths gives every dependency ref of the asset the path of its repo.

@@ -93,9 +93,7 @@ func transactionIDsOf(locks Locks) []TransactionID {
 // reads taken before them may be stale: Validate re-reads the source of truth.
 func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *phaseTimer) error {
 	phases.mark("start")
-	r.Opctx.TimeStamp = now
-	r.Opctx.JSONPool.DropReadCache()
-	r.Opctx.DropTreeIndexes()
+	r.Opctx.StartTransaction(now)
 
 	if err := r.Operation.Validate(ctx, r.Opctx); err != nil {
 		return err

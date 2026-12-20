@@ -27,6 +27,7 @@ type OperationContext struct {
 
 	caches           *cache.ClientCaches // the client's, shared by its operations
 	configsRefreshed bool
+	inTransaction    bool
 
 	usedTreeIndexes map[string]*opTreeIndex
 }
@@ -110,7 +111,8 @@ func (o *OperationContext) FillRepoPath(ref *types.Ref) {
 }
 
 // TreeIndex returns the tree index of a repo for this operation: the version the client's cache gives at
-// its first use, then the same until DropTreeIndexes, or the operation's own copy once it created a node.
+// its first use, then the same until its transaction starts, or the operation's own copy once it created
+// a node.
 func (o *OperationContext) TreeIndex(ctx context.Context, repoPath string) (*cache.TreeIndex, error) {
 	used, err := o.usedTreeIndex(ctx, repoPath)
 	if err != nil {
@@ -134,12 +136,6 @@ func (o *OperationContext) TreeIndexToEdit(ctx context.Context, repoPath string)
 	return used.index, nil
 }
 
-// DropTreeIndexes forgets the tree indexes used, copies included: the next use gets them again, up to
-// date.
-func (o *OperationContext) DropTreeIndexes() {
-	o.usedTreeIndexes = make(map[string]*opTreeIndex)
-}
-
 // RepoRefFor returns the repo of uid. A uid no loaded config knows makes the loaded configs be checked
 // again once per operation: another process may have registered that repo since they were cached.
 func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
@@ -157,6 +153,21 @@ func (o *OperationContext) RepoRefFor(uid string) *types.RepoRef {
 		return ref
 	}
 	return &types.RepoRef{UID: uid}
+}
+
+// StartTransaction starts the operation's transaction, dated now: the JSON and tree indexes read before
+// may be stale and are forgotten, and from now on the operation reads its assets from their files, never
+// from the client's cache: what it reads is what it decides on.
+func (o *OperationContext) StartTransaction(now time.Time) {
+	o.TimeStamp = now
+	o.JSONPool.DropReadCache()
+	o.usedTreeIndexes = make(map[string]*opTreeIndex)
+	o.inTransaction = true
+}
+
+// InTransaction tells whether the operation's transaction started (StartTransaction).
+func (o *OperationContext) InTransaction() bool {
+	return o.inTransaction
 }
 
 // Caches returns the caches of the client running the operation, shared with its other operations.
@@ -217,6 +228,7 @@ func (o *OperationContext) refreshConfigs() {
 		}
 		o.RefConfigs[rConfig.RepoUID] = *rConfig
 	}
+	o.caches.Assets.ForgetAll()
 }
 
 // RepoRoot returns the root of the repo holding path, and path relative to it.
