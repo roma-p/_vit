@@ -16,6 +16,7 @@ type Client struct {
 	logger   *slog.Logger
 	progress types.ProgressWriter
 	caches   *cache.ClientCaches
+	watch    *watcher // the subscriptions of the client, shared with the clients WithOutput makes
 }
 
 func NewClient(ctx context.Context, logger *slog.Logger, progress types.ProgressWriter) (*Client, error) {
@@ -23,10 +24,12 @@ func NewClient(ctx context.Context, logger *slog.Logger, progress types.Progress
 		progress = &types.ProgressWriterEmpty{}
 	}
 
+	caches := cache.NewClientCaches()
 	return &Client{
 		logger:   logger,
 		progress: progress,
-		caches:   cache.NewClientCaches(),
+		caches:   caches,
+		watch:    newWatcher(caches, logger),
 	}, nil
 }
 
@@ -56,6 +59,7 @@ func (c *Client) runTransaction(ctx context.Context, r transaction.Request) erro
 		return err
 	}
 	r.Presenter, r.Logger, r.Progress = presenter, c.logger, c.progress
+	r.OnWritten = c.watch.written
 	return transaction.Run(ctx, r)
 }
 

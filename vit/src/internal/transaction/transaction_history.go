@@ -58,6 +58,9 @@ func recordOutcomes(ctx context.Context, r Request, intents []intent, err error)
 		if err := history.Record(context.WithoutCancel(ctx), in.repoPath, in.site, outcome); err != nil {
 			r.Logger.Warn("history: failed to record an outcome", "command", r.Command, "repo", in.repoPath, "err", err)
 		}
+		if written && r.OnWritten != nil {
+			r.OnWritten(in.repoPath, in.entry)
+		}
 	}
 }
 

@@ -67,6 +67,10 @@ type Request struct {
 
 	Ref     *types.Ref
 	Message string
+
+	// OnWritten, when set, is told each intent the transaction wrote, once its outcome is recorded: one
+	// per repo it changed.
+	OnWritten func(repoPath string, intent types.HistoryEntry)
 }
 
 // isVitError tells whether err is a vit error of that name.
