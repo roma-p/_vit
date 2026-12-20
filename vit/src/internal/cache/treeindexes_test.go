@@ -129,3 +129,24 @@ func TestTreeIndexesWriteTheFileOnlyOnceItLagsTooFar(t *testing.T) {
 		t.Fatal("the file was not written once RewriteLag entries behind")
 	}
 }
+
+// A client following the repo reads the parents of a node that no intent names: its version gets the
+// node at its path.
+func TestTreeIndexesReadTheParentsNoIntentNames(t *testing.T) {
+	repo := newCachedRepo(t)
+	c := NewTreeIndexes(NewAssets())
+	if _, err := c.Get(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	writeNodeData(t, repo, &types.TreeNode{ID: "seqaaaaa", Name: "seq", Type: types.TreeNodeTypeDir})
+	treeNodeUnder(t, repo, "animaaaa", "anim", "seqaaaaa", types.TreeNodeTypeAsset)
+
+	index, err := c.Get(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"seqaaaaa": "seq", "animaaaa": "seq/anim"}
+	if got := indexedPaths(index); !maps.Equal(got, want) {
+		t.Fatalf("paths %v, want %v", got, want)
+	}
+}

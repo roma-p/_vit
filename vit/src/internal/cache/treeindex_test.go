@@ -248,6 +248,51 @@ func TestTreeIndexFollowsCreatedNodesUnderNewParents(t *testing.T) {
 	}
 }
 
+// A node whose parents no intent names (an intent missing, or their files not visible yet when the
+// intents were read) gets its path from the parents read up the tree.
+func TestTreeIndexReadsTheParentsNoIntentNames(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	writeNodeData(t, repo, &types.TreeNode{ID: "seqaaaaa", Name: "seq", Type: types.TreeNodeTypeDir})
+	writeNodeData(t, repo, &types.TreeNode{ID: "sh10aaaa", Name: "sh010", ParentID: "seqaaaaa", Type: types.TreeNodeTypeDir})
+	treeNodeUnder(t, repo, "animaaaa", "anim", "sh10aaaa", types.TreeNodeTypeAsset)
+
+	idx := refreshedTreeIndex(t, repo)
+	want := map[string]string{"seqaaaaa": "seq", "sh10aaaa": "seq/sh010", "animaaaa": "seq/sh010/anim"}
+	if got := indexedPaths(idx); !maps.Equal(got, want) {
+		t.Fatalf("paths %v, want %v", got, want)
+	}
+}
+
+// A node whose parent stays missing fails the catch-up rather than index it without a path; the next
+// catch-up, the parent visible, indexes both.
+func TestTreeIndexWaitsForAParentStillMissing(t *testing.T) {
+	repo := t.TempDir()
+	if err := InitTreeIndex(repo); err != nil {
+		t.Fatal(err)
+	}
+	treeNodeUnder(t, repo, "seqaaaaa", "seq", "", types.TreeNodeTypeDir)
+	treeNodeUnder(t, repo, "animaaaa", "anim", "seqaaaaa", types.TreeNodeTypeAsset)
+	parentFile := fsutil.StorePath(repo, types.StoreKindTreeNode, "seqaaaaa", ".json")
+	if err := os.Rename(parentFile, parentFile+".hidden"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadTreeIndex(context.Background(), repo); err == nil {
+		t.Fatal("a node indexed without its parent")
+	}
+	if err := os.Rename(parentFile+".hidden", parentFile); err != nil {
+		t.Fatal(err)
+	}
+	idx := refreshedTreeIndex(t, repo)
+	want := map[string]string{"seqaaaaa": "seq", "animaaaa": "seq/anim"}
+	if got := indexedPaths(idx); !maps.Equal(got, want) {
+		t.Fatalf("paths %v, want %v", got, want)
+	}
+}
+
 func TestTreeIndexFollowsAMovedNodeAndEverythingUnderIt(t *testing.T) {
 	repo := t.TempDir()
 	if err := InitTreeIndex(repo); err != nil {

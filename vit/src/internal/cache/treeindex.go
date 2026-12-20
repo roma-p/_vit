@@ -161,6 +161,9 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 	if err != nil {
 		return err
 	}
+	if err := t.readMissingParents(ctx, repoPath, changed); err != nil {
+		return err
+	}
 	rowChanged, err := t.apply(changed)
 	if err != nil {
 		return err
@@ -206,6 +209,38 @@ func (t *TreeIndex) apply(changed *ChangedNodes) (bool, error) {
 	}
 	t.Cursor = changed.Next
 	return rowChanged, nil
+}
+
+// readMissingParents reads the parents of the nodes changed that neither the changes nor the index hold,
+// up to a known one: a node is only written once its parent exists, but the parent's file may not be
+// visible yet to this client when its intent is read (NFS), or its intent may be missing. A parent read
+// is no longer gone. A parent still missing is left to apply, which reports it.
+func (t *TreeIndex) readMissingParents(ctx context.Context, repoPath string, changed *ChangedNodes) error {
+	for {
+		missing := map[string]bool{}
+		for _, node := range changed.Nodes {
+			_, isChanged := changed.Nodes[node.ParentID]
+			_, isIndexed := t.IDToPath[node.ParentID]
+			isKnown := node.ParentID == "" || isChanged || isIndexed
+			if !isKnown {
+				missing[node.ParentID] = true
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		parents, _, err := fsutil.ReadStoreObjects[types.TreeNode](ctx, repoPath, types.StoreKindTreeNode, slices.Collect(maps.Keys(missing)), confirmTries)
+		if err != nil {
+			return newErrInternal(err, "failed to read the parents of the changed tree nodes")
+		}
+		if len(parents) == 0 {
+			return nil
+		}
+		for id, parent := range parents {
+			changed.Nodes[id] = parent
+		}
+		changed.Gone = slices.DeleteFunc(changed.Gone, func(id string) bool { return parents[id] != nil })
+	}
 }
 
 // next is the version of a shared index after changes, leaving it whole: a copy with the changes applied

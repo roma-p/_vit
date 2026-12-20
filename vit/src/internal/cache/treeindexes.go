@@ -63,6 +63,9 @@ func (c *TreeIndexes) Get(ctx context.Context, repoPath string) (*TreeIndex, err
 	if isUnchanged {
 		return shared.version, nil
 	}
+	if err := shared.version.readMissingParents(ctx, repoPath, changed); err != nil {
+		return nil, err
+	}
 	c.assets.Forget(repoPath, changedAssets(shared.version, changed))
 
 	// 3. a new version: a copy when rows change, else the same rows (they never change) with the new

@@ -128,11 +128,17 @@ func ReadJSON[T any](path string) (*T, int64, error) {
 }
 
 // ReadJSONConfirmed reads a JSON file with NewJSONHandlerFromFile, retrying a failure NFS may only show
-// for a moment (a lookup missing a file another client is replacing): a file still missing after the
-// tries is reported absent, nil and no error.
+// for a moment (a lookup missing a file another client is replacing, or just created): a file still
+// missing after the tries is reported absent, nil and no error. Before each retry its directory is
+// opened: NFS then revalidates it, and drops a missing name it kept in cache.
 func ReadJSONConfirmed[T any](path string, tries int) (*T, error) {
 	var data *T
+	isRetry := false
 	err := RetryRead(tries, func() error {
+		if isRetry {
+			revalidateDir(DirOS(path))
+		}
+		isRetry = true
 		h, rerr := NewJSONHandlerFromFile[T](path)
 		if rerr == nil {
 			data = h.Data
@@ -219,4 +225,13 @@ func jsonEncode[T any](data *T) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// revalidateDir opens and closes dir: on NFS, opening a directory revalidates its attributes, so a name
+// created since by another client is no longer seen missing from a stale cache. Best effort.
+func revalidateDir(dir string) {
+	f, err := os.Open(dir)
+	if err == nil {
+		_ = f.Close()
+	}
 }
