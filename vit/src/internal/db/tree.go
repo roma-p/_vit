@@ -18,24 +18,15 @@ func GetJSONAssetFromRef(
 	ref *types.Ref,
 	forWrite bool,
 ) (*JSONAsset, error) {
-	jsonTreeNode, found, err := resolveJSONTreeNode(ctx, opctx, ref.RepoPath, ref.AssetPath, false)
+	uid, err := assetUIDOf(ctx, opctx, ref, forWrite)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		return nil, newErrTreeNodeAssetNotFound(ref.RepoPath, ref.AssetPath)
-	}
-
-	treeNode := jsonTreeNode.Data
-	if treeNode.Type == types.TreeNodeTypeDir {
-		return nil, newErrTreeNodeIsDir(ref.RepoPath, ref.AssetPath)
-	}
-
 	assetNode, found, err := resolveJSONAsset(
 		ctx, opctx,
 		ref.RepoRef(),
 		ref.AssetPath,
-		treeNode.AssetID,
+		uid,
 		forWrite,
 	)
 	if err != nil {
@@ -137,6 +128,46 @@ func IsAssetPathAvailable(
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+// assetUIDOf returns the uid of the asset at the path of ref: from the tree index, like the asset it
+// names is read from the client's cache; from its tree node file in a transaction, for a write, or when
+// the index entry has none.
+func assetUIDOf(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	ref *types.Ref,
+	forWrite bool,
+) (string, error) {
+	isFromIndex := !forWrite && !opctx.InTransaction()
+	if isFromIndex {
+		treeIndex, err := opctx.TreeIndex(ctx, ref.RepoPath)
+		if err != nil {
+			return "", err
+		}
+		entry, isIndexed := treeIndex.PathToID[ref.AssetPath]
+		if !isIndexed {
+			return "", newErrTreeNodeAssetNotFound(ref.RepoPath, ref.AssetPath)
+		}
+		if entry.Type == types.TreeNodeTypeDir {
+			return "", newErrTreeNodeIsDir(ref.RepoPath, ref.AssetPath)
+		}
+		if entry.AssetUID != "" {
+			return entry.AssetUID, nil
+		}
+	}
+
+	jsonTreeNode, found, err := resolveJSONTreeNode(ctx, opctx, ref.RepoPath, ref.AssetPath, false)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", newErrTreeNodeAssetNotFound(ref.RepoPath, ref.AssetPath)
+	}
+	if jsonTreeNode.Data.Type == types.TreeNodeTypeDir {
+		return "", newErrTreeNodeIsDir(ref.RepoPath, ref.AssetPath)
+	}
+	return jsonTreeNode.Data.AssetID, nil
+}
 
 func createAssetTreeNode(
 	ctx context.Context,

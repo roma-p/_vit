@@ -109,6 +109,26 @@ func TestTheReadersOfAnAssetAreReadThroughTheCache(t *testing.T) {
 	})
 }
 
+// Outside a transaction the uid of an asset comes from the tree index: its tree node file gone behind
+// vit's back, the asset still lists; an operation in its transaction reads the tree node file.
+func TestTheUIDOfAnAssetComesFromTheTreeIndexOutsideTransactions(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq20/sh010")
+	env.must(env.client.Ls(ctx(), env.abs("seq20/sh010"), types.LsRequest{}))
+	if err := os.Remove(treeNodeFile(t, env, "seq20/sh010")); err != nil {
+		t.Fatal(err)
+	}
+
+	env.must(env.client.Ls(ctx(), env.abs("seq20/sh010"), types.LsRequest{}))
+	withCommitContext(t, env.client, env.branch("seq20/sh010"), func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
+		opctx.StartTransaction(time.Now())
+		if _, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false); err == nil {
+			t.Fatal("in the transaction, the asset was found without its tree node file")
+		}
+		return nil
+	})
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 // assetFile is the path of the asset file of assetPath.
@@ -121,6 +141,21 @@ func assetFile(t *testing.T, env *locksEnv, assetPath string) string {
 			return err
 		}
 		path = fsutil.StorePath(opctx.RepoPath(), types.StoreKindAsset, node.Data.AssetID, ".json")
+		return nil
+	})
+	return path
+}
+
+// treeNodeFile is the path of the tree node file of assetPath.
+func treeNodeFile(t *testing.T, env *locksEnv, assetPath string) string {
+	t.Helper()
+	var path string
+	withCommitContext(t, env.client, env.branch(assetPath), func(ctx context.Context, opctx *opcontext.OperationContext, _ *types.Ref) error {
+		index, err := opctx.TreeIndex(ctx, opctx.RepoPath())
+		if err != nil {
+			return err
+		}
+		path = fsutil.StorePath(opctx.RepoPath(), types.StoreKindTreeNode, index.PathToID[assetPath].Data, ".json")
 		return nil
 	})
 	return path
