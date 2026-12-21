@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -140,38 +141,85 @@ func readerAssets(
 	target *types.Ref,
 	t types.AssetDependencyType,
 ) ([]readerAsset, []types.UnreachableReaders, error) {
-	// 1. the readers of the asset of target, of type t, grouped by the repo they are in.
-	targetAsset, err := GetJSONAssetFromRef(ctx, opctx, target, false)
+	found, unreachable, err := readerAssetsOfAll(ctx, opctx, []*types.Ref{target}, t)
 	if err != nil {
 		return nil, nil, err
 	}
-	readers, err := ListReaders(target.RepoPath, targetAsset.Data.AssetUID)
-	if err != nil {
-		return nil, nil, err
-	}
-	readersByRepo := map[string][]string{}
-	for _, r := range readers {
-		if r.Type != t {
-			continue
-		}
-		readersByRepo[r.RepoUID] = append(readersByRepo[r.RepoUID], r.AssetUID)
-	}
+	return found[0], unreachable, nil
+}
 
-	// 2. in each repo that can be reached, its reading assets read in parallel.
-	var found []readerAsset
-	var unreachable []types.UnreachableReaders
-	for _, repoUID := range slices.Sorted(maps.Keys(readersByRepo)) {
-		assetUIDs := readersByRepo[repoUID]
-		repo := opctx.RepoRefFor(repoUID)
-		if !isReachableRepo(repo.Path) {
-			unreachable = append(unreachable, types.UnreachableReaders{Repo: repoNameOf(repo), Readers: len(assetUIDs)})
-			continue
-		}
-		inRepo, err := readerAssetsInRepo(ctx, opctx, repo, assetUIDs)
+// readerAssetsOfAll is readerAssets for many targets at once, the reading assets of each sorted by repo
+// then path: the readers of every target are listed in parallel, then the reading assets of them all are
+// read in one parallel pass per repo, each once.
+func readerAssetsOfAll(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	targets []*types.Ref,
+	t types.AssetDependencyType,
+) ([][]readerAsset, []types.UnreachableReaders, error) {
+	// 1. the asset of each target, then the readers of each, listed in parallel.
+	assetUIDs := make([]string, len(targets))
+	for at, target := range targets {
+		asset, err := GetJSONAssetFromRef(ctx, opctx, target, false)
 		if err != nil {
 			return nil, nil, err
 		}
-		found = append(found, inRepo...)
+		assetUIDs[at] = asset.Data.AssetUID
+	}
+	readers := make([][]Reader, len(targets))
+	err := fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(targets)), func(at int) error {
+		listed, err := ListReaders(targets[at].RepoPath, assetUIDs[at])
+		readers[at] = listed
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// 2. the reading assets of type t, grouped by the repo they are in, each read once.
+	uidsByRepo := map[string]map[string]bool{}
+	readersInRepo := map[string]int{}
+	for _, listed := range readers {
+		for _, r := range listed {
+			if r.Type != t {
+				continue
+			}
+			if uidsByRepo[r.RepoUID] == nil {
+				uidsByRepo[r.RepoUID] = map[string]bool{}
+			}
+			uidsByRepo[r.RepoUID][r.AssetUID] = true
+			readersInRepo[r.RepoUID]++
+		}
+	}
+	read := map[readerKey]readerAsset{}
+	var unreachable []types.UnreachableReaders
+	for _, repoUID := range slices.Sorted(maps.Keys(uidsByRepo)) {
+		repo := opctx.RepoRefFor(repoUID)
+		if !isReachableRepo(repo.Path) {
+			unreachable = append(unreachable, types.UnreachableReaders{Repo: repoNameOf(repo), Readers: readersInRepo[repoUID]})
+			continue
+		}
+		inRepo, err := readerAssetsInRepo(ctx, opctx, repo, slices.Sorted(maps.Keys(uidsByRepo[repoUID])))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, r := range inRepo {
+			read[readerKey{repoUID: repoUID, assetUID: r.asset.AssetUID}] = r
+		}
+	}
+
+	// 3. for each target, its reading assets.
+	found := make([][]readerAsset, len(targets))
+	for at, listed := range readers {
+		for _, r := range listed {
+			asset, isRead := read[readerKey{repoUID: r.RepoUID, assetUID: r.AssetUID}]
+			if r.Type == t && isRead {
+				found[at] = append(found[at], asset)
+			}
+		}
+		slices.SortFunc(found[at], func(a, b readerAsset) int {
+			return cmp.Or(strings.Compare(a.repo.UID, b.repo.UID), strings.Compare(a.asset.AssetPath, b.asset.AssetPath))
+		})
 	}
 	return found, unreachable, nil
 }
@@ -179,6 +227,10 @@ func readerAssets(
 type readerAsset struct {
 	asset *types.Asset
 	repo  *types.RepoRef
+}
+
+type readerKey struct {
+	repoUID, assetUID string
 }
 
 // readerAssetsInRepo reads the assets of a repo, in parallel, sorted by path.

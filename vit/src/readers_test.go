@@ -3,6 +3,7 @@ package vit_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	testutils "vit/internal/testhelpers"
@@ -155,5 +156,28 @@ func TestBranchAddWorksWithTheRepoOfASourceNotMounted(t *testing.T) {
 	wip := must(shots.Ls(ctx, shots.abs("shot/anim")+"@branch=wip", types.LsRequest{}))
 	if wip.Object == nil || wip.Object.Dependencies == nil || len(wip.Object.Dependencies.Edges) == 0 {
 		t.Fatalf("the new branch lost its source: %+v", wip.Object)
+	}
+}
+
+// used-by walks the readers down every level: a branch reading a branch that reads the asset uses it, and a
+// branch reading the asset on two paths (a diamond) is named once.
+func TestUsedByWalksEveryLevelOnce(t *testing.T) {
+	env := newVitEnv(t)
+	for _, path := range []string{"lib/rig", "seq/sh010", "seq/sh020", "seq/sh030"} {
+		must(env.Add(ctx, env.abs(path), types.AddRequest{Src: env.fileSrc("scene.ma", path)}))
+	}
+	must(env.SourceAdd(ctx, env.branchRef("seq/sh010"), env.branchRef("lib/rig"), "rig"))
+	must(env.SourceAdd(ctx, env.branchRef("seq/sh020"), env.branchRef("seq/sh010"), "sh010"))
+	must(env.SourceAdd(ctx, env.branchRef("seq/sh030"), env.branchRef("lib/rig"), "rig"))
+	must(env.SourceAdd(ctx, env.branchRef("seq/sh030"), env.branchRef("seq/sh010"), "sh010"))
+
+	rig := must(env.Ls(ctx, env.branchRef("lib/rig"), types.LsRequest{}))
+	var paths []string
+	for _, r := range rig.Object.UsedBy {
+		paths = append(paths, r.AssetPath)
+	}
+	slices.Sort(paths)
+	if want := []string{"seq/sh010", "seq/sh020", "seq/sh030"}; !slices.Equal(paths, want) {
+		t.Fatalf("lib/rig used by %v, want %v", paths, want)
 	}
 }
