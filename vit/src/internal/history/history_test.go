@@ -420,7 +420,7 @@ func activeSegment(t *testing.T, dir string) string {
 
 // The marker of a site moves at every entry recorded: two stamps differ only when something was
 // recorded meanwhile.
-func TestTheMarkerOfASiteMovesAtEveryEntry(t *testing.T) {
+func TestTheMarkerOfASiteMovesWithEveryOutcome(t *testing.T) {
 	repo := t.TempDir()
 	if sites, err := Sites(repo); err != nil || len(sites) != 0 {
 		t.Fatalf("no history: sites %v %v", sites, err)
@@ -437,24 +437,29 @@ func TestTheMarkerOfASiteMovesAtEveryEntry(t *testing.T) {
 		}
 		return got
 	}
-	if stamps := stamps(); len(stamps) != 0 {
-		t.Fatalf("no history: %v", stamps)
+	outcome := func(uid string) {
+		t.Helper()
+		if err := Record(context.Background(), repo, "", types.HistoryEntry{Done: uid}); err != nil {
+			t.Fatal(err)
+		}
 	}
+
 	record(t, repo, "", "a")
-	before := stamps()
-	if len(before) != 1 {
-		t.Fatalf("after an entry: %v", before)
+	if got := stamps(); len(got) != 0 {
+		t.Fatalf("moved with an intent: %v", got)
 	}
-	again := stamps()
-	if !maps.EqualFunc(before, again, time.Time.Equal) {
-		t.Fatalf("moved without an entry: %v %v", before, again)
+	outcome("a")
+	first := stamps()
+	if len(first) != 1 {
+		t.Fatalf("after an outcome: %v", first)
+	}
+	if again := stamps(); !maps.EqualFunc(first, again, time.Time.Equal) {
+		t.Fatalf("moved without an entry: %v %v", first, again)
 	}
 
 	time.Sleep(10 * time.Millisecond)
-	record(t, repo, "", "b")
-
-	after := stamps()
-	if maps.EqualFunc(before, after, time.Time.Equal) {
-		t.Fatalf("did not move with an entry: %v", after)
+	outcome("b")
+	if moved := stamps(); maps.EqualFunc(first, moved, time.Time.Equal) {
+		t.Fatalf("did not move with an outcome: %v", moved)
 	}
 }

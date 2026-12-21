@@ -240,7 +240,7 @@ func (r *repoWatch) check(ctx context.Context) {
 }
 
 // streamsReadEvery is how many checks of the markers a watch makes before reading the streams anyway: a
-// marker may not have moved (an older vit, a failed touch).
+// marker may not have moved (an older vit, a failed touch, a writer that died before its outcome).
 const streamsReadEvery = 15
 
 // deliver notifies the subscriptions following the assets intents changed, once per subscription and

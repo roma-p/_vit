@@ -54,7 +54,7 @@ func Record(ctx context.Context, repoPath, siteUID string, e types.HistoryEntry)
 
 	for attempt := 1; ; attempt++ {
 		err := appendLocked(ctx, dir, e)
-		if err == nil {
+		if err == nil && e.IsOutcome() {
 			touchMarker(repoPath, siteUID)
 		}
 		if !errors.Is(err, fsutil.ErrLockLost) || attempt == maxRecordAttempts {
