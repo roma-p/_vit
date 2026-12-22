@@ -463,3 +463,35 @@ func TestTheMarkerOfASiteMovesWithEveryOutcome(t *testing.T) {
 		t.Fatalf("did not move with an outcome: %v", moved)
 	}
 }
+
+// A stream or a segment a cursor names, missing from a listing (NFS may not list what another client
+// just created), is looked up by its path before the cursor is called lost.
+func TestAStreamOrSegmentMissingFromAListingIsLookedUp(t *testing.T) {
+	repo := t.TempDir()
+	record(t, repo, "", "a")
+	head, err := Head(repo)
+	if err != nil || len(head) != 1 {
+		t.Fatalf("head %v %v", head, err)
+	}
+	var key string
+	var pos Position
+	for k, p := range head {
+		key, pos = k, p
+	}
+
+	st, isThere := confirmStream(repo, key)
+	if !isThere || !slices.Contains(st.segs, pos.Segment) {
+		t.Fatalf("stream %s not found by its path: %+v", key, st)
+	}
+	if _, isThere := confirmStream(repo, "nosite/00"); isThere {
+		t.Fatal("a stream that does not exist was found")
+	}
+
+	unlisted := stream{key: key, dir: st.dir}
+	if !unlisted.confirmSegment(pos.Segment) || !slices.Contains(unlisted.segs, pos.Segment) {
+		t.Fatalf("segment %s not found by its path", pos.Segment)
+	}
+	if unlisted.confirmSegment("seg-999999-nope.jsonl") {
+		t.Fatal("a segment that does not exist was found")
+	}
+}

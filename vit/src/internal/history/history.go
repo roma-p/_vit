@@ -128,8 +128,8 @@ func ReadSinceAt(repoPath string, c Cursor) ([]Located, Cursor, error) {
 	return walkStreams(repoPath, c, func(st stream) (Position, []Located, error) {
 		var out []Located
 		pos := c[st.key]
-		isSegmentGone := pos.Segment != "" && !slices.Contains(st.segs, pos.Segment)
-		if isSegmentGone {
+		isSegmentListed := pos.Segment == "" || slices.Contains(st.segs, pos.Segment)
+		if !isSegmentListed && !st.confirmSegment(pos.Segment) {
 			return Position{}, nil, ErrCursorLost
 		}
 		for _, seg := range st.segs {
@@ -174,10 +174,15 @@ func walkStreams(
 		return nil, nil, err
 	}
 	for key := range c {
-		isStreamGone := !slices.ContainsFunc(streams, func(st stream) bool { return st.key == key })
-		if isStreamGone {
+		isStreamListed := slices.ContainsFunc(streams, func(st stream) bool { return st.key == key })
+		if isStreamListed {
+			continue
+		}
+		st, isThere := confirmStream(repoPath, key)
+		if !isThere {
 			return nil, nil, ErrCursorLost
 		}
+		streams = append(streams, st)
 	}
 	pos := make([]Position, len(streams))
 	found := make([][]Located, len(streams))
@@ -447,6 +452,47 @@ func findActiveSegment(dir string) (string, int64, error) {
 		return "", 0, err
 	}
 	return active, info.Size(), nil
+}
+
+// confirmStream looks the stream key up by its path, for a cursor that names a stream the listing of
+// the history missed: on NFS a listing can miss a directory another client just created. A stream
+// found is returned with its segments.
+func confirmStream(repoPath, key string) (stream, bool) {
+	dir := fsutil.PathOS(repoPath, ".vit", dirName, key)
+	info, err := statRetry(dir)
+	if err != nil || !info.IsDir() {
+		return stream{}, false
+	}
+	segs, err := listSegments(dir)
+	if err != nil {
+		return stream{}, false
+	}
+	return stream{key: key, dir: dir, segs: segs}, true
+}
+
+// confirmSegment looks the segment seg of the stream up by its path, for a cursor that names a segment
+// the listing missed (another client just rotated the stream), and adds it to the stream's segments when
+// it is there.
+func (st *stream) confirmSegment(seg string) bool {
+	if _, err := statRetry(fsutil.PathOS(st.dir, seg)); err != nil {
+		return false
+	}
+	st.segs = append(st.segs, seg)
+	sort.Strings(st.segs)
+	return true
+}
+
+// confirmTries is how many lookups confirm a stream or a segment missing.
+const confirmTries = 3
+
+func statRetry(path string) (os.FileInfo, error) {
+	var info os.FileInfo
+	err := fsutil.RetryRead(confirmTries, func() error {
+		var serr error
+		info, serr = os.Stat(path)
+		return serr
+	})
+	return info, err
 }
 
 func listSegments(dir string) ([]string, error) {
