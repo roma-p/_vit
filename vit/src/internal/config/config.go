@@ -17,6 +17,8 @@ type RepoConfig struct {
 	RepoUID  string            `json:"repo_uid"`
 	RepoPath string            `json:"-"`
 	Repos    map[string]string `json:"repos"` // repoUID → local path
+
+	Mounts map[string]MountEntry `json:"mounts,omitempty"` // mount UID → the mount on this site
 }
 
 func LoadRepoConfig(repoPath string) (*RepoConfig, error) {
@@ -84,6 +86,8 @@ func RegisterRepo(ctx context.Context, repoPath, uid, localPath string) error {
 func RepoConfigPath(repoPath string) string {
 	return fsutil.PathOS(repoPath, ".vit", "config.json")
 }
+
+// -- FILE LOCAL -------------------------------------------------------------
 
 func newMissingConfigPathError(configPath string, err error) error {
 	return types.NewInternalVitError(

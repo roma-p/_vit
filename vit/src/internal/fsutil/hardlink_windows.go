@@ -5,6 +5,7 @@ package fsutil
 
 import (
 	"fmt"
+	"os"
 
 	"vit/internal/types"
 
@@ -26,7 +27,7 @@ func CheckHardlinkSupport() (err error) {
 	}
 
 	// 3. Test directly if we can create hardlinks
-	canCreateHardlink, testErr := testHardlinkCreation()
+	canCreateHardlink, testErr := testHardlinkCreation(os.TempDir())
 	if canCreateHardlink {
 		return nil
 	}

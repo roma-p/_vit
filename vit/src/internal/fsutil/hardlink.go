@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,13 +9,24 @@ import (
 
 // /!\ WARNING: vibe coded! probably to rewrite at some point (especially the windows part)
 
-// testHardlinkCreation tests if we can actually create a hardlink
+// CheckHardlinkIn reports whether hard links work in dir: the presentation of workspaces needs them on
+// every disk a repo stores blobs on.
+func CheckHardlinkIn(dir string) error {
+	isHardlink, err := testHardlinkCreation(dir)
+	if err != nil {
+		return err
+	}
+	if !isHardlink {
+		return errors.New("a hard link made in " + dir + " is not the same file as its source")
+	}
+	return nil
+}
+
+// testHardlinkCreation tests if we can actually create a hardlink in dir
 // by doing a quick test with temporary files.
-func testHardlinkCreation() (bool, error) {
-	// Create a temporary file
-	tmpDir := os.TempDir()
-	srcPath := filepath.Join(tmpDir, ".vit-hardlink-test-src")
-	dstPath := filepath.Join(tmpDir, ".vit-hardlink-test-dst")
+func testHardlinkCreation(dir string) (bool, error) {
+	srcPath := filepath.Join(dir, ".vit-hardlink-test-src")
+	dstPath := filepath.Join(dir, ".vit-hardlink-test-dst")
 
 	// Clean up in case previous test files exist
 	os.Remove(srcPath)

@@ -79,3 +79,13 @@ func RelInternal(base, target string) (string, error) {
 	}
 	return filepath.ToSlash(rel), nil
 }
+
+// IsWithinOS tells whether p is dir or a path under it, both absolute OS paths.
+func IsWithinOS(dir, p string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(p))
+	if err != nil {
+		return false
+	}
+	isOutside := rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
+	return !isOutside
+}
