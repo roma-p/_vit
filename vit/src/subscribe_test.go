@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"vit/internal/db"
+	"vit/internal/fsutil"
 	"vit/internal/history"
 	"vit/internal/opcontext"
 	"vit/internal/types"
@@ -74,6 +75,31 @@ func TestAChangeOfTheClientIsNotifiedOnce(t *testing.T) {
 
 	if n := changes.count("seq20/sh010"); n != 1 {
 		t.Fatalf("notified %d times", n)
+	}
+}
+
+// An intent delivered at once by the client that wrote it and by the watch of its repo is notified once.
+func TestAnIntentDeliveredTwiceAtOnceIsNotifiedOnce(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq20/sh010")
+	changes := subscribe(t, env.client, env.abs("seq20/sh010"))
+
+	for i := range 200 {
+		intent := types.HistoryEntry{UID: fsutil.GenerateUID(8), Command: types.CommandBranch, AssetPath: "seq20/sh010"}
+		var both sync.WaitGroup
+		for range 2 {
+			both.Add(1)
+			go func() {
+				defer both.Done()
+				if err := env.client.watch.deliver(ctx(), env.repoPath, []types.HistoryEntry{intent}); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		both.Wait()
+		if n := changes.count("seq20/sh010"); n != i+1 {
+			t.Fatalf("after %d intents delivered twice at once, %d notifications", i+1, n)
+		}
 	}
 }
 

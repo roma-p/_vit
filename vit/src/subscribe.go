@@ -244,11 +244,13 @@ func (r *repoWatch) check(ctx context.Context) {
 const streamsReadEvery = 15
 
 // deliver notifies the subscriptions following the assets intents changed, once per subscription and
-// asset, after the client's caches were brought up to date: a reader notified reads the change.
+// asset, after the client's caches were brought up to date: a reader notified reads the change. An intent
+// is claimed before it is notified, so the client writing it and the watch of its repo reading it at the
+// same time notify it once; a claim is given back when the intent cannot be notified.
 func (w *watcher) deliver(ctx context.Context, repoPath string, intents []types.HistoryEntry) error {
 	var fresh []types.HistoryEntry
 	for _, e := range intents {
-		if !w.notified.has(e.UID) {
+		if w.notified.claim(e.UID) {
 			fresh = append(fresh, e)
 		}
 	}
@@ -257,6 +259,9 @@ func (w *watcher) deliver(ctx context.Context, repoPath string, intents []types.
 	}
 	index, err := w.caches.TreeIndexes.Get(ctx, repoPath)
 	if err != nil {
+		for _, e := range fresh {
+			w.notified.forget(e.UID)
+		}
 		return err
 	}
 	type key struct {
@@ -277,7 +282,6 @@ func (w *watcher) deliver(ctx context.Context, repoPath string, intents []types.
 				s.notify(Change{Subscription: s.id, Repo: repoPath, Asset: path, Command: string(e.Command), By: e.User})
 			}
 		}
-		w.notified.add(e.UID)
 	}
 	return nil
 }
@@ -372,19 +376,13 @@ func newRecentUIDs(max int) *recentUIDs {
 	return &recentUIDs{max: max, set: map[string]bool{}}
 }
 
-// has tells whether uid is remembered.
-func (r *recentUIDs) has(uid string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.set[uid]
-}
-
-// add remembers uid.
-func (r *recentUIDs) add(uid string) {
+// claim remembers uid and tells whether it was not remembered yet: only one of several callers claiming
+// it at once gets true.
+func (r *recentUIDs) claim(uid string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.set[uid] {
-		return
+		return false
 	}
 	r.set[uid] = true
 	r.order = append(r.order, uid)
@@ -392,4 +390,12 @@ func (r *recentUIDs) add(uid string) {
 		delete(r.set, r.order[0])
 		r.order = r.order[1:]
 	}
+	return true
+}
+
+// forget gives uid back: a later claim of it gets true.
+func (r *recentUIDs) forget(uid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.set, uid)
 }
