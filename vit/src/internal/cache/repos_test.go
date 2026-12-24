@@ -143,12 +143,12 @@ func TestReposConfigReadARepoOnceForParallelCallers(t *testing.T) {
 func countWalks(t *testing.T) *atomic.Int32 {
 	t.Helper()
 	var walks atomic.Int32
-	find := findVitRepo
-	findVitRepo = func(path string, ignoreNonExisting bool) (string, string, error) {
+	find := findVitRoot
+	findVitRoot = func(path string, ignoreNonExisting bool) (string, string, error) {
 		walks.Add(1)
 		return find(path, ignoreNonExisting)
 	}
-	t.Cleanup(func() { findVitRepo = find })
+	t.Cleanup(func() { findVitRoot = find })
 	return &walks
 }
 

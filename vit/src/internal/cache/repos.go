@@ -7,6 +7,7 @@ import (
 
 	"vit/internal/config"
 	"vit/internal/fsutil"
+	"vit/internal/types"
 )
 
 // ConfigTTL is how long a repo config is served from memory before its file is checked again: a config
@@ -14,14 +15,14 @@ import (
 const ConfigTTL = 60 * time.Second
 
 var loadRepoConfig = config.LoadRepoConfig
-var findVitRepo = fsutil.FindVitRepoFromPath
+var findVitRoot = fsutil.FindVitRootFromPath
 
 // Repos keeps what was read about repos: their roots and their configs. A config it returns is shared:
 // never modify it.
 type Repos struct {
 	mu      sync.Mutex
 	entries map[string]*configEntry
-	roots   map[string]bool
+	roots   map[string]string // a root found -> the repo it is: itself, or the repo a mount root is of
 	now     func() time.Time
 }
 
@@ -34,12 +35,13 @@ type configEntry struct {
 }
 
 func NewRepos() *Repos {
-	return &Repos{entries: map[string]*configEntry{}, roots: map[string]bool{}, now: time.Now}
+	return &Repos{entries: map[string]*configEntry{}, roots: map[string]string{}, now: time.Now}
 }
 
 // Root returns the root of the repo holding path, and path relative to it. A root found once is known
 // without touching the disk again: vit refuses nested repos, so the first known root above path is the
-// repo holding it.
+// repo holding it. A path on a mount point of a repo is held by that repo, relative to the mount root: a
+// workspace has the same path under any root.
 func (c *Repos) Root(path string) (string, string, error) {
 	absPath, err := fsutil.AbsOS(path)
 	if err != nil {
@@ -47,8 +49,8 @@ func (c *Repos) Root(path string) (string, string, error) {
 	}
 
 	for dir := absPath; ; {
-		if c.isKnownRoot(dir) {
-			return dir, fsutil.RelativeToRepo(dir, absPath), nil
+		if repo, isKnown := c.knownRoot(dir); isKnown {
+			return repo, fsutil.RelativeToRepo(dir, absPath), nil
 		}
 		parent := fsutil.DirOS(dir)
 		isTop := parent == dir
@@ -58,14 +60,21 @@ func (c *Repos) Root(path string) (string, string, error) {
 		dir = parent
 	}
 
-	root, rel, err := findVitRepo(path, true)
+	root, rel, err := findVitRoot(path, true)
 	if err != nil {
 		return "", "", err
 	}
+	repo := root
+	if fsutil.CheckPathIsVitMount(root) {
+		repo, err = c.repoOfMount(root)
+		if err != nil {
+			return "", "", err
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.roots[root] = true
-	return root, rel, nil
+	c.roots[root] = repo
+	return repo, rel, nil
 }
 
 // Config returns the config of the repo at repoPath: from memory while it is fresh, else after checking
@@ -119,16 +128,48 @@ func (c *Repos) load(repoPath string, maxAge time.Duration) (*config.RepoConfig,
 	return loaded, nil
 }
 
-func (c *Repos) isKnownRoot(dir string) bool {
+func (c *Repos) knownRoot(dir string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.roots[dir]
+	repo, isKnown := c.roots[dir]
+	return repo, isKnown
 }
 
 func (c *Repos) forgetRoot(repoPath string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.roots, repoPath)
+	for root, repo := range c.roots {
+		if repo == repoPath {
+			delete(c.roots, root)
+		}
+	}
+}
+
+// repoOfMount returns the repo the mount at mountRoot is of: the one its marker names, which must declare
+// that mount at that path on this site.
+func (c *Repos) repoOfMount(mountRoot string) (string, error) {
+	marker, err := config.ReadMountMarker(mountRoot)
+	if err != nil {
+		return "", newErrMountOfNoRepo(mountRoot, "its marker cannot be read: "+err.Error())
+	}
+	cfg, err := c.Config(marker.Master)
+	if err != nil {
+		return "", newErrMountOfNoRepo(mountRoot, "its repo "+marker.Master+" cannot be read: "+err.Error())
+	}
+	entry, isDeclared := cfg.Mounts[marker.MountUID]
+	isOurs := cfg.RepoUID == marker.RepoUID && isDeclared && fsutil.PathOS(entry.Path) == fsutil.PathOS(mountRoot)
+	if !isOurs {
+		return "", newErrMountOfNoRepo(mountRoot, "the repo "+marker.Master+" does not declare it at this path")
+	}
+	return marker.Master, nil
+}
+
+func newErrMountOfNoRepo(mountRoot, reason string) error {
+	return types.NewVitError(
+		types.ErrNoRepo,
+		[]string{"the mount at " + mountRoot + " is of no repo here: " + reason},
+		[]any{"path", mountRoot},
+	)
 }
 
 func (c *Repos) entry(repoPath string) *configEntry {

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"vit/internal/config"
 	"vit/internal/fsutil"
 	"vit/internal/types"
 )
@@ -16,7 +15,7 @@ func Root(m types.Mount) string {
 	if isMaster {
 		return fsutil.PathOS(m.Path, ".vit", "blob")
 	}
-	return fsutil.PathOS(m.Path, config.MountMarkerDir, "blob")
+	return fsutil.PathOS(m.Path, fsutil.MountMarkerDir, "blob")
 }
 
 func commitBlobPath(blobRoot, assetPath, branch, user string, timestamp time.Time) string {

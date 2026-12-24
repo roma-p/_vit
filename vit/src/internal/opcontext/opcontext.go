@@ -65,6 +65,9 @@ func NewOperationContext(
 	}
 	fullAssetPath = fsutil.PathInternal(fullAssetPath)
 	repoPath, assetPath, err := caches.Repos.Root(fullAssetPath)
+	if types.IsErrCode(err, types.ErrNoRepo) {
+		return nil, "", err
+	}
 	if err != nil {
 		return nil, "", newErrNoRepo(userPath)
 	}

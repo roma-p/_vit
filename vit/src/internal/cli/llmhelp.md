@@ -100,6 +100,8 @@ the scene would not read what was snapshotted with it.
   `vit product add <origin> <target> <name> --create --mount <name>` creates the product on a mount of
   the target's repo; `--mount` without `--create`, or naming another mount than the one of a target that
   exists already, is `InvalidInput`.
+  vit runs from a workspace on a mount like from one under the repo root: a path there is read relative
+  to the mount root, and `:/` is the mount root.
 
 ## Naming things
 

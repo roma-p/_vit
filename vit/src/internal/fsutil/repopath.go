@@ -9,19 +9,17 @@ import (
 	"time"
 )
 
+// MountMarkerDir is the folder that marks the root of a mount point of a repo, and holds its blobs.
+const MountMarkerDir = ".vit-mount"
+
 // CheckPathIsVitRepo checks if the given path contains a .vit directory.
 func CheckPathIsVitRepo(p string) bool {
-	var info os.FileInfo
-	var err error
-	for attempt := range 3 {
-		if attempt > 0 {
-			time.Sleep(time.Duration(20*attempt*attempt) * time.Millisecond)
-		}
-		if info, err = os.Stat(PathOS(p, ".vit")); err == nil || IsNotExist(err) {
-			break
-		}
-	}
-	return err == nil && info.IsDir()
+	return isDirRetry(PathOS(p, ".vit"))
+}
+
+// CheckPathIsVitMount checks if the given path is the root of a mount point: it holds its marker folder.
+func CheckPathIsVitMount(p string) bool {
+	return isDirRetry(PathOS(p, MountMarkerDir))
 }
 
 // ResolveUserPath makes a path a user gave absolute: from the working directory of ctx, or, starting with
@@ -39,7 +37,7 @@ func ResolveUserPath(ctx context.Context, p string) (string, error) {
 		return AbsOS(PathOS(cwd, p))
 	}
 	rest := p[2:]
-	repo, _, err := FindVitRepoFromPath(cwd, false)
+	repo, _, err := FindVitRootFromPath(cwd, false)
 	if err != nil {
 		return "", err
 	}
@@ -63,10 +61,10 @@ func workDirOf(ctx context.Context) (string, error) {
 	return os.Getwd()
 }
 
-// FindVitRepoFromPath walks up the directory tree from path to find a vit repository.
-// Returns (repoPath, relativePath, error).
+// FindVitRootFromPath walks up the directory tree from path to find a vit root: a repository, or a mount
+// point of one (CheckPathIsVitMount tells which). Returns (rootPath, relativePath, error).
 // If ignoreNonExisting is true, it won't check if path exists before walking up.
-func FindVitRepoFromPath(path string, ignoreNonExisting bool) (string, string, error) {
+func FindVitRootFromPath(path string, ignoreNonExisting bool) (string, string, error) {
 	if !ignoreNonExisting {
 		if err := statRetry(path); err != nil {
 			return "", "", fmt.Errorf("no vit repo path found from: %s: %w", path, err)
@@ -83,7 +81,8 @@ func FindVitRepoFromPath(path string, ignoreNonExisting bool) (string, string, e
 		if currpath == string(filepath.Separator) || currpath == "." {
 			break
 		}
-		if CheckPathIsVitRepo(currpath) {
+		isRoot := CheckPathIsVitRepo(currpath) || CheckPathIsVitMount(currpath)
+		if isRoot {
 			return currpath, RelativeToRepo(currpath, absPath), nil
 		}
 		currpath = DirOS(currpath)
@@ -103,6 +102,20 @@ func RelativeToRepo(repoPath, absPath string) string {
 
 // statRetry stats a path that should exist: on NFS a lookup can fail for a moment (a server
 // hiccup, a stale handle while another client replaces an entry), so any error is retried.
+func isDirRetry(path string) bool {
+	var info os.FileInfo
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(20*attempt*attempt) * time.Millisecond)
+		}
+		if info, err = os.Stat(path); err == nil || IsNotExist(err) {
+			break
+		}
+	}
+	return err == nil && info.IsDir()
+}
+
 func statRetry(path string) error {
 	var err error
 	for attempt := range 3 {

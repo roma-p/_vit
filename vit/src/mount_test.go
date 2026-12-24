@@ -10,6 +10,7 @@ import (
 
 	"vit/internal/cache"
 	"vit/internal/config"
+	"vit/internal/fsutil"
 	"vit/internal/opcontext"
 	"vit/internal/types"
 )
@@ -145,7 +146,7 @@ func TestMountLsTellsAMissingOrAnUnmarkedMount(t *testing.T) {
 	if err := os.RemoveAll(gone); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(swapped, config.MountMarkerDir)); err != nil {
+	if err := os.RemoveAll(filepath.Join(swapped, fsutil.MountMarkerDir)); err != nil {
 		t.Fatal(err)
 	}
 

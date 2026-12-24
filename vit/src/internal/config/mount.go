@@ -10,9 +10,6 @@ import (
 	"vit/internal/types"
 )
 
-// MountMarkerDir is where extra mount point config is written
-const MountMarkerDir = ".vit-mount"
-
 // MountEntry is how Mount are recorded in config.json
 type MountEntry struct {
 	Name string `json:"name"`
@@ -48,7 +45,7 @@ func AddMount(c *RepoConfig, m types.Mount) error {
 	if err := checkMountPath(c, m.Path); err != nil {
 		return err
 	}
-	markerDir := fsutil.PathOS(m.Path, MountMarkerDir)
+	markerDir := fsutil.PathOS(m.Path, fsutil.MountMarkerDir)
 	if err := os.MkdirAll(markerDir, 0o755); err != nil {
 		return newConfigWriteError(mountMarkerPath(m.Path), err)
 	}
@@ -70,7 +67,7 @@ func AddMount(c *RepoConfig, m types.Mount) error {
 
 // RemoveMountMarker removes the marker of the mount at mountPath.
 func RemoveMountMarker(mountPath string) {
-	_ = os.RemoveAll(fsutil.PathOS(mountPath, MountMarkerDir))
+	_ = os.RemoveAll(fsutil.PathOS(mountPath, fsutil.MountMarkerDir))
 }
 
 // MountStatus tells whether the mount m of c is at its path on this workstation, with its marker.
@@ -95,7 +92,7 @@ func ReadMountMarker(mountPath string) (*MountMarker, error) {
 }
 
 func WriteMountMarker(mountPath string, m *MountMarker) error {
-	if err := os.MkdirAll(fsutil.PathOS(mountPath, MountMarkerDir), 0o755); err != nil {
+	if err := os.MkdirAll(fsutil.PathOS(mountPath, fsutil.MountMarkerDir), 0o755); err != nil {
 		return err
 	}
 	return fsutil.NewJSONHandlerFromPath(mountMarkerPath(mountPath), m).Write()
@@ -104,7 +101,7 @@ func WriteMountMarker(mountPath string, m *MountMarker) error {
 // -- FILE LOCAL -------------------------------------------------------------
 
 func mountMarkerPath(mountPath string) string {
-	return fsutil.PathOS(mountPath, MountMarkerDir, "mount.json")
+	return fsutil.PathOS(mountPath, fsutil.MountMarkerDir, "mount.json")
 }
 
 var mountNamePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
@@ -124,18 +121,12 @@ func checkMountName(c *RepoConfig, name string) error {
 	return nil
 }
 
-// checkMountPath refuses a directory a mount cannot take: missing, not a directory, a repo or within one,
-// holding the repo, or the mount of a repo already.
+// checkMountPath refuses a directory a mount cannot take: missing, not a directory, the mount of a repo
+// already, a repo or a mount or within one, or holding the repo.
 func checkMountPath(c *RepoConfig, path string) error {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
 		return types.NewVitError(types.ErrPathNotFound, []string{"no directory at " + path}, []any{"path", path})
-	}
-	if repo, _, err := fsutil.FindVitRepoFromPath(path, false); err == nil {
-		return newErrMountInARepo(path, repo)
-	}
-	if fsutil.IsWithinOS(path, c.RepoPath) {
-		return newErrMountInARepo(path, c.RepoPath)
 	}
 	marker, err := ReadMountMarker(path)
 	if err == nil && marker.RepoUID != c.RepoUID {
@@ -143,6 +134,12 @@ func checkMountPath(c *RepoConfig, path string) error {
 	}
 	if err == nil {
 		return newErrMountTaken(path+" is the mount "+marker.Name+" of this repo already", path)
+	}
+	if root, _, err := fsutil.FindVitRootFromPath(path, false); err == nil {
+		return newErrMountInARepo(path, root)
+	}
+	if fsutil.IsWithinOS(path, c.RepoPath) {
+		return newErrMountInARepo(path, c.RepoPath)
 	}
 	return nil
 }
@@ -154,7 +151,7 @@ func newErrMountName(message, name string) error {
 func newErrMountInARepo(path, repo string) error {
 	return types.NewVitError(
 		types.ErrNestedRepo,
-		[]string{"a mount is a directory apart from every repo: " + path},
+		[]string{"a mount is a directory apart from every repo and mount: " + path},
 		[]any{"path", path, "repo", repo},
 	)
 }

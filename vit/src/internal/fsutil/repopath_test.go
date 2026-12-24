@@ -40,24 +40,24 @@ func TestCheckPathIsVitRepoFileNotDir(t *testing.T) {
 	testutils.AssertEqual(t, s, false)
 }
 
-func TestFindVitRepoFromPathDirectRepo(t *testing.T) {
+func TestFindVitRootFromPathDirectRepo(t *testing.T) {
 	tempDir, cleanup := testutils.TempDir(t, "test_find_repo_direct_*")
 	defer cleanup()
 	testutils.CreateDirectories(t, tempDir, []string{"repo/.vit"})
 
-	repoPath, relativePath, err := FindVitRepoFromPath(filepath.Join(tempDir, "repo"), false)
+	repoPath, relativePath, err := FindVitRootFromPath(filepath.Join(tempDir, "repo"), false)
 
 	testutils.AssertNoError(t, err)
 	testutils.AssertEqual(t, repoPath, filepath.Join(tempDir, "repo"))
 	testutils.AssertEqual(t, relativePath, "")
 }
 
-func TestFindVitRepoFromPathNestedPath(t *testing.T) {
+func TestFindVitRootFromPathNestedPath(t *testing.T) {
 	tempDir, cleanup := testutils.TempDir(t, "test_find_repo_nested_*")
 	defer cleanup()
 	testutils.CreateDirectories(t, tempDir, []string{"repo/.vit", "repo/subdir/deep/path"})
 
-	repoPath, relativePath, err := FindVitRepoFromPath(
+	repoPath, relativePath, err := FindVitRootFromPath(
 		filepath.Join(tempDir, "repo/subdir/deep/path"),
 		false,
 	)
@@ -67,22 +67,22 @@ func TestFindVitRepoFromPathNestedPath(t *testing.T) {
 	testutils.AssertEqual(t, relativePath, "subdir/deep/path")
 }
 
-func TestFindVitRepoFromPathNotFound(t *testing.T) {
+func TestFindVitRootFromPathNotFound(t *testing.T) {
 	tempDir, cleanup := testutils.TempDir(t, "test_find_repo_not_found_*")
 	defer cleanup()
 	testutils.CreateDirectories(t, tempDir, []string{"not/a/repo"})
 
-	_, _, err := FindVitRepoFromPath(filepath.Join(tempDir, "not/a/repo"), false)
+	_, _, err := FindVitRootFromPath(filepath.Join(tempDir, "not/a/repo"), false)
 
 	testutils.AssertError(t, err)
 }
 
-func TestFindVitRepoFromPathNonExistentIgnore(t *testing.T) {
+func TestFindVitRootFromPathNonExistentIgnore(t *testing.T) {
 	tempDir, cleanup := testutils.TempDir(t, "test_find_repo_ignore_*")
 	defer cleanup()
 	testutils.CreateDirectories(t, tempDir, []string{"repo/.vit"})
 
-	repoPath, relativePath, err := FindVitRepoFromPath(
+	repoPath, relativePath, err := FindVitRootFromPath(
 		filepath.Join(tempDir, "repo/does/not/exist"),
 		true,
 	)
@@ -92,11 +92,11 @@ func TestFindVitRepoFromPathNonExistentIgnore(t *testing.T) {
 	testutils.AssertEqual(t, relativePath, "does/not/exist")
 }
 
-func TestFindVitRepoFromPathNonExistentNoIgnore(t *testing.T) {
+func TestFindVitRootFromPathNonExistentNoIgnore(t *testing.T) {
 	tempDir, cleanup := testutils.TempDir(t, "test_find_repo_no_ignore_*")
 	defer cleanup()
 
-	_, _, err := FindVitRepoFromPath(
+	_, _, err := FindVitRootFromPath(
 		filepath.Join(tempDir, "does/not/exist"),
 		false,
 	)
@@ -115,14 +115,14 @@ func TestFindVitRepoSeesAPathThatShowsUpAMomentLater(t *testing.T) {
 		_ = os.Mkdir(asset, 0o755)
 	}()
 
-	got, rel, err := FindVitRepoFromPath(asset, false)
+	got, rel, err := FindVitRootFromPath(asset, false)
 	if err != nil || rel != "asset" {
 		t.Fatalf("got %q %q %v", got, rel, err)
 	}
 }
 
 func TestFindVitRepoKeepsTheCause(t *testing.T) {
-	_, _, err := FindVitRepoFromPath(PathOS(t.TempDir(), "missing"), false)
+	_, _, err := FindVitRootFromPath(PathOS(t.TempDir(), "missing"), false)
 	if err == nil || !IsNotExist(err) || !strings.Contains(err.Error(), "no vit repo path found") {
 		t.Fatalf("err = %v", err)
 	}

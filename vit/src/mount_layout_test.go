@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"vit/internal/config"
+	"vit/internal/fsutil"
 	testutils "vit/internal/testhelpers"
 	"vit/internal/types"
 )
@@ -158,6 +159,55 @@ func TestAProductIsCreatedOnAMountOfItsRepo(t *testing.T) {
 	}
 	onMaster := types.ProductAddRequest{Create: true, Mount: types.MasterMount}
 	env.must(env.client.ProductAdd(ctx(), env.branch("seq10/cmp"), lgt, "lgt", onMaster))
+}
+
+// vit runs from a workspace on a mount: a path on the mount is held by the repo, relative to the mount
+// root, and :/ there is the mount root. A repo or a mount is not made inside a mount, and a marker the
+// repo does not declare at its path holds no repo.
+func TestVitRunsFromAWorkspaceOnAMount(t *testing.T) {
+	env := newLocksEnv(t)
+	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanup)
+	env.must(env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath))
+	ws := env.addOn("slow", "seq10/fx")
+
+	if status := must(env.client.Status(ctx(), ws)); status.HasChange() {
+		t.Errorf("the workspace on the mount is not clean: %+v", status)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "f.txt"), []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if status := must(env.client.Status(ctx(), filepath.Join(ws, "f.txt"))); !status.HasChange() {
+		t.Error("an edit is not seen from a file of the workspace on the mount")
+	}
+	must(env.client.Snapshot(ctx(), ws, types.SnapshotRequest{Message: "from the mount"}))
+
+	onMount := fsutil.WithWorkDir(ctx(), slowPath)
+	if ls := must(env.client.Ls(onMount, "seq10/fx", types.LsRequest{})); ls.Kind != "asset" {
+		t.Errorf("ls of a relative path from the mount: %s, want the asset", ls.Kind)
+	}
+	if ls := must(env.client.Ls(onMount, ":/seq10/fx@branch=base", types.LsRequest{})); ls.Kind != "object" || ls.Object.WorkspacePath != ws {
+		t.Errorf("ls of :/ from the mount: %s at %s, want the branch at %s", ls.Kind, ls.Object.WorkspacePath, ws)
+	}
+
+	if _, err := env.client.InitRepo(ctx(), filepath.Join(slowPath, "nested")); !types.IsErrCode(err, types.ErrNestedRepo) {
+		t.Errorf("a repo made in a mount: %v, want %s", err, types.ErrNestedRepo)
+	}
+	if _, err := env.client.MountAdd(ctx(), env.repoPath, "inner", filepath.Join(slowPath, "seq10")); !types.IsErrCode(err, types.ErrNestedRepo) {
+		t.Errorf("a mount made in a mount: %v, want %s", err, types.ErrNestedRepo)
+	}
+
+	stray := t.TempDir()
+	marker, err := config.ReadMountMarker(slowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteMountMarker(stray, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.client.Ls(ctx(), stray, types.LsRequest{}); !types.IsErrCode(err, types.ErrNoRepo) {
+		t.Errorf("a marker copied where the repo does not declare it: %v, want %s", err, types.ErrNoRepo)
+	}
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

@@ -37,7 +37,7 @@ func (c *Client) InitRepo(ctx context.Context, path string) (*types.StringResult
 
 	// Check if trying to create repo within an existing repo
 	// Use ignoreNonExisting=true since path doesn't exist yet
-	if existingRepo, _, err := fsutil.FindVitRepoFromPath(path, true); err == nil {
+	if existingRepo, _, err := fsutil.FindVitRootFromPath(path, true); err == nil {
 		return nil, types.NewVitError(
 			types.ErrNestedRepo,
 			[]string{
