@@ -74,12 +74,12 @@ func (c *Client) SourceAdd(
 			}
 
 			c.registerCrossRepo(ctx, refConsumer, refSource)
-			rel, ok, err := workspace.ResolveWorkspacePathFromRef(refConsumer.RepoPath, refConsumer)
+			consumerWorkspacePath, ok, err := workspace.ResolveWorkspacePathFromRef(opctx, refConsumer.RepoPath, refConsumer)
 			if err != nil {
 				return err
 			}
 			if ok {
-				aliasPath = fsutil.PathOS(refConsumer.RepoPath, rel, sourceName)
+				aliasPath = fsutil.PathOS(consumerWorkspacePath, sourceName)
 			}
 			return nil
 		},
@@ -203,7 +203,7 @@ func (o *operationSourceAdd) Finish(
 		return
 	}
 
-	if err := workspace.PresentSources(ctx, g, o.RefWithNewDep, p); err != nil {
+	if err := workspace.PresentSources(ctx, opctx, g, o.RefWithNewDep, p); err != nil {
 		logger.Log(ctx, slog.LevelError, "source add: present sources failed", "err", err)
 	}
 }

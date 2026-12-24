@@ -7,23 +7,33 @@ import (
 	"testing"
 
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
 func presentAt(t *testing.T, repo, rel string, ref *types.Ref) {
 	t.Helper()
-	if err := writePointer(context.Background(), fsutil.NewJSONHandlerPool(), repo, filepath.Join(repo, rel), ref); err != nil {
+	if err := writePointer(context.Background(), fsutil.NewJSONHandlerPool(), repo, master(repo), filepath.Join(repo, rel), ref); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func resolves(t *testing.T, repo string, ref *types.Ref) (string, bool) {
 	t.Helper()
-	rel, ok, err := ResolveWorkspacePathFromRef(repo, ref)
+	var noOpctxOnMaster *opcontext.OperationContext
+	path, ok, err := ResolveWorkspacePathFromRef(noOpctxOnMaster, repo, ref)
+	if err != nil || !ok {
+		return "", ok
+	}
+	rel, err := fsutil.RelInternal(repo, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return rel, ok
+}
+
+func master(repo string) types.Mount {
+	return types.Mount{Name: types.MasterMount, Path: repo}
 }
 
 func TestEveryPresentedObjectResolvesToItsWorkspace(t *testing.T) {
@@ -65,7 +75,7 @@ func TestAReversePointerIsCheckedAgainstItsPointer(t *testing.T) {
 	presentAt(t, repo, "sh010/anim/snapshots/snapshot-a", a)
 	presentAt(t, repo, "sh010/anim/snapshots/snapshot-b", b)
 
-	lie := func(w map[string]string) { w[a.ObjectPath()] = "sh010/anim/snapshots/snapshot-b" }
+	lie := func(r *RefPointers) { r.Workspaces[a.ObjectPath()] = "sh010/anim/snapshots/snapshot-b" }
 	if err := editRefPointers(context.Background(), repo, a.AssetPath, lie); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +101,7 @@ func TestConcurrentPresentationsOfOneAssetAllResolve(t *testing.T) {
 		go func() {
 			defer func() { done <- struct{}{} }()
 			ws := filepath.Join(repo, "sh010/anim/snapshots/snapshot-"+refs[i].CommitID)
-			if err := writePointer(context.Background(), fsutil.NewJSONHandlerPool(), repo, ws, refs[i]); err != nil {
+			if err := writePointer(context.Background(), fsutil.NewJSONHandlerPool(), repo, master(repo), ws, refs[i]); err != nil {
 				t.Error(err)
 			}
 		}()

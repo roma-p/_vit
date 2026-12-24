@@ -79,7 +79,7 @@ type operationBranch struct {
 	preparedContent *types.ContentNode
 
 	// filled at Validate
-	blobRoot        string
+	mount           types.Mount
 	targetCommit    string             // the commit every new branch roots at
 	contentNode     *types.ContentNode // its content
 	productBranches []*operationBranch
@@ -151,7 +151,7 @@ func (o *operationBranch) Validate(
 		return err
 	}
 
-	o.blobRoot, err = blobRootOf(opctx, asset.Data)
+	o.mount, err = opctx.MountOf(asset.Data)
 	if err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func (o *operationBranch) PlanBlobUpdate(
 
 	for _, name := range o.BranchNames {
 		if o.empty {
-			self, node, err := blob.PlanEmptyBranch(o.InputRef.RepoPath, o.blobRoot, o.InputRef.AssetPath, name)
+			self, node, err := blob.PlanEmptyBranch(o.InputRef.RepoPath, blob.Root(o.mount), o.InputRef.AssetPath, name)
 			if err != nil {
 				return nil, err
 			}
@@ -279,7 +279,7 @@ func (o *operationBranch) PlanBlobUpdate(
 		}
 
 		self, err := blob.PlanBranchFromContentNode(
-			o.blobRoot, o.InputRef.AssetPath, name, o.contentNode,
+			blob.Root(o.mount), o.InputRef.AssetPath, name, o.contentNode,
 		)
 		if err != nil {
 			return nil, err
@@ -381,14 +381,14 @@ func (o *operationBranch) finishBranch(
 ) (string, bool) {
 	name := outputRef.BranchName
 
-	blobPathBranch, err := blob.BranchContentPath(o.blobRoot, o.InputRef.AssetPath, name)
+	blobPathBranch, err := blob.BranchContentPath(blob.Root(o.mount), o.InputRef.AssetPath, name)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "branch: blob path failed", "branch", name, "err", err)
 		return "", false
 	}
 
 	ws, err := workspace.PresentBranch(
-		ctx, opctx.JSONPool, o.InputRef.RepoPath, o.blobRoot, blobPathBranch, p, outputRef,
+		ctx, opctx.JSONPool, o.InputRef.RepoPath, o.mount, blobPathBranch, p, outputRef,
 	)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "branch: workspace present failed", "branch", name, "err", err)
@@ -402,7 +402,7 @@ func (o *operationBranch) finishBranch(
 		return ws, true
 	}
 	if len(g.Edges) > 0 {
-		if err := workspace.PresentSources(ctx, g, outputRef, p); err != nil {
+		if err := workspace.PresentSources(ctx, opctx, g, outputRef, p); err != nil {
 			logger.Log(ctx, slog.LevelError, "branch: present sources failed", "branch", name, "err", err)
 		}
 	}
@@ -410,7 +410,7 @@ func (o *operationBranch) finishBranch(
 	for _, pt := range o.productTargets {
 		targetBranch := types.NewRefBranch(pt.targetRef.RepoRef(), pt.targetRef.AssetPath, name)
 		if err := workspace.PresentProduct(
-			ctx, outputRef, pt.name, targetBranch, p,
+			ctx, opctx, outputRef, pt.name, targetBranch, p,
 		); err != nil {
 			logger.Log(ctx, slog.LevelError, "branch: present product failed", "branch", name, "err", err)
 		}

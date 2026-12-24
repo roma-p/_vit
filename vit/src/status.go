@@ -67,14 +67,13 @@ func resolveChangeRecord(
 	ctx context.Context,
 	request resolveChangeRecordRequest,
 ) (*resolveChangeRecordResult, error) {
-	rel, ok, err := workspace.ResolveWorkspacePathFromRef(request.BranchRef.RepoPath, request.BranchRef)
+	workspacePath, ok, err := workspace.ResolveWorkspacePathFromRef(request.Opctx, request.BranchRef.RepoPath, request.BranchRef)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
 	}
-	workspacePath := fsutil.PathOS(request.BranchRef.RepoPath, rel)
 
 	jsonAsset, err := db.GetJSONAssetFromRef(
 		ctx,

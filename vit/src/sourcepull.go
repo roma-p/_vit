@@ -226,7 +226,7 @@ func (o *operationSourcePull) Finish(
 		logger.Log(ctx, slog.LevelError, "source pull: dep graph read failed", "err", err)
 		return
 	}
-	if err := workspace.PresentSources(ctx, g, o.RefConsumer, p); err != nil {
+	if err := workspace.PresentSources(ctx, opctx, g, o.RefConsumer, p); err != nil {
 		logger.Log(ctx, slog.LevelError, "source pull: present sources failed", "err", err)
 	}
 }

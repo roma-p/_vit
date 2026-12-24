@@ -15,7 +15,7 @@ import (
 // but without poitner,  we would have to rely on path logic (like shotgrid sgtk)
 // which is exactly what we are trying to avoid in vit
 type Pointer struct {
-	WorkspacePath string    `json:"workspace_path"` // relative to repo root
+	WorkspacePath string    `json:"workspace_path"` // relative to the root of its asset's mount
 	Ref           types.Ref `json:"ref"`
 }
 
@@ -24,23 +24,30 @@ type PointerJSON = fsutil.JSONHandler[Pointer]
 // RefPointers is the reverse index of an asset's Pointers: where each of its objects is presented.
 // The Pointer it names stays the truth.
 type RefPointers struct {
-	Workspaces map[string]string `json:"workspaces"` // object path -> workspace path relative to repo root
+	Mount      string            `json:"mount,omitempty"` // UID of the asset's mount, none for master
+	Workspaces map[string]string `json:"workspaces"`      // object path -> workspace path relative to the mount root
 }
 
 func writePointer(
 	ctx context.Context,
 	pool *fsutil.JSONHandlerPool,
-	repoPath, wsPath string,
+	repoPath string,
+	mount types.Mount,
+	wsPath string,
 	ref *types.Ref,
 ) error {
-	rel, err := fsutil.RelInternal(repoPath, wsPath)
+	rel, err := fsutil.RelInternal(mount.Path, wsPath)
 	if err != nil {
-		return newErrWorkspaceInternal(err, "pointer: workspace path outside repo: "+wsPath)
+		return newErrWorkspaceInternal(err, "pointer: workspace path outside its mount: "+wsPath)
 	}
 
 	path := pointerPath(repoPath, rel)
 	pool.Release(path)
-	if err := editRefPointers(ctx, repoPath, ref.AssetPath, func(w map[string]string) { w[ref.ObjectPath()] = rel }); err != nil {
+	setWorkspace := func(r *RefPointers) {
+		r.Mount = mount.UID
+		r.Workspaces[ref.ObjectPath()] = rel
+	}
+	if err := editRefPointers(ctx, repoPath, ref.AssetPath, setWorkspace); err != nil {
 		return newErrWorkspaceInternal(err, "pointer: reverse write failed for "+rel)
 	}
 	h := fsutil.NewJSONHandlerFromPath(path, &Pointer{WorkspacePath: rel, Ref: *ref})
@@ -91,8 +98,8 @@ func ResolveCreateTarget(
 }
 
 // ResolveWorkspacePathFromRef finds where a ref is presented: its reverse pointer names the
-// workspace, whose pointer must record that ref.
-func ResolveWorkspacePathFromRef(repoPath string, ref *types.Ref) (string, bool, error) {
+// workspace, whose pointer must record that ref, and the mount it is under. repoPath is the ref's repo.
+func ResolveWorkspacePathFromRef(opctx *opcontext.OperationContext, repoPath string, ref *types.Ref) (string, bool, error) {
 	switch ref.RefType {
 	case types.RefTypeBranch, types.RefTypeCommit, types.RefTypeTag:
 	default:
@@ -110,7 +117,15 @@ func ResolveWorkspacePathFromRef(repoPath string, ref *types.Ref) (string, bool,
 	if err != nil || !sameObject(&h.Data.Ref, ref) {
 		return "", false, nil
 	}
-	return rel, true, nil
+	isOnMaster := reverse.Data.Mount == ""
+	if isOnMaster {
+		return fsutil.PathOS(repoPath, rel), true, nil
+	}
+	mount, err := opctx.MountOf(&types.Asset{RepoUID: ref.RepoUID, AssetPath: ref.AssetPath, Mount: reverse.Data.Mount})
+	if err != nil {
+		return "", false, err
+	}
+	return fsutil.PathOS(mount.Path, rel), true, nil
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
@@ -176,7 +191,7 @@ func refPointersPath(repoPath, assetPath string) string {
 	return fsutil.StorePath(repoPath, types.StoreKindRefs, fsutil.StoreID(assetPath), ".json")
 }
 
-func editRefPointers(ctx context.Context, repoPath, assetPath string, edit func(map[string]string)) error {
+func editRefPointers(ctx context.Context, repoPath, assetPath string, edit func(*RefPointers)) error {
 	path := refPointersPath(repoPath, assetPath)
 	lock, err := fsutil.AcquireExclusiveLock(ctx, path)
 	if err != nil {
@@ -193,7 +208,7 @@ func editRefPointers(ctx context.Context, repoPath, assetPath string, edit func(
 	if reverse.Data.Workspaces == nil {
 		reverse.Data.Workspaces = map[string]string{}
 	}
-	edit(reverse.Data.Workspaces)
+	edit(reverse.Data)
 	if !fsutil.HoldsExclusiveLock(lock) {
 		return fsutil.ErrLockLost
 	}

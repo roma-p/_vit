@@ -171,7 +171,7 @@ func lsObject(
 		lineage = nil
 	}
 
-	wsPath, _, _ := workspace.ResolveWorkspacePathFromRef(ref.RepoPath, ref)
+	wsPath, _, _ := workspace.ResolveWorkspacePathFromRef(opctx, ref.RepoPath, ref)
 
 	return &types.LsResult{
 		Kind: "object",

@@ -77,12 +77,12 @@ func (c *Client) ProductAdd(
 			}
 
 			c.registerCrossRepo(ctx, refOrigin, refTarget)
-			rel, ok, err := workspace.ResolveWorkspacePathFromRef(refOrigin.RepoPath, refOrigin)
+			originWorkspacePath, ok, err := workspace.ResolveWorkspacePathFromRef(opctx, refOrigin.RepoPath, refOrigin)
 			if err != nil {
 				return err
 			}
 			if ok {
-				aliasPath = fsutil.PathOS(refOrigin.RepoPath, rel, productName)
+				aliasPath = fsutil.PathOS(originWorkspacePath, productName)
 			}
 			return nil
 		},
@@ -256,7 +256,7 @@ func (o *operationProductAdd) Finish(
 	}
 
 	if err := workspace.PresentProduct(
-		ctx,
+		ctx, opctx,
 		o.RefOrigin,
 		o.ProductName,
 		o.RefTarget,

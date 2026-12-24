@@ -82,7 +82,7 @@ type operationCommit struct {
 	prepared *resolveChangeRecordResult
 
 	// filled at validate
-	blobRoot         string
+	mount            types.Mount
 	changeRecord     *types.ChangeRecord
 	contentNode      *types.ContentNode
 	workspaceDirStat *types.DirStat
@@ -152,7 +152,7 @@ func (o *operationCommit) Validate(
 	if err != nil {
 		return err
 	}
-	o.blobRoot, err = blobRootOf(opctx, asset.Data)
+	o.mount, err = opctx.MountOf(asset.Data)
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (o *operationCommit) PlanBlobUpdate(
 		ctx,
 		blob.PlanCommitBranchRequest{
 			RepoRef:          o.Ref.RepoRef(),
-			BlobRoot:         o.blobRoot,
+			BlobRoot:         blob.Root(o.mount),
 			AssetPath:        o.Ref.AssetPath,
 			BranchName:       o.Ref.BranchName,
 			User:             opctx.User,

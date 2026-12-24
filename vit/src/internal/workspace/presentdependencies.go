@@ -6,17 +6,18 @@ import (
 	"sync"
 
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
 func PresentSources(
 	ctx context.Context,
+	opctx *opcontext.OperationContext,
 	g *types.DepGraph,
 	root *types.Ref,
 	p Presenter,
 ) error {
-	repoPath := root.RepoPath
-	rel, ok, err := ResolveWorkspacePathFromRef(repoPath, root)
+	rootWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, root.RepoPath, root)
 	if err != nil {
 		return err
 	}
@@ -26,17 +27,18 @@ func PresentSources(
 			"present sources: consumer has no pointer",
 		)
 	}
-	return aliasDependencies(ctx, fsutil.PathOS(repoPath, rel), g, root, p)
+	return aliasDependencies(ctx, opctx, rootWorkspacePath, g, root, p)
 }
 
 func PresentProduct(
 	ctx context.Context,
+	opctx *opcontext.OperationContext,
 	origin *types.Ref,
 	name string,
 	target *types.Ref,
 	p Presenter,
 ) error {
-	originRel, ok, err := ResolveWorkspacePathFromRef(origin.RepoPath, origin)
+	originWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, origin.RepoPath, origin)
 	if err != nil {
 		return err
 	}
@@ -46,10 +48,9 @@ func PresentProduct(
 			"present product: origin has no pointer",
 		)
 	}
-	productWorkspacePath := fsutil.PathOS(origin.RepoPath, originRel, name)
+	productWorkspacePath := fsutil.PathOS(originWorkspacePath, name)
 
-	targetRepo := refRepoPath(target, origin.RepoPath)
-	targetRel, ok, err := ResolveWorkspacePathFromRef(targetRepo, target)
+	targetWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, refRepoPath(target, origin.RepoPath), target)
 	if err != nil {
 		return err
 	}
@@ -63,7 +64,7 @@ func PresentProduct(
 	if err := p.Unpresent(productWorkspacePath); err != nil {
 		return err
 	}
-	return p.Alias(ctx, fsutil.PathOS(targetRepo, targetRel), productWorkspacePath)
+	return p.Alias(ctx, targetWorkspacePath, productWorkspacePath)
 }
 
 func sameObject(a, b *types.Ref) bool {
@@ -81,6 +82,7 @@ func refRepoPath(ref *types.Ref, fallback string) string {
 
 func aliasDependencies(
 	ctx context.Context,
+	opctx *opcontext.OperationContext,
 	currentWorkspacePath string,
 	g *types.DepGraph,
 	current *types.Ref,
@@ -95,6 +97,9 @@ func aliasDependencies(
 			edges = append(edges, e)
 		}
 	}
+	for _, e := range edges {
+		opctx.RepoRefFor(e.Provider.RepoUID)
+	}
 	errs := make([]error, len(edges))
 	slots := make(chan struct{}, maxParallelSources)
 	var wg sync.WaitGroup
@@ -103,7 +108,7 @@ func aliasDependencies(
 		slots <- struct{}{}
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			errs[i] = aliasSource(ctx, currentWorkspacePath, e, current, p)
+			errs[i] = aliasSource(ctx, opctx, currentWorkspacePath, e, current, p)
 		}()
 	}
 	wg.Wait()
@@ -131,6 +136,7 @@ func isPresentedAsAlias(e types.DependencyGraphEdge) bool {
 
 func aliasSource(
 	ctx context.Context,
+	opctx *opcontext.OperationContext,
 	currentWorkspacePath string,
 	e types.DependencyGraphEdge,
 	current *types.Ref,
@@ -143,8 +149,7 @@ func aliasSource(
 		return err
 	}
 
-	targetRepo := refRepoPath(target, current.RepoPath)
-	rel, ok, err := ResolveWorkspacePathFromRef(targetRepo, target)
+	targetWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, refRepoPath(target, current.RepoPath), target)
 	if err != nil {
 		return err
 	}
@@ -155,5 +160,5 @@ func aliasSource(
 			"present sources: cannot alias a provider that has no presentation",
 		)
 	}
-	return p.Alias(ctx, fsutil.PathOS(targetRepo, rel), sourceWorkspacePath)
+	return p.Alias(ctx, targetWorkspacePath, sourceWorkspacePath)
 }

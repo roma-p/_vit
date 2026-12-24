@@ -41,9 +41,9 @@ func presentAll(
 		var err error
 		switch one.kind {
 		case presentationCommit:
-			path, err = workspace.PresentCommitFiles(ctx, p, one.commit)
+			path, err = workspace.PresentCommitFiles(ctx, opctx, p, one.commit)
 		case presentationTag:
-			path, err = workspace.PresentTagFiles(ctx, p, one.tag)
+			path, err = workspace.PresentTagFiles(ctx, opctx, p, one.tag)
 		}
 		if err != nil {
 			logger.Log(ctx, slog.LevelError, "workspace present failed", "ref", one.ref.RelativePath(), "err", err)
@@ -57,7 +57,11 @@ func presentAll(
 		if one.workspace == "" {
 			continue
 		}
-		if err := workspace.WritePointer(ctx, opctx.JSONPool, one.ref, one.workspace); err != nil {
+		mount := one.commit.Mount
+		if one.kind == presentationTag {
+			mount = one.tag.Mount
+		}
+		if err := workspace.WritePointer(ctx, opctx.JSONPool, one.ref, mount, one.workspace); err != nil {
 			logger.Log(ctx, slog.LevelError, "workspace present failed", "ref", one.ref.RelativePath(), "err", err)
 			one.workspace = ""
 		}
@@ -78,7 +82,7 @@ func commitPresentation(
 		ref:  ref,
 		commit: workspace.PresentCommitRequest{
 			Ref:          ref,
-			BlobRoot:     c.blobRoot,
+			Mount:        c.mount,
 			BranchName:   c.Ref.BranchName,
 			User:         opctx.User,
 			Date:         opctx.TimeStamp,
@@ -94,7 +98,7 @@ func tagPresentation(
 	opctx *opcontext.OperationContext,
 	logger *slog.Logger,
 	ref *types.Ref,
-	blobRoot string,
+	mount types.Mount,
 	content *types.ContentNode,
 ) *presentation {
 	graph, err := db.GetDependencies(ctx, opctx, ref)
@@ -107,7 +111,7 @@ func tagPresentation(
 		ref:  ref,
 		tag: workspace.PresentTagRequest{
 			Ref:          ref,
-			BlobRoot:     blobRoot,
+			Mount:        mount,
 			Content:      content,
 			Dependencies: graph,
 		},

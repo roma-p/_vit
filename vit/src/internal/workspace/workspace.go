@@ -6,7 +6,9 @@ import (
 	"os"
 	"time"
 
+	"vit/internal/blob"
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
@@ -30,17 +32,19 @@ func ResolvePresenter(
 func PresentBranch(
 	ctx context.Context,
 	pool *fsutil.JSONHandlerPool,
-	repoPath, blobRoot, blobPath string,
+	repoPath string,
+	mount types.Mount,
+	blobPath string,
 	p Presenter,
 	ref *types.Ref,
 ) (string, error) {
 	ref.AssertTypeOfRef(types.RefTypeBranch)
-	wsPath := fsutil.PathOS(repoPath, RefToWorkspacePath(ref))
-	blobAbs := fsutil.PathOS(blobRoot, blobPath)
+	wsPath := fsutil.PathOS(mount.Path, RefToWorkspacePath(ref))
+	blobAbs := fsutil.PathOS(blob.Root(mount), blobPath)
 	if err := presentFromBlobDir(ctx, wsPath, blobAbs, false, p); err != nil {
 		return "", newErrWorkspaceInternal(err, fmt.Sprintf("failed to present branch to workspace: %s", ref.RelativePath()))
 	}
-	if err := writePointer(ctx, pool, repoPath, wsPath, ref); err != nil {
+	if err := writePointer(ctx, pool, repoPath, mount, wsPath, ref); err != nil {
 		return "", err
 	}
 	return wsPath, nil
@@ -48,31 +52,31 @@ func PresentBranch(
 
 func PresentCommit(
 	ctx context.Context,
-	pool *fsutil.JSONHandlerPool,
+	opctx *opcontext.OperationContext,
 	p Presenter,
 	r PresentCommitRequest,
 ) (string, error) {
-	ret, err := PresentCommitFiles(ctx, p, r)
+	ret, err := PresentCommitFiles(ctx, opctx, p, r)
 	if err != nil {
 		return "", err
 	}
-	if err := WritePointer(ctx, pool, r.Ref, ret); err != nil {
+	if err := WritePointer(ctx, opctx.JSONPool, r.Ref, r.Mount, ret); err != nil {
 		return "", err
 	}
 	return ret, nil
 }
 
 // PresentCommitFiles presents a commit on the workspace
-func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest) (string, error) {
+func PresentCommitFiles(ctx context.Context, opctx *opcontext.OperationContext, p Presenter, r PresentCommitRequest) (string, error) {
 	ref := r.Ref
 	ref.AssertTypeOfRef(types.RefTypeCommit)
 	ret := fsutil.PathOS(
-		ref.RepoPath,
+		r.Mount.Path,
 		genWorkspacePathForCommit(ref.AssetPath, types.FormatTimestampLocal(r.Date), r.BranchName, r.User, ref.CommitID))
 	if err := presentFromContentNode(
 		ctx,
 		r.Content,
-		r.BlobRoot,
+		blob.Root(r.Mount),
 		ret,
 		true,
 		p,
@@ -84,7 +88,7 @@ func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest
 	}
 
 	if r.Dependencies != nil {
-		if err := aliasDependencies(ctx, ret, r.Dependencies, ref, p); err != nil {
+		if err := aliasDependencies(ctx, opctx, ret, r.Dependencies, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present commit sources: %s", ref.AssetPath),
@@ -101,27 +105,27 @@ func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest
 }
 
 type PresentCommitRequest struct {
-	Ref          *types.Ref // the commit to present
-	BlobRoot     string     // of the asset's mount
-	BranchName   string     // the branch it was made from
-	User         string     // author
+	Ref          *types.Ref  // the commit to present
+	Mount        types.Mount // of the asset
+	BranchName   string      // the branch it was made from
+	User         string      // author
 	Date         time.Time
 	Content      *types.ContentNode
 	Dependencies *types.DepGraph
 }
 
-func WritePointer(ctx context.Context, pool *fsutil.JSONHandlerPool, ref *types.Ref, wsPath string) error {
-	return writePointer(ctx, pool, ref.RepoPath, wsPath, ref)
+func WritePointer(ctx context.Context, pool *fsutil.JSONHandlerPool, ref *types.Ref, mount types.Mount, wsPath string) error {
+	return writePointer(ctx, pool, ref.RepoPath, mount, wsPath, ref)
 }
 
-func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (string, error) {
+func PresentTagFiles(ctx context.Context, opctx *opcontext.OperationContext, p Presenter, r PresentTagRequest) (string, error) {
 	ref := r.Ref
 	ref.AssertTypeOfRef(types.RefTypeTag)
-	ret := fsutil.PathOS(ref.RepoPath, RefToWorkspacePath(ref))
+	ret := fsutil.PathOS(r.Mount.Path, RefToWorkspacePath(ref))
 	if err := presentFromContentNode(
 		ctx,
 		r.Content,
-		r.BlobRoot,
+		blob.Root(r.Mount),
 		ret,
 		true,
 		p,
@@ -133,7 +137,7 @@ func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (str
 	}
 
 	if r.Dependencies != nil {
-		if err := aliasDependencies(ctx, ret, r.Dependencies, ref, p); err != nil {
+		if err := aliasDependencies(ctx, opctx, ret, r.Dependencies, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present tag sources: %s", ref.RelativePath()),
@@ -151,7 +155,7 @@ func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (str
 
 type PresentTagRequest struct {
 	Ref          *types.Ref         // the tag version
-	BlobRoot     string             // of the asset's mount
+	Mount        types.Mount        // of the asset
 	Content      *types.ContentNode // the content of its commit
 	Dependencies *types.DepGraph    // its sources and captured products to alias, nil for none
 }
