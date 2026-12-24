@@ -17,7 +17,7 @@ func PresentSources(
 	root *types.Ref,
 	p Presenter,
 ) error {
-	rootWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, root.RepoPath, root)
+	rootWorkspacePath, workspaceRoot, ok, err := resolveWorkspace(opctx, root.RepoPath, root)
 	if err != nil {
 		return err
 	}
@@ -27,7 +27,7 @@ func PresentSources(
 			"present sources: consumer has no pointer",
 		)
 	}
-	return aliasDependencies(ctx, opctx, rootWorkspacePath, g, root, p)
+	return aliasDependencies(ctx, opctx, rootWorkspacePath, workspaceRoot, g, root, p)
 }
 
 func PresentProduct(
@@ -38,7 +38,7 @@ func PresentProduct(
 	target *types.Ref,
 	p Presenter,
 ) error {
-	originWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, origin.RepoPath, origin)
+	originWorkspacePath, originRoot, ok, err := resolveWorkspace(opctx, origin.RepoPath, origin)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func PresentProduct(
 	}
 	productWorkspacePath := fsutil.PathOS(originWorkspacePath, name)
 
-	targetWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, refRepoPath(target, origin.RepoPath), target)
+	targetWorkspacePath, targetRoot, ok, err := resolveWorkspace(opctx, refRepoPath(target, origin.RepoPath), target)
 	if err != nil {
 		return err
 	}
@@ -64,11 +64,15 @@ func PresentProduct(
 	if err := p.Unpresent(productWorkspacePath); err != nil {
 		return err
 	}
-	return p.Alias(ctx, targetWorkspacePath, productWorkspacePath)
+	return p.Alias(ctx, targetWorkspacePath, productWorkspacePath, isSameRoot(originRoot, targetRoot))
 }
 
 func sameObject(a, b *types.Ref) bool {
 	return a.RepoUID == b.RepoUID && a.AssetPath == b.AssetPath && a.ObjectPath() == b.ObjectPath()
+}
+
+func isSameRoot(a, b string) bool {
+	return fsutil.PathOS(a) == fsutil.PathOS(b)
 }
 
 func refRepoPath(ref *types.Ref, fallback string) string {
@@ -83,7 +87,7 @@ func refRepoPath(ref *types.Ref, fallback string) string {
 func aliasDependencies(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	currentWorkspacePath string,
+	currentWorkspacePath, currentRoot string,
 	g *types.DepGraph,
 	current *types.Ref,
 	p Presenter,
@@ -108,7 +112,7 @@ func aliasDependencies(
 		slots <- struct{}{}
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			errs[i] = aliasSource(ctx, opctx, currentWorkspacePath, e, current, p)
+			errs[i] = aliasSource(ctx, opctx, currentWorkspacePath, currentRoot, e, current, p)
 		}()
 	}
 	wg.Wait()
@@ -137,7 +141,7 @@ func isPresentedAsAlias(e types.DependencyGraphEdge) bool {
 func aliasSource(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
-	currentWorkspacePath string,
+	currentWorkspacePath, currentRoot string,
 	e types.DependencyGraphEdge,
 	current *types.Ref,
 	p Presenter,
@@ -149,7 +153,7 @@ func aliasSource(
 		return err
 	}
 
-	targetWorkspacePath, ok, err := ResolveWorkspacePathFromRef(opctx, refRepoPath(target, current.RepoPath), target)
+	targetWorkspacePath, targetRoot, ok, err := resolveWorkspace(opctx, refRepoPath(target, current.RepoPath), target)
 	if err != nil {
 		return err
 	}
@@ -160,5 +164,5 @@ func aliasSource(
 			"present sources: cannot alias a provider that has no presentation",
 		)
 	}
-	return p.Alias(ctx, targetWorkspacePath, sourceWorkspacePath)
+	return p.Alias(ctx, targetWorkspacePath, sourceWorkspacePath, isSameRoot(currentRoot, targetRoot))
 }

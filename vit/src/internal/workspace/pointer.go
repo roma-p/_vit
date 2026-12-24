@@ -100,35 +100,42 @@ func ResolveCreateTarget(
 // ResolveWorkspacePathFromRef finds where a ref is presented: its reverse pointer names the
 // workspace, whose pointer must record that ref, and the mount it is under. repoPath is the ref's repo.
 func ResolveWorkspacePathFromRef(opctx *opcontext.OperationContext, repoPath string, ref *types.Ref) (string, bool, error) {
-	switch ref.RefType {
-	case types.RefTypeBranch, types.RefTypeCommit, types.RefTypeTag:
-	default:
-		return "", false, nil
-	}
-	reverse, err := fsutil.NewJSONHandlerFromFile[RefPointers](refPointersPath(repoPath, ref.AssetPath))
-	if err != nil {
-		return "", false, nil
-	}
-	rel, ok := reverse.Data.Workspaces[ref.ObjectPath()]
-	if !ok {
-		return "", false, nil
-	}
-	h, err := fsutil.NewJSONHandlerFromFile[Pointer](pointerPath(repoPath, rel))
-	if err != nil || !sameObject(&h.Data.Ref, ref) {
-		return "", false, nil
-	}
-	isOnMaster := reverse.Data.Mount == ""
-	if isOnMaster {
-		return fsutil.PathOS(repoPath, rel), true, nil
-	}
-	mount, err := opctx.MountOf(&types.Asset{RepoUID: ref.RepoUID, AssetPath: ref.AssetPath, Mount: reverse.Data.Mount})
-	if err != nil {
-		return "", false, err
-	}
-	return fsutil.PathOS(mount.Path, rel), true, nil
+	path, _, ok, err := resolveWorkspace(opctx, repoPath, ref)
+	return path, ok, err
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+// resolveWorkspace is ResolveWorkspacePathFromRef, with the root the workspace is under: its repo root,
+// or its mount's.
+func resolveWorkspace(opctx *opcontext.OperationContext, repoPath string, ref *types.Ref) (string, string, bool, error) {
+	switch ref.RefType {
+	case types.RefTypeBranch, types.RefTypeCommit, types.RefTypeTag:
+	default:
+		return "", "", false, nil
+	}
+	reverse, err := fsutil.NewJSONHandlerFromFile[RefPointers](refPointersPath(repoPath, ref.AssetPath))
+	if err != nil {
+		return "", "", false, nil
+	}
+	rel, ok := reverse.Data.Workspaces[ref.ObjectPath()]
+	if !ok {
+		return "", "", false, nil
+	}
+	h, err := fsutil.NewJSONHandlerFromFile[Pointer](pointerPath(repoPath, rel))
+	if err != nil || !sameObject(&h.Data.Ref, ref) {
+		return "", "", false, nil
+	}
+	isOnMaster := reverse.Data.Mount == ""
+	if isOnMaster {
+		return fsutil.PathOS(repoPath, rel), repoPath, true, nil
+	}
+	mount, err := opctx.MountOf(&types.Asset{RepoUID: ref.RepoUID, AssetPath: ref.AssetPath, Mount: reverse.Data.Mount})
+	if err != nil {
+		return "", "", false, err
+	}
+	return fsutil.PathOS(mount.Path, rel), mount.Path, true, nil
+}
 
 func repoRefForPath(
 	opctx *opcontext.OperationContext,

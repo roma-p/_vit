@@ -18,7 +18,9 @@ type Presenter interface {
 	// Present links/creates one entry.
 	Present(ctx context.Context, blobPath, workspacePath string, isDir, readOnly bool) error
 
-	Alias(ctx context.Context, targetWorkspacePath, linkWorkspacePath string) error
+	// Alias links linkWorkspacePath to targetWorkspacePath: relatively within one root (a repo, or a
+	// mount of one), absolutely across two, whose relative places are not the same on every workstation.
+	Alias(ctx context.Context, targetWorkspacePath, linkWorkspacePath string, isSameRoot bool) error
 
 	// Seal finalizes an immutable presentation: make every files / dir readOnly
 	Seal(ctx context.Context, root string) error

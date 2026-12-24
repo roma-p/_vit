@@ -67,9 +67,12 @@ func (p *HardlinkPresenter) Present(
 	return nil
 }
 
-func (p *HardlinkPresenter) Alias(ctx context.Context, target, link string) error {
+func (p *HardlinkPresenter) Alias(ctx context.Context, target, link string, isSameRoot bool) error {
 	if err := os.MkdirAll(fsutil.DirOS(link), 0o755); err != nil {
 		return err
+	}
+	if !isSameRoot {
+		return os.Symlink(target, link)
 	}
 	rel, err := filepath.Rel(fsutil.DirOS(link), target)
 	if err != nil {

@@ -210,6 +210,54 @@ func TestVitRunsFromAWorkspaceOnAMount(t *testing.T) {
 	}
 }
 
+// A source or a product is linked relatively within one root, absolutely across two (a mount, another
+// repo): a workspace and the ones it reads keep their links, in a branch and in a snapshot.
+func TestALinkIsRelativeWithinARootAndAbsoluteAcrossTwo(t *testing.T) {
+	env := newLocksEnv(t)
+	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanup)
+	env.must(env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath))
+	other := filepath.Join(filepath.Dir(env.repoPath), "other")
+	env.must(env.client.InitRepo(ctx(), other))
+	src := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(src, []byte("lib"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.must(env.client.Add(ctx(), filepath.Join(other, "lib", "chr"), types.AddRequest{Src: src}))
+
+	env.add("seq10/lgt")
+	env.add("seq10/anim")
+	env.addOn("slow", "seq10/fx")
+	env.addOn("slow", "seq10/cache")
+	lgt := env.branch("seq10/lgt")
+	must(env.client.SourceAdd(ctx(), lgt, env.branch("seq10/anim"), "anim"))
+	must(env.client.SourceAdd(ctx(), lgt, env.branch("seq10/fx"), "fx"))
+	must(env.client.SourceAdd(ctx(), lgt, filepath.Join(other, "lib", "chr")+"@branch=base", "chr"))
+	must(env.client.ProductAdd(ctx(), lgt, env.branch("seq10/cache"), "cache", types.ProductAddRequest{}))
+	if err := os.WriteFile(filepath.Join(env.workspaces["seq10/lgt"], "cache", "f.txt"), []byte("baked"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := must(env.client.Snapshot(ctx(), lgt, types.SnapshotRequest{Message: "linked"})).String
+
+	isAbsolute := map[string]bool{"anim": false, "fx": true, "chr": true, "cache": true}
+	for _, ws := range []string{env.workspaces["seq10/lgt"], snapshot} {
+		for name, wantAbsolute := range isAbsolute {
+			link := filepath.Join(ws, name)
+			target, err := os.Readlink(link)
+			if err != nil {
+				t.Errorf("%s: %v", link, err)
+				continue
+			}
+			if filepath.IsAbs(target) != wantAbsolute {
+				t.Errorf("%s links to %s, want absolute %v", link, target, wantAbsolute)
+			}
+			if _, err := os.Stat(filepath.Join(link, "f.txt")); err != nil {
+				t.Errorf("%s does not read through: %v", link, err)
+			}
+		}
+	}
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 // addOn adds an asset on the mount named mount.

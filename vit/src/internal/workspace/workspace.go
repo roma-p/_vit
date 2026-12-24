@@ -88,7 +88,7 @@ func PresentCommitFiles(ctx context.Context, opctx *opcontext.OperationContext, 
 	}
 
 	if r.Dependencies != nil {
-		if err := aliasDependencies(ctx, opctx, ret, r.Dependencies, ref, p); err != nil {
+		if err := aliasDependencies(ctx, opctx, ret, r.Mount.Path, r.Dependencies, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present commit sources: %s", ref.AssetPath),
@@ -137,7 +137,7 @@ func PresentTagFiles(ctx context.Context, opctx *opcontext.OperationContext, p P
 	}
 
 	if r.Dependencies != nil {
-		if err := aliasDependencies(ctx, opctx, ret, r.Dependencies, ref, p); err != nil {
+		if err := aliasDependencies(ctx, opctx, ret, r.Mount.Path, r.Dependencies, ref, p); err != nil {
 			return "", newErrWorkspaceInternal(
 				err,
 				fmt.Sprintf("failed to present tag sources: %s", ref.RelativePath()),
