@@ -9,6 +9,7 @@ import (
 	"vit/internal/cache"
 	"vit/internal/config"
 	"vit/internal/fsutil"
+	"vit/internal/history"
 	"vit/internal/types"
 )
 
@@ -28,7 +29,8 @@ type OperationContext struct {
 	caches           *cache.ClientCaches // the client's, shared by its operations
 	configsRefreshed bool
 	inTransaction    bool
-	writesConfig     bool // the config of the current repo is held for write and written at the end (WithOperationContext)
+	writesConfig     bool                // the config of the current repo is held for write and written at the end (WithOperationContext)
+	configChange     *types.HistoryEntry // what the operation changes in the config, recorded when it is written
 
 	usedTreeIndexes map[string]*opTreeIndex
 }
@@ -175,6 +177,37 @@ func (o *OperationContext) Config() *config.RepoConfig {
 	return o.RefConfigs[o.CurrRepoUID]
 }
 
+// RecordConfigChange describes the change the operation makes to the config of its repo: recorded in the
+// history around the config's write, an intent then its outcome.
+func (o *OperationContext) RecordConfigChange(command types.VitCommand, details string) {
+	o.configChange = &types.HistoryEntry{Command: command, Details: details}
+}
+
+// MountOf returns the mount holding the blobs and workspaces of asset, on this site: master, the asset's
+// repo root, when the asset records none.
+func (o *OperationContext) MountOf(asset *types.Asset) (types.Mount, error) {
+	cfg, isKnown := o.RefConfigs[asset.RepoUID]
+	if !isKnown {
+		o.RepoRefFor(asset.RepoUID)
+		cfg, isKnown = o.RefConfigs[asset.RepoUID]
+	}
+	if !isKnown {
+		return types.Mount{}, types.NewVitError(types.ErrNoRepo, []string{"no repo " + asset.RepoUID + " known on this site"}, []any{"repo", asset.RepoUID})
+	}
+	if asset.Mount == "" {
+		return types.Mount{Name: types.MasterMount, Path: cfg.RepoPath}, nil
+	}
+	entry, isDeclared := cfg.Mounts[asset.Mount]
+	if !isDeclared {
+		return types.Mount{}, types.NewVitError(
+			types.ErrPathNotFound,
+			[]string{"the mount " + asset.Mount + " of " + asset.AssetPath + " is not declared on this site"},
+			[]any{"mount", asset.Mount, "asset", asset.AssetPath},
+		)
+	}
+	return types.Mount{UID: asset.Mount, Name: entry.Name, Path: entry.Path}, nil
+}
+
 // Caches returns the caches of the client running the operation, shared with its other operations.
 func (o *OperationContext) Caches() *cache.ClientCaches {
 	return o.caches
@@ -293,7 +326,7 @@ func WithOperationContext(
 		return err
 	}
 	if opctx.writesConfig {
-		return opctx.writeConfig()
+		return opctx.writeConfig(ctx)
 	}
 	return nil
 }
@@ -315,9 +348,33 @@ func (o *OperationContext) holdConfigForWrite(ctx context.Context) error {
 	return nil
 }
 
-func (o *OperationContext) writeConfig() error {
-	repoPath := o.RepoPath()
-	if err := o.JSONPool.FlushForWrite(); err != nil {
+// writeConfig writes the config held for write, its lock checked held all along, and makes the client
+// read it again. The change described (RecordConfigChange) is recorded around the write: its intent
+// before, its outcome after.
+func (o *OperationContext) writeConfig(ctx context.Context) error {
+	repoPath, site := o.RepoPath(), o.Site()
+	var intent types.HistoryEntry
+	if o.configChange != nil {
+		intent = *o.configChange
+		intent.UID, intent.User, intent.Timestamp = fsutil.GenerateUID(8), o.User, o.TimeStamp
+		if err := history.Record(ctx, repoPath, site, intent); err != nil {
+			return types.NewInternalVitError(
+				types.ErrHistoryInternal,
+				err,
+				[]string{"could not record the config change"},
+				[]any{"repo", repoPath},
+			)
+		}
+	}
+	err := o.JSONPool.FlushForWrite()
+	if o.configChange != nil {
+		outcome := types.HistoryEntry{Command: intent.Command, User: intent.User, Done: intent.UID}
+		if err != nil {
+			outcome.Done, outcome.Aborted = "", intent.UID
+		}
+		_ = history.Record(context.WithoutCancel(ctx), repoPath, site, outcome)
+	}
+	if err != nil {
 		return types.NewInternalVitError(
 			types.ErrOperationContextInternal,
 			err,

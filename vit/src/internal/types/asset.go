@@ -17,6 +17,7 @@ type Asset struct {
 	Commits  map[string]*AssetCommit `json:"commits"`
 	Branches map[string]*AssetCommit `json:"branches"`
 	Tags     TagsCollection          `json:"tags,omitempty"`
+	Mount    string                  `json:"mount,omitempty"` // UID of the mount point, none is master
 
 	// set at load time, not persisted, buffered data for ease
 	RepoUID   string `json:"-"`

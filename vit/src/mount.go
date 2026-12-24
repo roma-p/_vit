@@ -28,6 +28,7 @@ func (c *Client) MountAdd(ctx context.Context, repoPath, name, mountPath string)
 		if err := config.AddMount(opctx.Config(), mount); err != nil {
 			return err
 		}
+		opctx.RecordConfigChange(types.CommandMountAdd, "mount "+name+" ("+mount.UID+") at "+path)
 		isMarked = true
 		result = &types.MountResult{Mounts: []types.MountResultData{{Mount: mount, Status: types.MountOK}}}
 		return nil

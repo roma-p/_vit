@@ -16,4 +16,5 @@ const (
 	CommandAttrRm     VitCommand = "attr-rm"
 	CommandMetaSet    VitCommand = "meta-set"
 	CommandMetaRm     VitCommand = "meta-rm"
+	CommandMountAdd   VitCommand = "mount-add"
 )
