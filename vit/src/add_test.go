@@ -86,7 +86,7 @@ func TestAdd_withinExistingAsset(t *testing.T) {
 func (r *vitEnv) branchParents(t *testing.T, assetPath string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	err := opcontext.WithOperationContext(ctx, cache.NewClientCaches(), r.abs(assetPath), func(
+	err := opcontext.WithOperationContext(ctx, cache.NewClientCaches(), r.abs(assetPath), false, func(
 		opctx *opcontext.OperationContext, rel string,
 	) error {
 		ref := types.NewRefBranch(opctx.Repo(), rel, types.DefaultBranchName)

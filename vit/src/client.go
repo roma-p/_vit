@@ -48,7 +48,15 @@ func (c *Client) Dispose() {
 }
 
 func (c *Client) withOperation(ctx context.Context, path string, fn func(*opcontext.OperationContext, string) error) error {
-	return opcontext.WithOperationContext(ctx, c.caches, path, fn)
+	const writeConfig = false
+	return opcontext.WithOperationContext(ctx, c.caches, path, writeConfig, fn)
+}
+
+// withConfigWrite is withOperation for an operation that writes the config of its repo (opctx.Config):
+// written once fn succeeds.
+func (c *Client) withConfigWrite(ctx context.Context, path string, fn func(*opcontext.OperationContext, string) error) error {
+	const writeConfig = true
+	return opcontext.WithOperationContext(ctx, c.caches, path, writeConfig, fn)
 }
 
 // runTransaction runs the operation of r within its transaction, with the client's logger, progress and

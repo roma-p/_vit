@@ -559,7 +559,7 @@ func newTestOpctx(repo string, ts time.Time) *opcontext.OperationContext {
 		TimeStamp:       ts,
 		JSONPool:        fsutil.NewJSONHandlerPool(),
 		CurrRepoUID:     "repo",
-		RefConfigs:      map[string]config.RepoConfig{"repo": {RepoUID: "repo", RepoPath: repo}},
+		RefConfigs:      map[string]*config.RepoConfig{"repo": {RepoUID: "repo", RepoPath: repo}},
 		RefConfigsIndex: map[string]string{repo: "repo"},
 	}
 }

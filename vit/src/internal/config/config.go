@@ -9,6 +9,8 @@ import (
 	"vit/internal/types"
 )
 
+type JSONConfig = fsutil.JSONHandler[RepoConfig]
+
 type RepoConfig struct {
 	CurrentSite string            `json:"current_site"`
 	Sites       map[string]string `json:"sites"` // SiteUID → alias

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"vit/internal/types"
 )
 
 // /!\ WARNING: vibe coded! probably to rewrite at some point (especially the windows part)
@@ -13,11 +15,11 @@ import (
 // every disk a repo stores blobs on.
 func CheckHardlinkIn(dir string) error {
 	isHardlink, err := testHardlinkCreation(dir)
-	if err != nil {
-		return err
+	if err == nil && !isHardlink {
+		err = errors.New("a hard link made there is not the same file as its source")
 	}
-	if !isHardlink {
-		return errors.New("a hard link made in " + dir + " is not the same file as its source")
+	if err != nil {
+		return types.NewVitError(types.ErrHardlinkNotSupported, []string{"hard links do not work in " + dir + ": " + err.Error()}, []any{"path", dir})
 	}
 	return nil
 }

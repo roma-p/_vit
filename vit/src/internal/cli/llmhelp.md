@@ -88,6 +88,10 @@ the scene would not read what was snapshotted with it.
   the blob, so a presented file takes no extra space, and editing a file of a branch folder edits that
   branch's blob file itself. Sources and products are symbolic links between presented folders.
 - Never edit `.vit` by hand: everything there is written by vit.
+- **Mount points**: a repo may span several disks, say a fast one for scenes and a big slow one for
+  caches. `master` is the repo root, which holds the whole `.vit`; `vit mount add <name> <path>` declares
+  another directory, on another disk, as a mount point (hard links must work there) and marks it with a
+  `.vit-mount` folder. A mount has a UID, the same on every site, and a path of its own on each site.
 
 ## Naming things
 

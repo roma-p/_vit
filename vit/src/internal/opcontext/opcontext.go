@@ -22,12 +22,13 @@ type OperationContext struct {
 	JSONPool    *fsutil.JSONHandlerPool
 	CurrRepoUID string
 
-	RefConfigs      map[string]config.RepoConfig // repo uid -> config of that repo.
-	RefConfigsIndex map[string]string            // repo path -> repo uid
+	RefConfigs      map[string]*config.RepoConfig // repo uid -> config of that repo, read only (but Config)
+	RefConfigsIndex map[string]string             // repo path -> repo uid
 
 	caches           *cache.ClientCaches // the client's, shared by its operations
 	configsRefreshed bool
 	inTransaction    bool
+	writesConfig     bool // the config of the current repo is held for write and written at the end (WithOperationContext)
 
 	usedTreeIndexes map[string]*opTreeIndex
 }
@@ -45,7 +46,7 @@ func NewOperationContext(
 	fullAssetPath string,
 ) (*OperationContext, string, error) {
 	opctx := &OperationContext{
-		RefConfigs:      make(map[string]config.RepoConfig),
+		RefConfigs:      make(map[string]*config.RepoConfig),
 		RefConfigsIndex: make(map[string]string),
 		caches:          caches,
 		usedTreeIndexes: make(map[string]*opTreeIndex),
@@ -170,6 +171,10 @@ func (o *OperationContext) InTransaction() bool {
 	return o.inTransaction
 }
 
+func (o *OperationContext) Config() *config.RepoConfig {
+	return o.RefConfigs[o.CurrRepoUID]
+}
+
 // Caches returns the caches of the client running the operation, shared with its other operations.
 func (o *OperationContext) Caches() *cache.ClientCaches {
 	return o.caches
@@ -226,7 +231,11 @@ func (o *OperationContext) refreshConfigs() {
 		if err != nil {
 			continue
 		}
-		o.RefConfigs[rConfig.RepoUID] = *rConfig
+		isHeldForWrite := o.writesConfig && rConfig.RepoUID == o.CurrRepoUID
+		if isHeldForWrite {
+			continue
+		}
+		o.RefConfigs[rConfig.RepoUID] = rConfig
 	}
 	o.caches.Assets.ForgetAll()
 }
@@ -241,7 +250,7 @@ func (o *OperationContext) AddRepoConfig(repoPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	o.RefConfigs[rConfig.RepoUID] = *rConfig
+	o.RefConfigs[rConfig.RepoUID] = rConfig
 	o.RefConfigsIndex[repoPath] = rConfig.RepoUID
 	return rConfig.RepoUID, nil
 }
@@ -261,10 +270,13 @@ func (o *OperationContext) ResolveRepoUIDFromPath(repoPath string) (string, erro
 
 // WithOperationContext create a context manager around operation context.
 // calling this ensure json pool will be released.
+// An operation made to write the config of its repo reads it for write first: its lock is taken and kept
+// alive all along, and the config is written once fn succeeds (Config).
 func WithOperationContext(
 	ctx context.Context,
 	caches *cache.ClientCaches,
 	path string,
+	writeConfig bool,
 	fn func(*OperationContext, string) error,
 ) error {
 	opctx, resolvedPath, err := NewOperationContext(ctx, caches, path)
@@ -272,7 +284,49 @@ func WithOperationContext(
 		return err
 	}
 	defer opctx.Close()
-	return fn(opctx, resolvedPath)
+	if writeConfig {
+		if err := opctx.holdConfigForWrite(ctx); err != nil {
+			return err
+		}
+	}
+	if err := fn(opctx, resolvedPath); err != nil {
+		return err
+	}
+	if opctx.writesConfig {
+		return opctx.writeConfig()
+	}
+	return nil
+}
+
+func (o *OperationContext) holdConfigForWrite(ctx context.Context) error {
+	repoPath := o.RepoPath()
+	h, err := fsutil.ResolveHandler[config.RepoConfig](ctx, o.JSONPool, config.RepoConfigPath(repoPath), true, nil)
+	if err != nil {
+		return types.NewInternalVitError(
+			types.ErrOperationContextInternal,
+			err,
+			[]string{"could not read the repo config for write"},
+			[]any{"repo", repoPath},
+		)
+	}
+	h.Data.RepoPath = repoPath
+	o.RefConfigs[o.CurrRepoUID] = h.Data
+	o.writesConfig = true
+	return nil
+}
+
+func (o *OperationContext) writeConfig() error {
+	repoPath := o.RepoPath()
+	if err := o.JSONPool.FlushForWrite(); err != nil {
+		return types.NewInternalVitError(
+			types.ErrOperationContextInternal,
+			err,
+			[]string{"could not write the repo config"},
+			[]any{"repo", repoPath},
+		)
+	}
+	o.caches.Repos.Invalidate(repoPath)
+	return nil
 }
 
 func newErrNoRepo(path string) error {

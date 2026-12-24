@@ -439,3 +439,28 @@ func (r *SourcePushResult) ToStringSlice() []string {
 	}
 	return ret
 }
+
+// Mount Result ---------------------------------------------------------------
+
+type MountResult struct {
+	Mounts []MountResultData `json:"mounts"`
+}
+
+type MountResultData struct {
+	Mount
+	Status string `json:"status"`
+}
+
+func (r *MountResult) ToStringSlice() []string {
+	lines := make([]string, 0, len(r.Mounts))
+	for _, m := range r.Mounts {
+		line := fmt.Sprintf("%-12s %-10s %s", m.Name, m.UID, m.Path)
+		if m.Status != MountOK {
+			line += "  (" + m.Status + ")"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+const MountOK = "ok"

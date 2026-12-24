@@ -103,6 +103,19 @@ var cmdDefinition = clicore.CmdTree{
 				},
 			},
 		},
+		"mount": {
+			Name:        "Mount",
+			Description: "Manage the mount points of a repo: disks besides the repo root holding blobs and workspaces",
+			SubCommands: map[string]*clicore.CmdTree{
+				"add": {
+					Name:        "Add mount",
+					Description: "Declare a directory on another disk as a mount point of the repo",
+					Run:         runMountAdd,
+					ArgParser:   buildMountAddArgParser(),
+					ResultType:  types.MountResult{},
+				},
+			},
+		},
 		"meta": {
 			Name:        "Meta",
 			Description: "Manage the meta of a commit, a branch or a tag version",

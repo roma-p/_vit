@@ -57,5 +57,4 @@ const (
 	ErrMeta = "Meta"
 
 	ErrQuery = "Query"
-	ErrMount = "Mount"
 )
