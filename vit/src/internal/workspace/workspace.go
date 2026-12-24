@@ -30,13 +30,13 @@ func ResolvePresenter(
 func PresentBranch(
 	ctx context.Context,
 	pool *fsutil.JSONHandlerPool,
-	repoPath, blobPath string,
+	repoPath, blobRoot, blobPath string,
 	p Presenter,
 	ref *types.Ref,
 ) (string, error) {
 	ref.AssertTypeOfRef(types.RefTypeBranch)
 	wsPath := fsutil.PathOS(repoPath, RefToWorkspacePath(ref))
-	blobAbs := fsutil.PathOS(repoPath, ".vit", "blob", blobPath)
+	blobAbs := fsutil.PathOS(blobRoot, blobPath)
 	if err := presentFromBlobDir(ctx, wsPath, blobAbs, false, p); err != nil {
 		return "", newErrWorkspaceInternal(err, fmt.Sprintf("failed to present branch to workspace: %s", ref.RelativePath()))
 	}
@@ -72,7 +72,7 @@ func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest
 	if err := presentFromContentNode(
 		ctx,
 		r.Content,
-		ref.RepoPath,
+		r.BlobRoot,
 		ret,
 		true,
 		p,
@@ -102,6 +102,7 @@ func PresentCommitFiles(ctx context.Context, p Presenter, r PresentCommitRequest
 
 type PresentCommitRequest struct {
 	Ref          *types.Ref // the commit to present
+	BlobRoot     string     // of the asset's mount
 	BranchName   string     // the branch it was made from
 	User         string     // author
 	Date         time.Time
@@ -120,7 +121,7 @@ func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (str
 	if err := presentFromContentNode(
 		ctx,
 		r.Content,
-		ref.RepoPath,
+		r.BlobRoot,
 		ret,
 		true,
 		p,
@@ -150,6 +151,7 @@ func PresentTagFiles(ctx context.Context, p Presenter, r PresentTagRequest) (str
 
 type PresentTagRequest struct {
 	Ref          *types.Ref         // the tag version
+	BlobRoot     string             // of the asset's mount
 	Content      *types.ContentNode // the content of its commit
 	Dependencies *types.DepGraph    // its sources and captured products to alias, nil for none
 }
@@ -159,12 +161,12 @@ type PresentTagRequest struct {
 func presentFromContentNode(
 	ctx context.Context,
 	node *types.ContentNode,
-	repoPath, wsPath string,
+	blobRoot, wsPath string,
 	readOnly bool,
 	p Presenter,
 ) error {
 	var files []presentedFile
-	if err := presentContentDirs(ctx, node, repoPath, wsPath, readOnly, p, &files); err != nil {
+	if err := presentContentDirs(ctx, node, blobRoot, wsPath, readOnly, p, &files); err != nil {
 		return err
 	}
 	return presentFiles(ctx, files, readOnly, p)
@@ -190,7 +192,7 @@ type presentedFile struct {
 func presentContentDirs(
 	ctx context.Context,
 	node *types.ContentNode,
-	repoPath, wsPath string,
+	blobRoot, wsPath string,
 	readOnly bool,
 	p Presenter,
 	files *[]presentedFile,
@@ -200,12 +202,12 @@ func presentContentDirs(
 	}
 	for _, f := range node.Files {
 		*files = append(*files, presentedFile{
-			blob:      fsutil.PathOS(repoPath, ".vit", "blob", f.BlobTarget),
+			blob:      fsutil.PathOS(blobRoot, f.BlobTarget),
 			workspace: fsutil.PathOS(wsPath, f.Name),
 		})
 	}
 	for _, c := range node.Children {
-		if err := presentContentDirs(ctx, c, repoPath, fsutil.PathOS(wsPath, c.Name), readOnly, p, files); err != nil {
+		if err := presentContentDirs(ctx, c, blobRoot, fsutil.PathOS(wsPath, c.Name), readOnly, p, files); err != nil {
 			return err
 		}
 	}

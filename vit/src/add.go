@@ -91,6 +91,7 @@ type operationAdd struct {
 
 	// filled at Validate
 	closestPathFound string
+	blobRoot         string
 
 	// filled at PlanBlobUpdate
 	blobPathBranch    string
@@ -144,6 +145,11 @@ func (o *operationAdd) Validate(
 		return name == types.DefaultBranchName
 	})
 
+	o.blobRoot, err = blobRootOf(opctx, &types.Asset{RepoUID: o.RepoRef.UID})
+	if err != nil {
+		return err
+	}
+
 	o.closestPathFound, err = db.IsAssetPathAvailable(
 		ctx, opctx,
 		o.RepoRef.Path,
@@ -160,6 +166,7 @@ func (o *operationAdd) PlanBlobUpdate(
 		ctx,
 		blob.PlanInitAssetRequest{
 			RepoRef:   o.RepoRef,
+			BlobRoot:  o.blobRoot,
 			AssetPath: o.AssetPath,
 			Src:       o.Src,
 			User:      opctx.User,
@@ -172,7 +179,7 @@ func (o *operationAdd) PlanBlobUpdate(
 
 	o.contentNode = plan.ContentRoots[0].Root
 	o.blobPathBranch, err = blob.BranchContentPath(
-		o.RepoRef.Path,
+		o.blobRoot,
 		o.AssetPath,
 		types.DefaultBranchName,
 	)
@@ -181,7 +188,7 @@ func (o *operationAdd) PlanBlobUpdate(
 	}
 
 	for _, name := range o.Branches {
-		p, err := blob.PlanBranchFromContentNode(o.RepoRef.Path, o.AssetPath, name, o.contentNode)
+		p, err := blob.PlanBranchFromContentNode(o.blobRoot, o.AssetPath, name, o.contentNode)
 		if err != nil {
 			return nil, err
 		}
@@ -251,6 +258,7 @@ func (o *operationAdd) Finish(
 		ctx,
 		opctx.JSONPool,
 		o.RepoRef.Path,
+		o.blobRoot,
 		o.blobPathBranch,
 		p,
 		types.NewRefBranch(o.RepoRef, o.AssetPath, types.DefaultBranchName),
@@ -260,13 +268,13 @@ func (o *operationAdd) Finish(
 	}
 
 	for _, name := range o.Branches {
-		blobPath, err := blob.BranchContentPath(o.RepoRef.Path, o.AssetPath, name)
+		blobPath, err := blob.BranchContentPath(o.blobRoot, o.AssetPath, name)
 		if err != nil {
 			logger.Log(ctx, slog.LevelError, "workspace present failed", "branch", name, "err", err)
 			continue
 		}
 		if _, err := workspace.PresentBranch(
-			ctx, opctx.JSONPool, o.RepoRef.Path, blobPath, p,
+			ctx, opctx.JSONPool, o.RepoRef.Path, o.blobRoot, blobPath, p,
 			types.NewRefBranch(o.RepoRef, o.AssetPath, name),
 		); err != nil {
 			logger.Log(ctx, slog.LevelError, "workspace present failed", "branch", name, "err", err)
@@ -275,6 +283,7 @@ func (o *operationAdd) Finish(
 
 	if _, err := workspace.PresentCommit(ctx, opctx.JSONPool, p, workspace.PresentCommitRequest{
 		Ref:        types.NewRefCommit(o.RepoRef, o.AssetPath, o.firstCommitID),
+		BlobRoot:   o.blobRoot,
 		BranchName: types.DefaultBranchName,
 		User:       opctx.User,
 		Date:       opctx.TimeStamp,

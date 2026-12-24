@@ -82,6 +82,7 @@ type operationCommit struct {
 	prepared *resolveChangeRecordResult
 
 	// filled at validate
+	blobRoot         string
 	changeRecord     *types.ChangeRecord
 	contentNode      *types.ContentNode
 	workspaceDirStat *types.DirStat
@@ -147,6 +148,15 @@ func (o *operationCommit) Validate(
 		return err
 	}
 
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.Ref, false)
+	if err != nil {
+		return err
+	}
+	o.blobRoot, err = blobRootOf(opctx, asset.Data)
+	if err != nil {
+		return err
+	}
+
 	o.changeRecord = r.ChangeRecord
 	o.contentNode = r.PrevCommitContentNode
 	o.workspaceDirStat = r.WorkspaceDirStat
@@ -188,6 +198,7 @@ func (o *operationCommit) PlanBlobUpdate(
 		ctx,
 		blob.PlanCommitBranchRequest{
 			RepoRef:          o.Ref.RepoRef(),
+			BlobRoot:         o.blobRoot,
 			AssetPath:        o.Ref.AssetPath,
 			BranchName:       o.Ref.BranchName,
 			User:             opctx.User,

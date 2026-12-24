@@ -80,6 +80,7 @@ type operationTag struct {
 	productTargets []originProduct
 
 	// filled at validate
+	blobRoot     string
 	doCommit     bool             // if the ref is a branch with non commit changes, will commit branch
 	oc           *operationCommit // the commit operation used to tag the branch refed used.
 	targetCommit string           // a tag always point to a commit in the end. Resolved commit UID.
@@ -99,6 +100,7 @@ type taggedProduct struct {
 	outputRef   *types.Ref
 	refSpec     *types.Ref
 	commit      string
+	blobRoot    string
 	contentNode *types.ContentNode
 }
 
@@ -145,6 +147,10 @@ func (o *operationTag) Validate(
 	o.targetSite = opctx.RepoRefFor(o.InputRef.RepoUID).Site
 
 	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
+	if err != nil {
+		return err
+	}
+	o.blobRoot, err = blobRootOf(opctx, asset.Data)
 	if err != nil {
 		return err
 	}
@@ -281,7 +287,7 @@ func (o *operationTag) Finish(
 		}
 	}
 	for _, pt := range o.productTags {
-		products = append(products, tagPresentation(ctx, opctx, logger, pt.outputRef, pt.contentNode))
+		products = append(products, tagPresentation(ctx, opctx, logger, pt.outputRef, pt.blobRoot, pt.contentNode))
 	}
 	presentAll(ctx, opctx, logger, p, products)
 
@@ -289,7 +295,7 @@ func (o *operationTag) Finish(
 	if o.doCommit {
 		origin = append(origin, commitPresentation(ctx, opctx, logger, o.oc))
 	}
-	originTag := tagPresentation(ctx, opctx, logger, o.outputRef, o.contentNode)
+	originTag := tagPresentation(ctx, opctx, logger, o.outputRef, o.blobRoot, o.contentNode)
 	origin = append(origin, originTag)
 	presentAll(ctx, opctx, logger, p, origin)
 	o.TagWorkspacePath = originTag.workspace
@@ -338,6 +344,10 @@ func (o *operationTag) tagProducts(
 		if err != nil {
 			return err
 		}
+		prodBlobRoot, err := blobRootOf(opctx, prodAsset.Data)
+		if err != nil {
+			return err
+		}
 		o.productTags = append(o.productTags, taggedProduct{
 			name: name,
 			outputRef: types.NewRefTag(
@@ -345,6 +355,7 @@ func (o *operationTag) tagProducts(
 			),
 			refSpec:     dep.RefSpec,
 			commit:      prodRef.CommitID,
+			blobRoot:    prodBlobRoot,
 			contentNode: content,
 		})
 	}

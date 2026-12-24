@@ -79,6 +79,7 @@ type operationBranch struct {
 	preparedContent *types.ContentNode
 
 	// filled at Validate
+	blobRoot        string
 	targetCommit    string             // the commit every new branch roots at
 	contentNode     *types.ContentNode // its content
 	productBranches []*operationBranch
@@ -146,6 +147,11 @@ func (o *operationBranch) Validate(
 	opctx *opcontext.OperationContext,
 ) error {
 	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
+	if err != nil {
+		return err
+	}
+
+	o.blobRoot, err = blobRootOf(opctx, asset.Data)
 	if err != nil {
 		return err
 	}
@@ -262,7 +268,7 @@ func (o *operationBranch) PlanBlobUpdate(
 
 	for _, name := range o.BranchNames {
 		if o.empty {
-			self, node, err := blob.PlanEmptyBranch(o.InputRef.RepoPath, o.InputRef.AssetPath, name)
+			self, node, err := blob.PlanEmptyBranch(o.InputRef.RepoPath, o.blobRoot, o.InputRef.AssetPath, name)
 			if err != nil {
 				return nil, err
 			}
@@ -273,7 +279,7 @@ func (o *operationBranch) PlanBlobUpdate(
 		}
 
 		self, err := blob.PlanBranchFromContentNode(
-			o.InputRef.RepoPath, o.InputRef.AssetPath, name, o.contentNode,
+			o.blobRoot, o.InputRef.AssetPath, name, o.contentNode,
 		)
 		if err != nil {
 			return nil, err
@@ -375,14 +381,14 @@ func (o *operationBranch) finishBranch(
 ) (string, bool) {
 	name := outputRef.BranchName
 
-	blobPathBranch, err := blob.BranchContentPath(o.InputRef.RepoPath, o.InputRef.AssetPath, name)
+	blobPathBranch, err := blob.BranchContentPath(o.blobRoot, o.InputRef.AssetPath, name)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "branch: blob path failed", "branch", name, "err", err)
 		return "", false
 	}
 
 	ws, err := workspace.PresentBranch(
-		ctx, opctx.JSONPool, o.InputRef.RepoPath, blobPathBranch, p, outputRef,
+		ctx, opctx.JSONPool, o.InputRef.RepoPath, o.blobRoot, blobPathBranch, p, outputRef,
 	)
 	if err != nil {
 		logger.Log(ctx, slog.LevelError, "branch: workspace present failed", "branch", name, "err", err)

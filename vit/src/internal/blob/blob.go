@@ -14,15 +14,14 @@ func PlanCommitBranch(
 	r PlanCommitBranchRequest,
 ) (*types.BlobUpdatePlan, error) {
 	topCopy := filterFilesToCopyToBlob(r.WorkspaceDirStat, r.ChangeRecord)
-	commitPath := commitBlobPath(r.RepoRef.Path, r.AssetPath, r.BranchName, r.User, r.Timestamp)
-	blobRootDir := fsutil.PathOS(r.RepoRef.Path, ".vit", "blob")
+	commitPath := commitBlobPath(r.BlobRoot, r.AssetPath, r.BranchName, r.User, r.Timestamp)
 
 	if err := applyChangeRecord(
 		r.ContentNode,
 		r.ChangeRecord,
 		r.Timestamp,
 		commitPath,
-		blobRootDir,
+		r.BlobRoot,
 	); err != nil {
 		return nil, err
 	}
@@ -56,6 +55,7 @@ func PlanCommitBranch(
 
 type PlanCommitBranchRequest struct {
 	RepoRef          *types.RepoRef
+	BlobRoot         string // of the asset's mount
 	AssetPath        string
 	BranchName       string
 	User             string
@@ -89,14 +89,13 @@ func PlanInitAsset(
 	request PlanInitAssetRequest,
 ) (*types.BlobUpdatePlan, error) {
 	commitPath := commitBlobPath(
-		request.RepoRef.Path,
+		request.BlobRoot,
 		request.AssetPath,
 		types.DefaultBranchName,
 		request.User,
 		request.Timestamp,
 	)
-	branchPath := branchBlobPath(request.RepoRef.Path, request.AssetPath, types.DefaultBranchName)
-	blobRootDir := fsutil.PathOS(request.RepoRef.Path, ".vit", "blob")
+	branchPath := branchBlobPath(request.BlobRoot, request.AssetPath, types.DefaultBranchName)
 
 	srcDirStat, err := sourceToDirStat(ctx, request.Src)
 	if err != nil {
@@ -110,7 +109,7 @@ func PlanInitAsset(
 	}
 
 	// Build the content tree in memory
-	rootContentNode, err := buildContentTreeFromDirStat(srcDirStat, commitPath, blobRootDir)
+	rootContentNode, err := buildContentTreeFromDirStat(srcDirStat, commitPath, request.BlobRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -142,17 +141,15 @@ func PlanInitAsset(
 
 type PlanInitAssetRequest struct {
 	RepoRef   *types.RepoRef
+	BlobRoot  string // of the asset's mount
 	AssetPath string
 	Src       string
 	User      string
 	Timestamp time.Time
 }
 
-func BranchContentPath(repoPath, assetPath, branchName string) (string, error) {
-	return fsutil.RelInternal(
-		fsutil.PathOS(repoPath, ".vit", "blob"),
-		branchBlobPath(repoPath, assetPath, branchName),
-	)
+func BranchContentPath(blobRoot, assetPath, branchName string) (string, error) {
+	return fsutil.RelInternal(blobRoot, branchBlobPath(blobRoot, assetPath, branchName))
 }
 
 // UpdateBlob executes a plan:

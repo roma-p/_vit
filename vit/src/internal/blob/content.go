@@ -74,26 +74,25 @@ func loadContentTree(repoPath, hash string) (*types.ContentNode, error) {
 // PlanBranchFromContentNode plans copying a commit's content  into a new,
 // writable branch working dir.
 func PlanBranchFromContentNode(
-	repoPath, assetPath, branchName string,
+	blobRoot, assetPath, branchName string,
 	node *types.ContentNode,
 ) (*types.BlobUpdatePlan, error) {
 	return &types.BlobUpdatePlan{
 		CopyRequests: []types.CopyFilesRequest{{
-			DstRoot:  branchBlobPath(repoPath, assetPath, branchName),
-			Src:      ContentNodeToDirStatSlice(node, fsutil.PathOS(repoPath, ".vit", "blob")),
+			DstRoot:  branchBlobPath(blobRoot, assetPath, branchName),
+			Src:      ContentNodeToDirStatSlice(node, blobRoot),
 			Writable: true,
 		}},
 	}, nil
 }
 
 func PlanEmptyBranch(
-	repoPath, assetPath, branchName string,
+	repoPath, blobRoot, assetPath, branchName string,
 ) (*types.BlobUpdatePlan, *types.ContentNode, error) {
-	branchPath := branchBlobPath(repoPath, assetPath, branchName)
-	blobRootDir := fsutil.PathOS(repoPath, ".vit", "blob")
+	branchPath := branchBlobPath(blobRoot, assetPath, branchName)
 
 	empty := types.NewDirStat("")
-	node, err := buildContentTreeFromDirStat(empty, branchPath, blobRootDir)
+	node, err := buildContentTreeFromDirStat(empty, branchPath, blobRoot)
 	if err != nil {
 		return nil, nil, err
 	}

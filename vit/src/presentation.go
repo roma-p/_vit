@@ -78,6 +78,7 @@ func commitPresentation(
 		ref:  ref,
 		commit: workspace.PresentCommitRequest{
 			Ref:          ref,
+			BlobRoot:     c.blobRoot,
 			BranchName:   c.Ref.BranchName,
 			User:         opctx.User,
 			Date:         opctx.TimeStamp,
@@ -93,6 +94,7 @@ func tagPresentation(
 	opctx *opcontext.OperationContext,
 	logger *slog.Logger,
 	ref *types.Ref,
+	blobRoot string,
 	content *types.ContentNode,
 ) *presentation {
 	graph, err := db.GetDependencies(ctx, opctx, ref)
@@ -105,6 +107,7 @@ func tagPresentation(
 		ref:  ref,
 		tag: workspace.PresentTagRequest{
 			Ref:          ref,
+			BlobRoot:     blobRoot,
 			Content:      content,
 			Dependencies: graph,
 		},

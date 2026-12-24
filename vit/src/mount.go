@@ -3,6 +3,7 @@ package vit
 import (
 	"context"
 
+	"vit/internal/blob"
 	"vit/internal/config"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -63,4 +64,15 @@ func (c *Client) MountLs(ctx context.Context, repoPath string) (*types.MountResu
 		return nil, err
 	}
 	return result, nil
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
+
+// blobRootOf returns where the blobs of asset are: the blob root of its mount on this site.
+func blobRootOf(opctx *opcontext.OperationContext, asset *types.Asset) (string, error) {
+	mount, err := opctx.MountOf(asset)
+	if err != nil {
+		return "", err
+	}
+	return blob.Root(mount), nil
 }
