@@ -114,6 +114,13 @@ var cmdDefinition = clicore.CmdTree{
 					ArgParser:   buildMountAddArgParser(),
 					ResultType:  types.MountResult{},
 				},
+				"ls": {
+					Name:        "List mounts",
+					Description: "List the mount points of the repo on this site, master first",
+					Run:         runMountLs,
+					ArgParser:   buildMountLsArgParser(),
+					ResultType:  types.MountResult{},
+				},
 			},
 		},
 		"meta": {

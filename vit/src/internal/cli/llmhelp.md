@@ -91,7 +91,9 @@ the scene would not read what was snapshotted with it.
 - **Mount points**: a repo may span several disks, say a fast one for scenes and a big slow one for
   caches. `master` is the repo root, which holds the whole `.vit`; `vit mount add <name> <path>` declares
   another directory, on another disk, as a mount point (hard links must work there) and marks it with a
-  `.vit-mount` folder. A mount has a UID, the same on every site, and a path of its own on each site.
+  `.vit-mount` folder; `vit mount ls` lists the mounts of this site with their status (`ok`, `missing`
+  when the path is not on this workstation, `unmarked` when another disk is mounted there). A mount has
+  a UID, the same on every site, and a path of its own on each site.
 
 ## Naming things
 

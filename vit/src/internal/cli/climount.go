@@ -18,3 +18,13 @@ func runMountAdd(ctx context.Context, client *vit.Client, argParser *clicore.Cmd
 	repo := *argParser.GetFlag("repo").(*string)
 	return client.MountAdd(ctx, repo, argParser.GetArg("name"), argParser.GetArg("path"))
 }
+
+func buildMountLsArgParser() *clicore.CmdParser {
+	ret := clicore.NewArgParser("mount ls", []string{}, []string{})
+	_ = ret.AddArgString("repo", ".", "a path in the repo")
+	return ret
+}
+
+func runMountLs(ctx context.Context, client *vit.Client, argParser *clicore.CmdParser) (types.Result, error) {
+	return client.MountLs(ctx, *argParser.GetFlag("repo").(*string))
+}

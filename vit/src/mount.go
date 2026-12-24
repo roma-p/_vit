@@ -40,3 +40,26 @@ func (c *Client) MountAdd(ctx context.Context, repoPath, name, mountPath string)
 	}
 	return result, nil
 }
+
+// MountLs lists the mount points of the repo on this site: master, the repo root, then the other ones by
+// name, each with its status on this workstation.
+func (c *Client) MountLs(ctx context.Context, repoPath string) (*types.MountResult, error) {
+	c.logger.Info("MountLs", "repo", repoPath)
+	if err := ctx.Err(); err != nil {
+		return nil, types.NewCancelledError(err)
+	}
+	var result *types.MountResult
+	err := c.withOperation(ctx, repoPath, func(opctx *opcontext.OperationContext, _ string) error {
+		cfg := opctx.Config()
+		master := types.Mount{Name: types.MasterMount, Path: opctx.RepoPath()}
+		result = &types.MountResult{Mounts: []types.MountResultData{{Mount: master, Status: types.MountOK}}}
+		for _, m := range cfg.MountList() {
+			result.Mounts = append(result.Mounts, types.MountResultData{Mount: m, Status: config.MountStatus(cfg, m)})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}

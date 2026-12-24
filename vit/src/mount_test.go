@@ -14,8 +14,8 @@ import (
 	"vit/internal/types"
 )
 
-// A mount added gets a UID and a marker naming the repo and itself.
-func TestAMountIsMarked(t *testing.T) {
+// A mount added gets a UID, a marker naming the repo and itself, and is listed after master.
+func TestAMountIsMarkedAndListedAfterMaster(t *testing.T) {
 	env := newVitEnv(t)
 	dir := t.TempDir()
 
@@ -25,6 +25,14 @@ func TestAMountIsMarked(t *testing.T) {
 	marker, err := config.ReadMountMarker(dir)
 	if err != nil || marker.MountUID != uid || marker.Name != "slow" || marker.Master != env.repoPath {
 		t.Fatalf("marker %+v (%v), want mount %s of the repo", marker, err, uid)
+	}
+	ls := must(env.MountLs(ctx, env.repoPath))
+	want := []types.MountResultData{
+		{Mount: types.Mount{Name: types.MasterMount, Path: env.repoPath}, Status: types.MountOK},
+		{Mount: types.Mount{UID: uid, Name: "slow", Path: dir}, Status: types.MountOK},
+	}
+	if len(ls.Mounts) != 2 || ls.Mounts[0] != want[0] || ls.Mounts[1] != want[1] {
+		t.Fatalf("mounts %+v, want %+v", ls.Mounts, want)
 	}
 }
 
@@ -99,6 +107,9 @@ func TestAMountIsRefusedAReservedNameOrAPathItCannotTake(t *testing.T) {
 			t.Errorf("%s: %v, want the code %s", label, err, c.code)
 		}
 	}
+	if ls := must(env.MountLs(ctx, env.repoPath)); len(ls.Mounts) != 2 {
+		t.Fatalf("mounts after the refusals %+v, want master and slow", ls.Mounts)
+	}
 }
 
 // Mounts added at once under one name: the config is held for write from its read to its write, so one
@@ -120,5 +131,30 @@ func TestMountsAddedAtOnceUnderOneNameTakeItOnce(t *testing.T) {
 
 	if n := len(slices.DeleteFunc(added, func(ok bool) bool { return !ok })); n != 1 {
 		t.Fatalf("%d adds took the name, want 1", n)
+	}
+}
+
+// A mount whose path is not on this workstation is missing; one whose path holds no marker of it (another
+// disk mounted there) is unmarked.
+func TestMountLsTellsAMissingOrAnUnmarkedMount(t *testing.T) {
+	env := newVitEnv(t)
+	gone := t.TempDir()
+	must(env.MountAdd(ctx, env.repoPath, "gone", gone))
+	swapped := t.TempDir()
+	must(env.MountAdd(ctx, env.repoPath, "swapped", swapped))
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(swapped, config.MountMarkerDir)); err != nil {
+		t.Fatal(err)
+	}
+
+	status := map[string]string{}
+	for _, m := range must(env.MountLs(ctx, env.repoPath)).Mounts {
+		status[m.Name] = m.Status
+	}
+
+	if status["gone"] != types.MountMissing || status["swapped"] != types.MountUnmarked {
+		t.Fatalf("statuses %v", status)
 	}
 }

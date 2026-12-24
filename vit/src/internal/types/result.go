@@ -463,4 +463,8 @@ func (r *MountResult) ToStringSlice() []string {
 	return lines
 }
 
-const MountOK = "ok"
+const (
+	MountOK       = "ok"
+	MountMissing  = "missing"
+	MountUnmarked = "unmarked"
+)

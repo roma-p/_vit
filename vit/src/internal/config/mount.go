@@ -73,6 +73,19 @@ func RemoveMountMarker(mountPath string) {
 	_ = os.RemoveAll(fsutil.PathOS(mountPath, MountMarkerDir))
 }
 
+// MountStatus tells whether the mount m of c is at its path on this workstation, with its marker.
+func MountStatus(c *RepoConfig, m types.Mount) string {
+	if _, err := os.Stat(m.Path); err != nil {
+		return types.MountMissing
+	}
+	marker, err := ReadMountMarker(m.Path)
+	isOurs := err == nil && marker.RepoUID == c.RepoUID && marker.MountUID == m.UID
+	if !isOurs {
+		return types.MountUnmarked
+	}
+	return types.MountOK
+}
+
 func ReadMountMarker(mountPath string) (*MountMarker, error) {
 	h, err := fsutil.NewJSONHandlerFromFile[MountMarker](mountMarkerPath(mountPath))
 	if err != nil {
