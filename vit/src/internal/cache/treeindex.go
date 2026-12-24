@@ -24,6 +24,7 @@ type TreeIndexEntry struct {
 	Data     string             `json:"data"`
 	Type     types.TreeNodeType `json:"type"`
 	AssetUID string             `json:"asset_uid,omitempty"` // empty for dir.
+	Mount    string             `json:"mount,omitempty"`     // UID of the asset's mount, read from the asset: empty for master and dir.
 }
 
 func NewTreeIndex() *TreeIndex {
@@ -146,7 +147,12 @@ func scanTreeIndex(ctx context.Context, repoPath string, cursor history.Cursor) 
 		}
 	}
 
-	// 3. Write to disk.
+	// 3. the mount of every asset, read from the assets.
+	if err := treeIndex.readMounts(ctx, repoPath, assetUIDsOf(treeIndex.IDToPath)); err != nil {
+		return nil, err
+	}
+
+	// 4. Write to disk.
 	if err := writeTreeIndex(repoPath, treeIndex); err != nil {
 		return nil, newErrInternal(err, "failed to write tree index")
 	}
@@ -161,7 +167,7 @@ func refreshTreeIndex(ctx context.Context, repoPath string, t *TreeIndex) error 
 	if err != nil {
 		return err
 	}
-	if err := t.readMissingParents(ctx, repoPath, changed); err != nil {
+	if err := t.readAlong(ctx, repoPath, changed); err != nil {
 		return err
 	}
 	rowChanged, err := t.apply(changed)
@@ -203,12 +209,34 @@ func (t *TreeIndex) apply(changed *ChangedNodes) (bool, error) {
 		return strings.Count(paths[a], "/") - strings.Count(paths[b], "/")
 	})
 	for _, uid := range byDepth {
-		if t.setNode(uid, paths[uid], read[uid]) {
+		if t.setNode(uid, paths[uid], read[uid], changed.Mounts[read[uid].AssetID]) {
 			rowChanged = true
 		}
 	}
 	t.Cursor = changed.Next
 	return rowChanged, nil
+}
+
+// readAlong reads what the changes need besides their nodes: the parents missing, and the mounts of the
+// assets new to the index.
+func (t *TreeIndex) readAlong(ctx context.Context, repoPath string, changed *ChangedNodes) error {
+	if err := t.readMissingParents(ctx, repoPath, changed); err != nil {
+		return err
+	}
+	var newAssets []string
+	for uid, node := range changed.Nodes {
+		_, isIndexed := t.IDToPath[uid]
+		isNewAsset := !isIndexed && node.AssetID != ""
+		if isNewAsset {
+			newAssets = append(newAssets, node.AssetID)
+		}
+	}
+	mounts, err := readAssetMounts(ctx, repoPath, newAssets)
+	if err != nil {
+		return err
+	}
+	changed.Mounts = mounts
+	return nil
 }
 
 // readMissingParents reads the parents of the nodes changed that neither the changes nor the index hold,
@@ -265,11 +293,14 @@ func keepTreeIndex(repoPath string, t *TreeIndex) error {
 	return nil
 }
 
-// setNode indexes node at path: a node moved renames every path under its former one. It tells whether a
-// row changed.
-func (t *TreeIndex) setNode(uid, path string, node *types.TreeNode) bool {
-	entry := TreeIndexEntry{Data: path, Type: node.Type, AssetUID: node.AssetID}
+// setNode indexes node at path, on mount when it is new to the index (an asset's mount never changes): a
+// node moved renames every path under its former one. It tells whether a row changed.
+func (t *TreeIndex) setNode(uid, path string, node *types.TreeNode, mount string) bool {
 	former, isIndexed := t.IDToPath[uid]
+	if isIndexed {
+		mount = former.Mount
+	}
+	entry := TreeIndexEntry{Data: path, Type: node.Type, AssetUID: node.AssetID, Mount: mount}
 	if isIndexed && former == entry {
 		return false
 	}
@@ -278,7 +309,7 @@ func (t *TreeIndex) setNode(uid, path string, node *types.TreeNode) bool {
 		t.renameSubtree(former.Data, path)
 	}
 	t.IDToPath[uid] = entry
-	t.PathToID[path] = TreeIndexEntry{Data: uid, Type: node.Type, AssetUID: node.AssetID}
+	t.PathToID[path] = TreeIndexEntry{Data: uid, Type: node.Type, AssetUID: node.AssetID, Mount: mount}
 	return true
 }
 
@@ -376,8 +407,54 @@ func reccBuildIDToPath(
 
 type idToTreeNode = map[string]types.TreeNode
 
+// readMounts sets the mount of the assets of uids, read from them, on their entries.
+func (t *TreeIndex) readMounts(ctx context.Context, repoPath string, uids []string) error {
+	mounts, err := readAssetMounts(ctx, repoPath, uids)
+	if err != nil {
+		return err
+	}
+	for id, entry := range t.IDToPath {
+		mount, isOnAMount := mounts[entry.AssetUID]
+		if !isOnAMount {
+			continue
+		}
+		entry.Mount = mount
+		t.IDToPath[id] = entry
+		pathEntry := t.PathToID[entry.Data]
+		pathEntry.Mount = mount
+		t.PathToID[entry.Data] = pathEntry
+	}
+	return nil
+}
+
+// readAssetMounts reads the mount of the assets of uids, in parallel: the assets on a mount other than
+// master, by uid. An asset not found is left on master.
+func readAssetMounts(ctx context.Context, repoPath string, uids []string) (map[string]string, error) {
+	read, _, err := fsutil.ReadStoreObjects[types.Asset](ctx, repoPath, types.StoreKindAsset, uids, confirmTries)
+	if err != nil {
+		return nil, newErrInternal(err, "failed to read the mounts of the assets")
+	}
+	mounts := map[string]string{}
+	for uid, a := range read {
+		if a.Mount != "" {
+			mounts[uid] = a.Mount
+		}
+	}
+	return mounts, nil
+}
+
+func assetUIDsOf(entries map[string]TreeIndexEntry) []string {
+	var uids []string
+	for _, e := range entries {
+		if e.AssetUID != "" {
+			uids = append(uids, e.AssetUID)
+		}
+	}
+	return uids
+}
+
 func readTreeIndex(repoPath string) (*TreeIndex, error) {
-	file, err := ReadFile[[][4]string](pathTreeIndex(repoPath), treeIndexFormat, 1)
+	file, err := ReadFile[[][5]string](pathTreeIndex(repoPath), treeIndexFormat, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -388,20 +465,21 @@ func readTreeIndex(repoPath string) (*TreeIndex, error) {
 	}
 	for _, r := range file.Data {
 		typ := types.TreeNodeType(r[1])
-		t.IDToPath[r[0]] = TreeIndexEntry{Data: r[2], Type: typ, AssetUID: r[3]}
-		t.PathToID[r[2]] = TreeIndexEntry{Data: r[0], Type: typ, AssetUID: r[3]}
+		t.IDToPath[r[0]] = TreeIndexEntry{Data: r[2], Type: typ, AssetUID: r[3], Mount: r[4]}
+		t.PathToID[r[2]] = TreeIndexEntry{Data: r[0], Type: typ, AssetUID: r[3], Mount: r[4]}
 	}
 	return t, nil
 }
 
-// writeTreeIndex writes tree_index.json: the index as rows [id, type, path, asset uid], sorted by path.
+// writeTreeIndex writes tree_index.json: the index as rows [id, type, path, asset uid, mount uid], sorted by
+// path; a row written before mounts has 4 columns, read with no mount.
 func writeTreeIndex(repoPath string, t *TreeIndex) error {
-	rows := make([][4]string, 0, len(t.IDToPath))
+	rows := make([][5]string, 0, len(t.IDToPath))
 	for id, e := range t.IDToPath {
-		rows = append(rows, [4]string{id, string(e.Type), e.Data, e.AssetUID})
+		rows = append(rows, [5]string{id, string(e.Type), e.Data, e.AssetUID, e.Mount})
 	}
-	slices.SortFunc(rows, func(a, b [4]string) int { return strings.Compare(a[2], b[2]) })
-	return WriteFile(pathTreeIndex(repoPath), &File[[][4]string]{
+	slices.SortFunc(rows, func(a, b [5]string) int { return strings.Compare(a[2], b[2]) })
+	return WriteFile(pathTreeIndex(repoPath), &File[[][5]string]{
 		Format: treeIndexFormat,
 		Cursor: t.Cursor,
 		Data:   rows,

@@ -21,7 +21,7 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 	idx.AddPath("s20/sh010", "u2", types.TreeNodeTypeAsset)
 	idx.AddPath("s20", "u1", types.TreeNodeTypeDir)
 	asset := idx.IDToPath["u2"]
-	asset.AssetUID = "a1"
+	asset.AssetUID, asset.Mount = "a1", "m1"
 	idx.IDToPath["u2"] = asset
 	idx.Cursor = history.Cursor{"local/03": {Segment: "seg-000001.jsonl", Line: 2}}
 
@@ -34,7 +34,7 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"format":1,"cursor":{"local/03":{"segment":"seg-000001.jsonl","line":2}},` +
-		`"data":[["u1","dir","s20",""],["u2","asset","s20/sh010","a1"]]}` + "\n"
+		`"data":[["u1","dir","s20","",""],["u2","asset","s20/sh010","a1","m1"]]}` + "\n"
 	if string(data) != want {
 		t.Fatalf("encoded = %s", data)
 	}
@@ -42,8 +42,27 @@ func TestTreeIndexRoundTripsAsSortedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(got.IDToPath, idx.IDToPath) || got.PathToID["s20/sh010"] != (TreeIndexEntry{Data: "u2", Type: types.TreeNodeTypeAsset, AssetUID: "a1"}) || !maps.Equal(got.Cursor, idx.Cursor) {
+	if !maps.Equal(got.IDToPath, idx.IDToPath) || got.PathToID["s20/sh010"] != (TreeIndexEntry{Data: "u2", Type: types.TreeNodeTypeAsset, AssetUID: "a1", Mount: "m1"}) || !maps.Equal(got.Cursor, idx.Cursor) {
 		t.Fatalf("decoded = %+v", got)
+	}
+}
+
+// A row written before mounts, with 4 columns, reads as an entry on master.
+func TestATreeIndexRowWithoutAMountIsOnMaster(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(fsutil.DirOS(pathTreeIndex(repo)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rows := `{"format":1,"cursor":{},"data":[["u2","asset","s20/sh010","a1"]]}`
+	if err := os.WriteFile(pathTreeIndex(repo), []byte(rows), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readTreeIndex(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PathToID["s20/sh010"] != (TreeIndexEntry{Data: "u2", Type: types.TreeNodeTypeAsset, AssetUID: "a1"}) {
+		t.Fatalf("decoded = %+v", got.PathToID)
 	}
 }
 

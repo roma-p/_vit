@@ -216,13 +216,13 @@ func (o *operationAdd) DBUpdate(
 			ContentRootHash:   o.contentNode.ContentHash,
 			BaselineTimeStamp: o.baselineTimeStamp,
 			Attrs:             o.Attrs,
+			Mount:             o.mount.UID,
 		},
 	)
 	if err != nil {
 		return err
 	}
 	o.nodeID = node.Data.ID
-	asset.Data.Mount = o.mount.UID
 
 	branch, err := db.GetBranchCommit(asset.Data, types.DefaultBranchName)
 	if err != nil {

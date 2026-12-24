@@ -8,6 +8,7 @@ import (
 
 	"vit/internal/config"
 	"vit/internal/fsutil"
+	"vit/internal/opcontext"
 	testutils "vit/internal/testhelpers"
 	"vit/internal/types"
 )
@@ -256,6 +257,45 @@ func TestALinkIsRelativeWithinARootAndAbsoluteAcrossTwo(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The tree index knows the mount of each asset, read from the asset: when it catches up with an asset
+// created by another client, and when it is rebuilt. None for an asset on master.
+func TestTheTreeIndexKnowsTheMountOfAnAsset(t *testing.T) {
+	env := newLocksEnv(t)
+	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanup)
+	slow := must(env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath)).Mounts[0].UID
+	env.add("seq10/lgt")
+
+	isIndexedOn := func(label string, client *Client, assetPath, want string) {
+		t.Helper()
+		err := client.withOperation(ctx(), env.repoPath, func(opctx *opcontext.OperationContext, _ string) error {
+			index, err := opctx.TreeIndex(ctx(), env.repoPath)
+			if err != nil {
+				return err
+			}
+			if got := index.PathToID[assetPath].Mount; got != want {
+				t.Errorf("%s: %s is indexed on %q, want %q", label, assetPath, got, want)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	following := newClient(t)
+	isIndexedOn("before", following, "seq10/lgt", "")
+	env.addOn("slow", "seq10/fx")
+	isIndexedOn("caught up", following, "seq10/fx", slow)
+	isIndexedOn("caught up", following, "seq10/lgt", "")
+
+	if err := os.Remove(filepath.Join(env.repoPath, ".vit", "cache", "tree_index.json")); err != nil {
+		t.Fatal(err)
+	}
+	isIndexedOn("rebuilt", newClient(t), "seq10/fx", slow)
+	isIndexedOn("rebuilt", newClient(t), "seq10/lgt", "")
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

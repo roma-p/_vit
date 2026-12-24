@@ -63,7 +63,7 @@ func (c *TreeIndexes) Get(ctx context.Context, repoPath string) (*TreeIndex, err
 	if isUnchanged {
 		return shared.version, nil
 	}
-	if err := shared.version.readMissingParents(ctx, repoPath, changed); err != nil {
+	if err := shared.version.readAlong(ctx, repoPath, changed); err != nil {
 		return nil, err
 	}
 	c.assets.Forget(repoPath, changedAssets(shared.version, changed))

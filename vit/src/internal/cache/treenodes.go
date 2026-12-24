@@ -27,6 +27,7 @@ func ChangedTreeNodesAndAssets(ctx context.Context, repoPath string, cursor hist
 type ChangedNodes struct {
 	Nodes  map[string]*types.TreeNode
 	Gone   []string
+	Mounts map[string]string // asset uid -> the mount of an asset new to the index (readAlong), none for master
 	Assets []string
 	Next   history.Cursor
 	Read   int
