@@ -41,7 +41,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 
 		pInt := fsutil.PathInternal(p)
 		if pInt == "" || pInt == "." {
-			out = lsDir(idx, ".")
+			out = lsDir(opctx, idx, ".")
 			return nil
 		}
 		if entry, ok := idx.PathToID[pInt]; ok {
@@ -50,7 +50,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 				out, err = lsAsset(ctx, opctx, pInt)
 				return err
 			case types.TreeNodeTypeDir:
-				out = lsDir(idx, pInt)
+				out = lsDir(opctx, idx, pInt)
 				return nil
 			}
 		}
@@ -65,7 +65,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func lsDir(idx *cache.TreeIndex, dirPath string) *types.LsResult {
+func lsDir(opctx *opcontext.OperationContext, idx *cache.TreeIndex, dirPath string) *types.LsResult {
 	var children []types.LsChild
 	for p, entry := range idx.PathToID {
 		if p == "" || p == "." {
@@ -75,8 +75,9 @@ func lsDir(idx *cache.TreeIndex, dirPath string) *types.LsResult {
 			continue
 		}
 		children = append(children, types.LsChild{
-			Name: fsutil.BaseInternal(p),
-			Type: string(entry.Type),
+			Name:  fsutil.BaseInternal(p),
+			Type:  string(entry.Type),
+			Mount: mountName(opctx, opctx.CurrRepoUID, entry.Mount),
 		})
 	}
 	sort.Slice(children, func(i, j int) bool { return children[i].Name < children[j].Name })
@@ -120,6 +121,7 @@ func lsAsset(
 		Path:        assetPath,
 		Branches:    branches,
 		TagFamilies: fams,
+		Mount:       mountName(opctx, repo.UID, asset.Data.Mount),
 	}, nil
 }
 
@@ -179,6 +181,7 @@ func lsObject(
 		Object: &types.LsObject{
 			Ref:           ref,
 			WorkspacePath: wsPath,
+			Mount:         mountName(opctx, ref.RepoUID, asset.Data.Mount),
 			Author:        commit.Author,
 			Timestamp:     commit.Timestamp,
 			Size:          size,
@@ -188,6 +191,19 @@ func lsObject(
 			Lineage:       lineage,
 		},
 	}, nil
+}
+
+// mountName names the mount uid of the repo repoUID on this site: none for master, the uid itself for a
+// mount this site does not declare.
+func mountName(opctx *opcontext.OperationContext, repoUID, uid string) string {
+	if uid == "" {
+		return ""
+	}
+	mount, err := opctx.MountOf(&types.Asset{RepoUID: repoUID, Mount: uid})
+	if err != nil {
+		return uid
+	}
+	return mount.Name
 }
 
 func contentSize(repoPath, assetPath, contentHash string) (int64, error) {

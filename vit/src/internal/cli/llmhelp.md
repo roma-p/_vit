@@ -101,9 +101,10 @@ the scene would not read what was snapshotted with it.
   the target's repo; `--mount` without `--create`, or naming another mount than the one of a target that
   exists already, is `InvalidInput`.
   vit runs from a workspace on a mount like from one under the repo root: a path there is read relative
-  to the mount root, and `:/` is the mount root. A source or a product is a symlink: relative within one root (a repo,
-  or a mount), absolute across two (a mount, another repo), so every workstation of a site must mount a
-  disk at the same path.
+  to the mount root, and `:/` is the mount root. A source or a product is a symlink: relative within one
+  root (a repo, or a mount), absolute across two (a mount, another repo), so every workstation of a site
+  must mount a disk at the same path. `vit ls` tells the mount of an asset not on `master`: `fx  [slow]`
+  in a directory, a `mount` line for an asset or an object, a `mount` field in JSON.
 
 ## Naming things
 

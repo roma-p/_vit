@@ -3,6 +3,7 @@ package vit
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -296,6 +297,40 @@ func TestTheTreeIndexKnowsTheMountOfAnAsset(t *testing.T) {
 	}
 	isIndexedOn("rebuilt", newClient(t), "seq10/fx", slow)
 	isIndexedOn("rebuilt", newClient(t), "seq10/lgt", "")
+}
+
+// ls tells the mount of an asset not on master: in the listing of its directory, of the asset, and of its
+// objects; nothing for an asset on master.
+func TestLsTellsTheMountOfAnAsset(t *testing.T) {
+	env := newLocksEnv(t)
+	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanup)
+	env.must(env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath))
+	env.add("seq10/lgt")
+	env.addOn("slow", "seq10/fx")
+
+	dir := must(env.client.Ls(ctx(), env.abs("seq10"), types.LsRequest{}))
+	mounts := map[string]string{}
+	for _, c := range dir.Children {
+		mounts[c.Name] = c.Mount
+	}
+	if mounts["fx"] != "slow" || mounts["lgt"] != "" {
+		t.Errorf("the mounts of the directory's assets: %v, want fx on slow, lgt on master", mounts)
+	}
+	if got := dir.ToStringSlice(); !slices.Equal(got, []string{"fx  [slow]", "lgt"}) {
+		t.Errorf("the directory reads %q", got)
+	}
+
+	if asset := must(env.client.Ls(ctx(), env.abs("seq10/fx"), types.LsRequest{})); asset.Mount != "slow" || asset.ToStringSlice()[0] != "mount   slow" {
+		t.Errorf("the asset on slow lists %q (mount %q)", asset.ToStringSlice(), asset.Mount)
+	}
+	if asset := must(env.client.Ls(ctx(), env.abs("seq10/lgt"), types.LsRequest{})); asset.Mount != "" {
+		t.Errorf("the asset on master tells the mount %q", asset.Mount)
+	}
+	object := must(env.client.Ls(ctx(), env.branch("seq10/fx"), types.LsRequest{}))
+	if object.Object.Mount != "slow" || !slices.Contains(object.ToStringSlice(), "  mount  : slow") {
+		t.Errorf("the branch on slow lists %q (mount %q)", object.ToStringSlice(), object.Object.Mount)
+	}
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

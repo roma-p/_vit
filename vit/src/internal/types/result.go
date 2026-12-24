@@ -114,12 +114,14 @@ type LsResult struct {
 	Children    []LsChild     `json:"children,omitempty"`
 	Branches    []string      `json:"branches,omitempty"`
 	TagFamilies []LsTagFamily `json:"tag_families,omitempty"`
+	Mount       string        `json:"mount,omitempty"` // asset: the name of its mount, none for master
 	Object      *LsObject     `json:"object,omitempty"`
 }
 
 type LsChild struct {
-	Name string `json:"name"`
-	Type string `json:"type"` // "dir" | "asset"
+	Name  string `json:"name"`
+	Type  string `json:"type"`            // "dir" | "asset"
+	Mount string `json:"mount,omitempty"` // asset: the name of its mount, none for master
 }
 
 type LsTagFamily struct {
@@ -130,6 +132,7 @@ type LsTagFamily struct {
 type LsObject struct {
 	Ref           *Ref      `json:"ref"`
 	WorkspacePath string    `json:"workspace_path,omitempty"`
+	Mount         string    `json:"mount,omitempty"` // the name of its asset's mount, none for master
 	Author        string    `json:"author"`
 	Timestamp     time.Time `json:"timestamp"`
 	Size          int64     `json:"size"`
@@ -153,15 +156,21 @@ func (r *LsResult) ToStringSlice() []string {
 	case "dir":
 		out := make([]string, 0, len(r.Children))
 		for _, c := range r.Children {
-			if c.Type == "dir" {
+			switch {
+			case c.Type == "dir":
 				out = append(out, c.Name+"/")
-			} else {
+			case c.Mount != "":
+				out = append(out, c.Name+"  ["+c.Mount+"]")
+			default:
 				out = append(out, c.Name)
 			}
 		}
 		return out
 	case "asset":
-		out := make([]string, 0, len(r.Branches)+len(r.TagFamilies))
+		out := make([]string, 0, len(r.Branches)+len(r.TagFamilies)+1)
+		if r.Mount != "" {
+			out = append(out, "mount   "+r.Mount)
+		}
 		for _, b := range r.Branches {
 			out = append(out, "branch  "+b)
 		}
@@ -181,6 +190,9 @@ func (r *LsResult) ToStringSlice() []string {
 		out := []string{o.Ref.SnapshotPath()}
 		if o.WorkspacePath != "" {
 			out = append(out, fmt.Sprintf("  path   : %s", o.WorkspacePath))
+		}
+		if o.Mount != "" {
+			out = append(out, fmt.Sprintf("  mount  : %s", o.Mount))
 		}
 		out = append(out,
 			fmt.Sprintf("  author : %s", o.Author),
