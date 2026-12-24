@@ -56,6 +56,7 @@ func (c *Client) Add(
 
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 		op.Meta = req.Meta
+		op.Mount = req.Mount
 
 		if err := c.runTransaction(
 			ctx,
@@ -88,7 +89,7 @@ type operationAdd struct {
 	Attrs     map[string]string
 	Branches  []string
 	Meta      map[string]json.RawMessage
-	MountUID  string // the mount the asset is created on, none for master
+	Mount     string // name of the mount the asset is created on, none for master
 
 	// filled at Validate
 	closestPathFound string
@@ -146,7 +147,7 @@ func (o *operationAdd) Validate(
 		return name == types.DefaultBranchName
 	})
 
-	o.mount, err = opctx.MountOf(&types.Asset{RepoUID: o.RepoRef.UID, AssetPath: o.AssetPath, Mount: o.MountUID})
+	o.mount, err = mountToCreateOn(opctx, o.RepoRef.UID, o.Mount)
 	if err != nil {
 		return err
 	}

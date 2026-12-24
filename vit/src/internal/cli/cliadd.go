@@ -13,6 +13,7 @@ func buildAddArgParser() *clicore.CmdParser {
 	ret.AddArgCommaString("branches", "comma-separated extra branches to create at init, besides base")
 	ret.AddArgCommaString("attr", "comma-separated attributes to set at init, as key=value")
 	addMetaFlags(ret, "of every new branch")
+	_ = ret.AddArgString("mount", "", "the mount to create the asset on (vit mount ls), master by default")
 	return ret
 }
 
@@ -30,5 +31,6 @@ func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParse
 		Branches: argParser.GetCommaString("branches"),
 		Attrs:    attrs,
 		Meta:     meta,
+		Mount:    *argParser.GetFlag("mount").(*string),
 	})
 }

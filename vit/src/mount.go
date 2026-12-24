@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"strings"
 
 	"vit/internal/config"
 	"vit/internal/fsutil"
@@ -63,4 +64,39 @@ func (c *Client) MountLs(ctx context.Context, repoPath string) (*types.MountResu
 		return nil, err
 	}
 	return result, nil
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
+
+// mountToCreateOn returns the mount named name of the repo repoUID, for an asset created there: master for
+// none. A name the repo does not declare, or a mount this workstation does not have, is refused.
+func mountToCreateOn(opctx *opcontext.OperationContext, repoUID, name string) (types.Mount, error) {
+	master, err := opctx.MountOf(&types.Asset{RepoUID: repoUID})
+	isMaster := name == "" || name == types.MasterMount
+	if err != nil || isMaster {
+		return master, err
+	}
+	cfg := opctx.RefConfigs[repoUID]
+	mounts := cfg.MountList()
+	names := []string{types.MasterMount}
+	for _, m := range mounts {
+		names = append(names, m.Name)
+		if m.Name != name {
+			continue
+		}
+		status := config.MountStatus(cfg, m)
+		if status != types.MountOK {
+			return types.Mount{}, types.NewVitError(
+				types.ErrPathNotFound,
+				[]string{"the mount " + name + " is " + status + " on this workstation: " + m.Path},
+				[]any{"mount", name, "path", m.Path, "status", status},
+			)
+		}
+		return m, nil
+	}
+	return types.Mount{}, types.NewVitError(
+		types.ErrInvalidInut,
+		[]string{"no mount named " + name + " in the repo, its mounts: " + strings.Join(names, ", ")},
+		[]any{"mount", name},
+	)
 }

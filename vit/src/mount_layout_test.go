@@ -6,9 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"vit/internal/opcontext"
+	"vit/internal/config"
 	testutils "vit/internal/testhelpers"
-	"vit/internal/transaction"
 	"vit/internal/types"
 )
 
@@ -18,11 +17,9 @@ func TestAnAssetOnAMountKeepsItsBlobsAndWorkspacesThere(t *testing.T) {
 	env := newLocksEnv(t)
 	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
 	t.Cleanup(cleanup)
-	added, err := env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath)
-	if err != nil {
+	if _, err := env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath); err != nil {
 		t.Fatal(err)
 	}
-	slow := added.Mounts[0].Mount
 
 	isOnSlow := func(label, path string) {
 		t.Helper()
@@ -31,7 +28,7 @@ func TestAnAssetOnAMountKeepsItsBlobsAndWorkspacesThere(t *testing.T) {
 		}
 	}
 
-	ws := env.addOn(slow.UID, "seq10/fx")
+	ws := env.addOn("slow", "seq10/fx")
 	isOnSlow("the branch", ws)
 	if _, err := os.Stat(filepath.Join(slowPath, ".vit-mount", "blob", "seq10", "fx")); err != nil {
 		t.Errorf("no blobs on the mount: %v", err)
@@ -68,7 +65,7 @@ func TestAnAssetOnAMountKeepsItsBlobsAndWorkspacesThere(t *testing.T) {
 		t.Errorf("the source on the mount read from master: %q (%v)", got, err)
 	}
 
-	env.addOn(slow.UID, "seq10/cache")
+	env.addOn("slow", "seq10/cache")
 	must(env.client.ProductAdd(ctx(), lgt, env.branch("seq10/cache"), "cache", false))
 	if err := os.WriteFile(filepath.Join(env.workspaces["seq10/lgt"], "cache", "f.txt"), []byte("baked"), 0o644); err != nil {
 		t.Fatal(err)
@@ -80,28 +77,64 @@ func TestAnAssetOnAMountKeepsItsBlobsAndWorkspacesThere(t *testing.T) {
 	}
 }
 
+// add --mount master is add with no mount; a mount the repo does not declare, or that this workstation
+// does not have (its path gone, or another disk there), is refused and nothing is created.
+func TestAnAssetIsAddedOnlyOnAMountThisWorkstationHas(t *testing.T) {
+	env := newLocksEnv(t)
+	ws := env.addOn(types.MasterMount, "seq10/anim")
+	if !strings.HasPrefix(ws, env.repoPath+string(filepath.Separator)) {
+		t.Errorf("an asset on master presented at %s", ws)
+	}
+
+	gone, cleanupGone := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanupGone)
+	unmarked, cleanupUnmarked := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanupUnmarked)
+	for name, path := range map[string]string{"gone": gone, "unmarked": unmarked} {
+		if _, err := env.client.MountAdd(ctx(), env.repoPath, name, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	config.RemoveMountMarker(unmarked)
+
+	cases := map[string]struct{ mount, code string }{
+		"a mount the repo does not declare": {"fast", types.ErrInvalidInut},
+		"a mount whose path is gone":        {"gone", types.ErrPathNotFound},
+		"a mount with no marker":            {"unmarked", types.ErrPathNotFound},
+	}
+	for label, c := range cases {
+		src := filepath.Join(t.TempDir(), "f.txt")
+		if err := os.WriteFile(src, []byte(label), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := env.client.Add(ctx(), env.abs("seq10/"+c.mount), types.AddRequest{Src: src, Mount: c.mount})
+		if !types.IsErrCode(err, c.code) {
+			t.Errorf("%s: %v, want the code %s", label, err, c.code)
+		}
+		if _, err := os.Stat(env.abs("seq10/" + c.mount)); !os.IsNotExist(err) {
+			t.Errorf("%s: the asset was created", label)
+		}
+	}
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
-// addOn adds an asset on the mount mountUID, the way add will once it takes a mount.
-func (e *locksEnv) addOn(mountUID, assetPath string) string {
+// addOn adds an asset on the mount named mount.
+func (e *locksEnv) addOn(mount, assetPath string) string {
 	e.t.Helper()
 	src := filepath.Join(e.t.TempDir(), "f.txt")
 	if err := os.WriteFile(src, []byte(assetPath), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
-	err := e.client.withOperation(ctx(), e.abs(assetPath), func(opctx *opcontext.OperationContext, _ string) error {
-		op := newOperationAdd(opctx.Repo(), assetPath, src, nil, nil)
-		op.MountUID = mountUID
-		if err := e.client.runTransaction(ctx(), transaction.Request{Opctx: opctx, Operation: op, Command: types.CommandAdd}); err != nil {
-			return err
-		}
-		e.workspaces[assetPath] = op.WorkspaceBranchPath
-		return nil
-	})
+	added, err := e.client.Add(ctx(), e.abs(assetPath), types.AddRequest{Src: src, Mount: mount})
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return e.workspaces[assetPath]
+	e.workspaces[assetPath] = added.String
+	return added.String
 }
 
 func must[T any](v T, err error) T {

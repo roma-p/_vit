@@ -6,5 +6,6 @@ type AddRequest struct {
 	Src      string                     `json:"src,omitempty"`
 	Branches []string                   `json:"branches,omitempty"`
 	Attrs    map[string]string          `json:"attrs,omitempty"`
-	Meta     map[string]json.RawMessage `json:"meta,omitempty"` // set on every branch the add creates
+	Meta     map[string]json.RawMessage `json:"meta,omitempty"`  // set on every branch the add creates
+	Mount    string                     `json:"mount,omitempty"` // name of the mount to create the asset on; none is master
 }

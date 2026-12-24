@@ -93,7 +93,10 @@ the scene would not read what was snapshotted with it.
   another directory, on another disk, as a mount point (hard links must work there) and marks it with a
   `.vit-mount` folder; `vit mount ls` lists the mounts of this site with their status (`ok`, `missing`
   when the path is not on this workstation, `unmarked` when another disk is mounted there). A mount has
-  a UID, the same on every site, and a path of its own on each site.
+  a UID, the same on every site, and a path of its own on each site. `vit add <path> <src> --mount <name>`
+  creates the asset on that mount, for good: its blobs and workspaces are there, and its branches,
+  snapshots and tags too (`InvalidInput` for a name the repo does not declare, `PathNotFound` for a
+  mount that is not `ok` on this workstation). Without `--mount`, an asset is on `master`.
 
 ## Naming things
 
