@@ -14,6 +14,7 @@ import (
 
 type assetDoc struct {
 	AssetUID string                                        `json:"asset-uid"`
+	Mount    string                                        `json:"mount,omitempty"`
 	Table    *dependencyTable                              `json:"dependency_table,omitempty"`
 	Commits  map[string]*commitDoc                         `json:"commits"`
 	Branches map[string]*commitDoc                         `json:"branches"`
@@ -43,7 +44,7 @@ var depTypeCodes = map[AssetDependencyType]string{AssetDependencySource: "s", As
 
 func (a Asset) MarshalJSON() ([]byte, error) {
 	enc := newDependencyEncoder(&a)
-	doc := assetDoc{AssetUID: a.AssetUID, Commits: map[string]*commitDoc{}, Branches: map[string]*commitDoc{}}
+	doc := assetDoc{AssetUID: a.AssetUID, Mount: a.Mount, Commits: map[string]*commitDoc{}, Branches: map[string]*commitDoc{}}
 	for id, c := range a.Commits {
 		doc.Commits[id] = &commitDoc{commitFields(*c), enc.indices(c.Dependencies)}
 	}
@@ -83,7 +84,7 @@ func (a *Asset) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	dec := dependencyDecoder{table: doc.Table}
-	*a = Asset{AssetUID: doc.AssetUID, Commits: map[string]*AssetCommit{}, Branches: map[string]*AssetCommit{}}
+	*a = Asset{AssetUID: doc.AssetUID, Mount: doc.Mount, Commits: map[string]*AssetCommit{}, Branches: map[string]*AssetCommit{}}
 	for id, c := range doc.Commits {
 		a.Commits[id] = dec.commit(c)
 	}
