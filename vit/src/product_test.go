@@ -41,7 +41,7 @@ func TestProductAdd_createDeliversWritableSymlink(t *testing.T) {
 	env := newVitEnv(t)
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")})).String
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 
 	// The delivery is a symlink under the origin workspace.
 	link := filepath.Join(anim, "render")
@@ -64,7 +64,7 @@ func TestProductAdd_attachExistingTarget(t *testing.T) {
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")})).String
 	must(env.Add(ctx, env.abs("render/beauty"), types.AddRequest{})) // target created empty, out of band
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", false))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{}))
 
 	env.editFile(filepath.Join(anim, "render", "out.exr"), "frame1")
 	testutils.AssertEqual(t, env.read(filepath.Join(env.targetBranchWs("render/beauty"), "out.exr")), "frame1")
@@ -78,7 +78,7 @@ func TestProductAdd_createOnExistingTargetAttaches(t *testing.T) {
 	must(env.Add(ctx, env.abs("render/beauty"), types.AddRequest{})) // target already exists
 
 	// create=true even though the target is already there -> attach, no error.
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 
 	env.editFile(filepath.Join(anim, "render", "out.exr"), "frame1")
 	testutils.AssertEqual(t, env.read(filepath.Join(env.targetBranchWs("render/beauty"), "out.exr")), "frame1")
@@ -88,7 +88,7 @@ func TestProductAdd_attachMissingTargetRejected(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
 
-	_, err := env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/ghost"), "render", false)
+	_, err := env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/ghost"), "render", types.ProductAddRequest{})
 	assertErrCode(t, err, types.ErrProductTargetNotFound)
 }
 
@@ -96,7 +96,7 @@ func TestProductAdd_recordsGraphEdges(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 
 	// Forward: the origin's dependency graph carries a product-typed edge.
 	deps := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{})).Object.Dependencies
@@ -119,7 +119,7 @@ func TestProductAdd_recordsGraphEdges(t *testing.T) {
 func TestProductAdd_lsManifestsProduct(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 
 	res := must(env.Ls(ctx, env.branchRef("shot/anim"), types.LsRequest{}))
 	lines := strings.Join(res.ToStringSlice(), "\n")
@@ -132,7 +132,7 @@ func TestProductAdd_targetQualifierParsed(t *testing.T) {
 	env := newVitEnv(t)
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")})).String
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=base", "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=base", "render", types.ProductAddRequest{Create: true}))
 
 	if _, err := os.Stat(env.targetBranchWs("render/beauty")); err != nil {
 		t.Fatalf("expected target at a clean path render/beauty: %v", err)
@@ -148,9 +148,9 @@ func TestProductAdd_duplicateNameRejected(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")}))
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 
-	_, err := env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/depth"), "render", true)
+	_, err := env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/depth"), "render", types.ProductAddRequest{Create: true})
 	assertErrCode(t, err, types.ErrDependencyAlreadyExists)
 }
 
@@ -159,7 +159,7 @@ func TestProductAdd_attachCreatesMissingBranch(t *testing.T) {
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")})).String
 	must(env.Add(ctx, env.abs("render/beauty"), types.AddRequest{})) // base only
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", false))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", types.ProductAddRequest{}))
 
 	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("render has no 'wip' branch")
@@ -174,7 +174,7 @@ func TestProductAdd_createMissingBranchOnExistingTarget(t *testing.T) {
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")})).String
 	must(env.Add(ctx, env.abs("render/beauty"), types.AddRequest{Src: env.fileSrc("old.exr", "old")})) // base has content
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", types.ProductAddRequest{Create: true}))
 
 	if !hasBranch(must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{})), "wip") {
 		t.Fatal("render has no 'wip' branch")
@@ -193,7 +193,7 @@ func TestProductAdd_createNewTargetWithBranch(t *testing.T) {
 	env := newVitEnv(t)
 	anim := must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("anim.ma", "A")})).String
 
-	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", true))
+	must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty")+"@branch=wip", "render", types.ProductAddRequest{Create: true}))
 
 	render := must(env.Ls(ctx, env.abs("render/beauty"), types.LsRequest{}))
 	if !hasBranch(render, types.DefaultBranchName) || !hasBranch(render, "wip") {
@@ -211,7 +211,7 @@ func TestProductAdd_aRelativeTargetIsReadFromTheCurrentDirectory(t *testing.T) {
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "v1")}))
 	t.Chdir(env.abs("shot"))
 
-	must(env.ProductAdd(ctx, "anim@branch=base", "render/beauty", "render", true))
+	must(env.ProductAdd(ctx, "anim@branch=base", "render/beauty", "render", types.ProductAddRequest{Create: true}))
 
 	must(env.Ls(ctx, env.abs("shot/render/beauty")+"@branch=base", types.LsRequest{}))
 	if _, err := env.Ls(ctx, env.abs("render/beauty")+"@branch=base", types.LsRequest{}); err == nil {
@@ -226,7 +226,7 @@ func TestProductAdd_aPathStartingWithColonSlashIsReadFromTheRepoRoot(t *testing.
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "v1")}))
 	t.Chdir(env.abs("shot"))
 
-	must(env.ProductAdd(ctx, ":/shot/anim@branch=base", ":/render/beauty", "render", true))
+	must(env.ProductAdd(ctx, ":/shot/anim@branch=base", ":/render/beauty", "render", types.ProductAddRequest{Create: true}))
 
 	must(env.Ls(ctx, env.abs("render/beauty")+"@branch=base", types.LsRequest{}))
 }
@@ -236,7 +236,7 @@ func TestProductAdd_returnsThePathOfTheProductInTheOrigin(t *testing.T) {
 	env := newVitEnv(t)
 	must(env.Add(ctx, env.abs("shot/anim"), types.AddRequest{Src: env.fileSrc("src", "v1")}))
 
-	path := must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", true)).String
+	path := must(env.ProductAdd(ctx, env.branchRef("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true})).String
 
 	testutils.AssertEqual(t, path, filepath.Join(env.baseWs("shot/anim"), "render"))
 	env.editFile(filepath.Join(path, "out.exr"), "frame1")

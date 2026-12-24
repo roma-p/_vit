@@ -19,7 +19,7 @@ import (
 func TestOperationLocks(t *testing.T) {
 	env := newLocksEnv(t)
 	env.add("shot/anim")
-	env.must(env.client.ProductAdd(ctx(), env.branch("shot/anim"), env.abs("render/beauty"), "render", true))
+	env.must(env.client.ProductAdd(ctx(), env.branch("shot/anim"), env.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 	env.edit("shot/anim")
 	env.must(env.client.Snapshot(ctx(), env.branch("shot/anim"), types.SnapshotRequest{Message: "with render"}))
 	env.add("asset/rig")

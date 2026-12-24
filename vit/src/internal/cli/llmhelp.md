@@ -97,6 +97,9 @@ the scene would not read what was snapshotted with it.
   creates the asset on that mount, for good: its blobs and workspaces are there, and its branches,
   snapshots and tags too (`InvalidInput` for a name the repo does not declare, `PathNotFound` for a
   mount that is not `ok` on this workstation). Without `--mount`, an asset is on `master`.
+  `vit product add <origin> <target> <name> --create --mount <name>` creates the product on a mount of
+  the target's repo; `--mount` without `--create`, or naming another mount than the one of a target that
+  exists already, is `InvalidInput`.
 
 ## Naming things
 

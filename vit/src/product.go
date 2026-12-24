@@ -16,10 +16,18 @@ import (
 func (c *Client) ProductAdd(
 	ctx context.Context,
 	pathOrigin, pathTarget, productName string,
-	create bool,
+	req types.ProductAddRequest,
 ) (*types.StringResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
+	}
+	isMountWithoutCreate := req.Mount != "" && !req.Create
+	if isMountWithoutCreate {
+		return nil, types.NewVitError(
+			types.ErrInvalidInut,
+			[]string{"a mount is chosen only for a target created: pass --create, or no --mount"},
+			[]any{"mount", req.Mount},
+		)
 	}
 
 	productName = fsutil.PathInternal(productName)
@@ -36,7 +44,8 @@ func (c *Client) ProductAdd(
 		"origin", pathOrigin,
 		"target", pathTarget,
 		"name", productName,
-		"create", create,
+		"create", req.Create,
+		"mount", req.Mount,
 	)
 
 	var aliasPath string
@@ -64,7 +73,8 @@ func (c *Client) ProductAdd(
 				RefOrigin:   refOrigin,
 				RefTarget:   refTarget,
 				ProductName: productName,
-				Create:      create,
+				Create:      req.Create,
+				Mount:       req.Mount,
 			}
 
 			if err := c.runTransaction(ctx, transaction.Request{
@@ -100,6 +110,7 @@ type operationProductAdd struct {
 	RefTarget   *types.Ref
 	ProductName string
 	Create      bool
+	Mount       string // name of the mount to create the target on
 
 	// filled at Prepare
 	addOp        *operationAdd // target asset to create: nested add op.
@@ -117,6 +128,11 @@ func (o *operationProductAdd) Prepare(
 	if err != nil {
 		return err
 	}
+	if assetExists && o.Mount != "" {
+		if err := checkTargetOnMount(ctx, opctx, o.RefTarget, o.Mount); err != nil {
+			return err
+		}
+	}
 	switch {
 	case o.Create && !assetExists:
 		var branches []string
@@ -126,6 +142,7 @@ func (o *operationProductAdd) Prepare(
 		o.addOp = newOperationAdd(
 			opctx.RepoRefFor(o.RefTarget.RepoUID), o.RefTarget.AssetPath, "", nil, branches,
 		)
+		o.addOp.Mount = o.Mount
 	case assetExists && !branchExists:
 		o.createBranch = true
 	}
@@ -290,6 +307,27 @@ func productTargetState(
 	}
 	_, branchExists = asset.Data.Branches[ref.BranchName]
 	return true, branchExists, nil
+}
+
+// checkTargetOnMount refuses a target that exists already on another mount than the one named: a disk is
+// chosen once, when the asset is created.
+func checkTargetOnMount(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref, name string) error {
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
+	if err != nil {
+		return err
+	}
+	mount, err := opctx.MountOf(asset.Data)
+	if err != nil {
+		return err
+	}
+	if mount.Name == name {
+		return nil
+	}
+	return types.NewVitError(
+		types.ErrInvalidInut,
+		[]string{"the product target " + ref.AssetPath + " exists already, on the mount " + mount.Name + ", not " + name},
+		[]any{"target", ref.AssetPath, "mount", mount.Name},
+	)
 }
 
 func newErrProductTargetNotFound(ref *types.Ref, cause error) error {

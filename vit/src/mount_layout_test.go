@@ -66,7 +66,7 @@ func TestAnAssetOnAMountKeepsItsBlobsAndWorkspacesThere(t *testing.T) {
 	}
 
 	env.addOn("slow", "seq10/cache")
-	must(env.client.ProductAdd(ctx(), lgt, env.branch("seq10/cache"), "cache", false))
+	must(env.client.ProductAdd(ctx(), lgt, env.branch("seq10/cache"), "cache", types.ProductAddRequest{}))
 	if err := os.WriteFile(filepath.Join(env.workspaces["seq10/lgt"], "cache", "f.txt"), []byte("baked"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +118,46 @@ func TestAnAssetIsAddedOnlyOnAMountThisWorkstationHas(t *testing.T) {
 			t.Errorf("%s: the asset was created", label)
 		}
 	}
+}
+
+// product add --create --mount creates the product on a mount of the target's repo, even another repo
+// than the origin's; --mount without --create, or naming another mount than an existing target's, is
+// refused.
+func TestAProductIsCreatedOnAMountOfItsRepo(t *testing.T) {
+	env := newLocksEnv(t)
+	other := filepath.Join(filepath.Dir(env.repoPath), "other")
+	env.must(env.client.InitRepo(ctx(), other))
+	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanup)
+	env.must(env.client.MountAdd(ctx(), other, "slow", slowPath))
+	env.add("seq10/lgt")
+	lgt := env.branch("seq10/lgt")
+
+	onSlow := types.ProductAddRequest{Create: true, Mount: "slow"}
+	_, err := env.client.ProductAdd(ctx(), lgt, env.branch("seq10/render"), "render", onSlow)
+	if !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("a product created on a mount its repo does not declare: %v, want %s", err, types.ErrInvalidInut)
+	}
+	_, err = env.client.ProductAdd(ctx(), lgt, filepath.Join(other, "seq10", "render")+"@branch=base", "render", types.ProductAddRequest{Mount: "slow"})
+	if !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("--mount without --create: %v, want %s", err, types.ErrInvalidInut)
+	}
+
+	env.must(env.client.ProductAdd(ctx(), lgt, filepath.Join(other, "seq10", "render")+"@branch=base", "render", onSlow))
+	if _, err := os.Stat(filepath.Join(slowPath, ".vit-mount", "blob", "seq10", "render")); err != nil {
+		t.Errorf("the product is not on the mount of its repo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "seq10", "render")); !os.IsNotExist(err) {
+		t.Errorf("the product has a workspace under its repo root: %v", err)
+	}
+
+	env.add("seq10/cmp")
+	_, err = env.client.ProductAdd(ctx(), env.branch("seq10/cmp"), lgt, "lgt", onSlow)
+	if !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("a target that exists on master, created on slow: %v, want %s", err, types.ErrInvalidInut)
+	}
+	onMaster := types.ProductAddRequest{Create: true, Mount: types.MasterMount}
+	env.must(env.client.ProductAdd(ctx(), env.branch("seq10/cmp"), lgt, "lgt", onMaster))
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

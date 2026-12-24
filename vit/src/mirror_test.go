@@ -101,7 +101,7 @@ func producerRef(res *types.LsResult, assetPath string, rt types.RefType) *types
 func (r *vitEnv) originWithProduct(t *testing.T, origin, seed string) string {
 	t.Helper()
 	must(r.Add(ctx, r.abs(origin), types.AddRequest{Src: r.fileSrc("src", seed)}))
-	must(r.ProductAdd(ctx, r.branchRef(origin), r.abs("render/beauty"), "render", true))
+	must(r.ProductAdd(ctx, r.branchRef(origin), r.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 	return r.baseWs(origin)
 }
 

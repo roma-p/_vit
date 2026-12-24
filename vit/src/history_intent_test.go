@@ -91,7 +91,7 @@ func TestAProductCreatedInAnotherRepoRecordsAnIntentInBoth(t *testing.T) {
 	a := newVitEnv(t)
 	b := a.sibling("repoB")
 	must(a.Add(ctx, a.abs("shot/anim"), types.AddRequest{Src: a.fileSrc("src", "v1")}))
-	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty"), "render", true))
+	must(a.ProductAdd(ctx, a.branchRef("shot/anim"), b.abs("render/beauty"), "render", types.ProductAddRequest{Create: true}))
 
 	inA := intentsOf(t, a.repoPath, types.CommandProductAdd)
 	inB := intentsOf(t, b.repoPath, types.CommandProductAdd)
@@ -191,7 +191,7 @@ func TestTheTreeIndexFromTheHistoryEqualsARebuild(t *testing.T) {
 	must(a.Add(ctx, a.abs("seq/sq010/sh010/anim"), types.AddRequest{Src: a.fileSrc("a.txt", "A")}))
 	must(a.Add(ctx, a.abs("seq/sq010/sh020/anim"), types.AddRequest{Src: a.fileSrc("a.txt", "A"), Attrs: map[string]string{"task": "anim"}}))
 	must(a.Add(ctx, a.abs("lib/char/hero"), types.AddRequest{Src: a.fileSrc("a.txt", "A")}))
-	must(a.ProductAdd(ctx, a.branchRef("seq/sq010/sh010/anim"), b.abs("render/sq010/beauty"), "render", true))
+	must(a.ProductAdd(ctx, a.branchRef("seq/sq010/sh010/anim"), b.abs("render/sq010/beauty"), "render", types.ProductAddRequest{Create: true}))
 	must(a.AttrSet(ctx, a.abs("lib/char/hero"), map[string]string{"type": "char"}))
 
 	for _, env := range []*vitEnv{a, b} {
