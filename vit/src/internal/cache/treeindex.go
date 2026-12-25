@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"vit/internal/config"
 	"vit/internal/fsutil"
 	"vit/internal/history"
 	"vit/internal/types"
@@ -428,19 +429,31 @@ func (t *TreeIndex) readMounts(ctx context.Context, repoPath string, uids []stri
 }
 
 // readAssetMounts reads the mount of the assets of uids, in parallel: the assets on a mount other than
-// master, by uid. An asset not found is left on master.
+// master, by uid. An asset not found is left on master. A repo that declares no mount has every asset on
+// master: none is read.
 func readAssetMounts(ctx context.Context, repoPath string, uids []string) (map[string]string, error) {
+	mounts := map[string]string{}
+	if len(uids) == 0 || !hasMultiPoints(repoPath) {
+		return mounts, nil
+	}
 	read, _, err := fsutil.ReadStoreObjects[types.Asset](ctx, repoPath, types.StoreKindAsset, uids, confirmTries)
 	if err != nil {
 		return nil, newErrInternal(err, "failed to read the mounts of the assets")
 	}
-	mounts := map[string]string{}
 	for uid, a := range read {
 		if a.Mount != "" {
 			mounts[uid] = a.Mount
 		}
 	}
 	return mounts, nil
+}
+
+func hasMultiPoints(repoPath string) bool {
+	cfg, err := config.LoadRepoConfig(repoPath)
+	if err != nil {
+		return true
+	}
+	return len(cfg.Mounts) > 0
 }
 
 func assetUIDsOf(entries map[string]TreeIndexEntry) []string {

@@ -333,6 +333,37 @@ func TestLsTellsTheMountOfAnAsset(t *testing.T) {
 	}
 }
 
+// A repo that declares no mount has every asset on master: rebuilding its tree index reads no asset (an
+// unreadable one does not fail it), where a repo with a mount reads them all.
+func TestTheTreeIndexOfARepoWithNoMountReadsNoAsset(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq10/lgt")
+	assets, err := filepath.Glob(filepath.Join(env.repoPath, ".vit", "store", "docs", "*", "asset_*.json"))
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("the asset files: %v (%v)", assets, err)
+	}
+	if err := os.WriteFile(assets[0], []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cacheFile := filepath.Join(env.repoPath, ".vit", "cache", "tree_index.json")
+	if err := os.Remove(cacheFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newClient(t).Ls(ctx(), env.abs("seq10"), types.LsRequest{}); err != nil {
+		t.Fatalf("the index of a repo with no mount read an asset: %v", err)
+	}
+
+	slowPath, cleanup := testutils.TempDir(t, "vit-mount-*")
+	t.Cleanup(cleanup)
+	env.must(env.client.MountAdd(ctx(), env.repoPath, "slow", slowPath))
+	if err := os.Remove(cacheFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newClient(t).Ls(ctx(), env.abs("seq10"), types.LsRequest{}); err == nil {
+		t.Fatal("the index of a repo with a mount did not read its assets")
+	}
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 // addOn adds an asset on the mount named mount.
