@@ -11,6 +11,11 @@ import (
 
 // The steps the guide only describes in a comment, done by hand between its commands.
 var llmGuideSteps = map[string]func(t *testing.T){
+	"# a second disk is mounted at ../slow on every workstation:": func(t *testing.T) {
+		if err := os.MkdirAll(filepath.Join("..", "slow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	},
 	"# edit the files of shot/sh010/lgt/branches/branch-base, then:": func(t *testing.T) {
 		appendFile(t, "shot/sh010/lgt/branches/branch-base/scene.hip", "edit\n")
 	},

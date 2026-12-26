@@ -88,23 +88,30 @@ the scene would not read what was snapshotted with it.
   the blob, so a presented file takes no extra space, and editing a file of a branch folder edits that
   branch's blob file itself. Sources and products are symbolic links between presented folders.
 - Never edit `.vit` by hand: everything there is written by vit.
-- **Mount points**: a repo may span several disks, say a fast one for scenes and a big slow one for
-  caches. `master` is the repo root, which holds the whole `.vit`; `vit mount add <name> <path>` declares
-  another directory, on another disk, as a mount point (hard links must work there) and marks it with a
-  `.vit-mount` folder; `vit mount ls` lists the mounts of this site with their status (`ok`, `missing`
-  when the path is not on this workstation, `unmarked` when another disk is mounted there). A mount has
-  a UID, the same on every site, and a path of its own on each site. `vit add <path> <src> --mount <name>`
-  creates the asset on that mount, for good: its blobs and workspaces are there, and its branches,
-  snapshots and tags too (`InvalidInput` for a name the repo does not declare, `PathNotFound` for a
-  mount that is not `ok` on this workstation). Without `--mount`, an asset is on `master`.
-  `vit product add <origin> <target> <name> --create --mount <name>` creates the product on a mount of
-  the target's repo; `--mount` without `--create`, or naming another mount than the one of a target that
-  exists already, is `InvalidInput`.
-  vit runs from a workspace on a mount like from one under the repo root: a path there is read relative
-  to the mount root, and `:/` is the mount root. A source or a product is a symlink: relative within one
-  root (a repo, or a mount), absolute across two (a mount, another repo), so every workstation of a site
-  must mount a disk at the same path. `vit ls` tells the mount of an asset not on `master`: `fx  [slow]`
-  in a directory, a `mount` line for an asset or an object, a `mount` field in JSON.
+
+## Mount points: a repo on several disks
+
+A studio puts scenes on a fast disk and caches on a big slow one; a repo can span both.
+
+- `master` is the repo root: it holds the whole `.vit` (store, history, locks, caches) and, by default,
+  the blobs and workspaces of every asset. A **mount** is another directory, on another disk, holding the
+  blobs and workspaces of the assets created on it. A mount has a name and a UID, the same on every
+  site, and a path of its own on each site; every workstation of a site mounts a disk at the same path.
+- `vit mount add <name> <path>` declares a mount: the directory must exist, be apart from every repo and
+  mount, and take hard links (the workspaces are hard links to the blobs). It gets a `.vit-mount` folder,
+  its marker and its blobs. `vit mount ls` lists the mounts of this site with their status: `ok`,
+  `missing` (the path is not on this workstation), `unmarked` (another disk is mounted there).
+- `vit add <path> <src> --mount <name>` creates an asset on a mount, and `vit product add <origin>
+  <target> <name> --create --mount <name>` a product on a mount of the target's repo. The disk is chosen
+  once, at creation: the branches, snapshots and tags of the asset are there too, and an asset never
+  moves to another disk. Without `--mount`, an asset is on `master`.
+- vit runs from a workspace on a mount as from one under the repo root: a path there is read relative to
+  the mount root, which mirrors the repo's tree, and `:/` is the mount root.
+- A source or a product is a symlink: relative within one root (a repo, or a mount), absolute across two
+  (a mount, another repo).
+- `vit ls` tells the mount of an asset not on `master`: `sim  [slow]` in a directory, a `mount` line for
+  an asset or an object, a `mount` field in JSON.
+- Not yet: changing the path of a mount on a site (its workspaces would have to be presented again).
 
 ## Naming things
 
@@ -122,11 +129,14 @@ the scene would not read what was snapshotted with it.
 - An error has a `type` and a stable `name`. Types: `standard` (a known refusal), `usage` (the command
   was called wrongly), `internal` and `unexpected` (a fault of vit or of the environment).
 - Errors worth knowing, and what to do:
-  - `NoRepo`: the path is in no vit repository.
+  - `NoRepo`: the path is in no vit repository; on a mount, its repo does not declare the mount at that
+    path (the disk is mounted elsewhere than the repo says).
   - `PathNotFound`, `NotAnAsset`, `PointerNotFound`, `AssetObjectNotFound`: what was named does not
     exist, or is not of the expected kind; check it with `vit ls`.
   - `PathTaken`, `AssetObjectAlreadyExists`, `DependencyAlreadyExists`: it exists already.
-  - `NestedRepo`: `vit init` inside an existing repository.
+  - `NestedRepo`: `vit init` inside an existing repository or mount, or `vit mount add` of a directory in
+    one.
+  - `HardlinkNotSupported`: `vit mount add` of a directory where hard links do not work: pick another.
   - `NoChangeToCommit`: no file and no dependency changed since the last snapshot; nothing to retry.
   - `BranchDirty`: files of the branch changed (`extra`: `changed_files`, and the first ten as `files`);
     snapshot it before branching from it.
@@ -189,6 +199,11 @@ vit meta set shot/sh010/lgt@branch=base fps=24 dcc=houdini  # values: JSON when 
 vit meta ls shot/sh010/lgt@branch=base fps
 vit attr set shot/sh010/lgt department=lighting
 vit query --eq task=lgt --fetch seq,shot                    # assets by attributes
+# a second disk is mounted at ../slow on every workstation:
+vit mount add slow ../slow                                  # a mount point of the repo
+vit product add shot/sh010/lgt@branch=base :/caches/sh010/sim sim --create --mount slow
+vit mount ls
+vit ls :/caches/sh010                                       # sim  [slow]
 vit ls shot/sh010/lgt                                       # branches and tags of an asset
 vit ls shot/sh010/cmp@branch=base --lineage 1               # what it reads and who produced it
 vit log                                                     # what happened in the repository
