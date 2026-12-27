@@ -2,7 +2,10 @@ package cli
 
 import (
 	"maps"
+	"slices"
 	"testing"
+
+	"vit/internal/types"
 )
 
 func TestParseAttrValues(t *testing.T) {
@@ -32,5 +35,25 @@ func TestAddParsesItsAttributes(t *testing.T) {
 	}
 	if want := map[string]string{"task": "anim", "seq": "10"}; !maps.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// Class rules are read pattern=class, in their order; a pattern given twice or an item without = is
+// refused.
+func TestClassRulesAreReadInTheirOrder(t *testing.T) {
+	got, err := parseClassRules([]string{"*=default", "cache=cache_to_keep", "cache/junk=cache_volatile", "**/*.exr=image"})
+	want := types.ClassRules{
+		{Pattern: "*", Class: "default"},
+		{Pattern: "cache", Class: "cache_to_keep"},
+		{Pattern: "cache/junk", Class: "cache_volatile"},
+		{Pattern: "**/*.exr", Class: "image"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("parseClassRules = %+v, %v; want %+v", got, err, want)
+	}
+	for _, args := range [][]string{{"cache=a", "cache=b"}, {"cache"}} {
+		if _, err := parseClassRules(args); err == nil {
+			t.Errorf("parseClassRules(%q) took it", args)
+		}
 	}
 }

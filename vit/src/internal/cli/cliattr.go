@@ -57,16 +57,44 @@ func runAttrLs(
 // -- FILE LOCAL -------------------------------------------------------------
 
 func parseAttrValues(args []string) (map[string]string, error) {
-	values := make(map[string]string, len(args))
+	pairs, err := parseKeyValues(args)
+	if err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(pairs))
+	for _, kv := range pairs {
+		values[kv[0]] = kv[1]
+	}
+	return values, nil
+}
+
+// parseKeyValues reads key=value arguments, in their order; a key given twice is refused.
+func parseKeyValues(args []string) ([][2]string, error) {
+	pairs := make([][2]string, 0, len(args))
+	seen := map[string]bool{}
 	for _, kv := range args {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
 			return nil, fmt.Errorf("expected key=value, got %q", kv)
 		}
-		if _, dup := values[k]; dup {
-			return nil, fmt.Errorf("attribute %q given twice", k)
+		if seen[k] {
+			return nil, fmt.Errorf("%q given twice", k)
 		}
-		values[k] = v
+		seen[k] = true
+		pairs = append(pairs, [2]string{k, v})
 	}
-	return values, nil
+	return pairs, nil
+}
+
+// parseClassRules reads pattern=class arguments into class rules, in their order.
+func parseClassRules(args []string) (types.ClassRules, error) {
+	pairs, err := parseKeyValues(args)
+	if err != nil {
+		return nil, err
+	}
+	var rules types.ClassRules
+	for _, kv := range pairs {
+		rules = append(rules, types.ClassRule{Pattern: kv[0], Class: kv[1]})
+	}
+	return rules, nil
 }

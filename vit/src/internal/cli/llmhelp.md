@@ -96,6 +96,13 @@ the scene would not read what was snapshotted with it.
   the branch is emptied of them: renders) or `ignore` (they stay on the branch, never in a commit:
   caches). `vit class add <name> <copy|move|ignore>` declares a class or gives one a policy; `vit class
   ls` lists them. Every repo has the class `default`, `copy` unless given another policy.
+- An asset maps its files to classes with ordered **class rules** `pattern=class`, given at its creation:
+  `vit add <path> <src> --classes "*=default,cache=cache_to_keep,cache/junk=cache_volatile,img=image"`
+  (and `vit product add ... --create --classes ...`, with the classes of the product's repo). A pattern
+  is relative to the asset's root: `*` and `?` within a name, `**` for any number of folders; a pattern
+  naming a folder covers everything under it. The last rule matching a file gives its class; a file no
+  rule matches is `default`. A class the repo does not declare is `InvalidInput`. `vit ls <asset>`
+  shows its rules.
 
 ## Mount points: a repo on several disks
 

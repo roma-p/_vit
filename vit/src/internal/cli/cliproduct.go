@@ -12,6 +12,7 @@ func buildProductAddArgParser() *clicore.CmdParser {
 	ret := clicore.NewArgParser("product add", []string{"origin", "target", "name"}, []string{})
 	_ = ret.AddFlag("create", false, "create the target asset if it does not exist")
 	_ = ret.AddArgString("mount", "", "with --create, the mount to create the target on (vit mount ls of its repo)")
+	_ = ret.AddArgCommaString("classes", "with --create, comma-separated class rules of the target, as pattern=class")
 	return ret
 }
 
@@ -20,14 +21,19 @@ func runProductAdd(
 	client *vit.Client,
 	argParser *clicore.CmdParser,
 ) (types.Result, error) {
+	classes, err := parseClassRules(argParser.GetCommaString("classes"))
+	if err != nil {
+		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
+	}
 	return client.ProductAdd(
 		ctx,
 		argParser.GetArg("origin"),
 		argParser.GetArg("target"),
 		argParser.GetArg("name"),
 		types.ProductAddRequest{
-			Create: *argParser.GetFlag("create").(*bool),
-			Mount:  *argParser.GetFlag("mount").(*string),
+			Create:  *argParser.GetFlag("create").(*bool),
+			Mount:   *argParser.GetFlag("mount").(*string),
+			Classes: classes,
 		},
 	)
 }

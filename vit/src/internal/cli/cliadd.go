@@ -13,6 +13,7 @@ func buildAddArgParser() *clicore.CmdParser {
 	ret.AddArgCommaString("branches", "comma-separated extra branches to create at init, besides base")
 	ret.AddArgCommaString("attr", "comma-separated attributes to set at init, as key=value")
 	addMetaFlags(ret, "of every new branch")
+	_ = ret.AddArgCommaString("classes", "comma-separated class rules, as pattern=class, the last matching one winning")
 	_ = ret.AddArgString("mount", "", "the mount to create the asset on (vit mount ls), master by default")
 	return ret
 }
@@ -26,11 +27,16 @@ func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParse
 	if err != nil {
 		return nil, err
 	}
+	classes, err := parseClassRules(argParser.GetCommaString("classes"))
+	if err != nil {
+		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
+	}
 	return client.Add(ctx, argParser.GetArg("assetPath"), types.AddRequest{
 		Src:      argParser.GetArg("src"),
 		Branches: argParser.GetCommaString("branches"),
 		Attrs:    attrs,
 		Meta:     meta,
 		Mount:    *argParser.GetFlag("mount").(*string),
+		Classes:  classes,
 	})
 }
