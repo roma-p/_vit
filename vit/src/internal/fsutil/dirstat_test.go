@@ -34,7 +34,7 @@ func TestDirStatHasEveryFileWithItsStat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ds, err := NewDirStatFromDir(context.Background(), root, ".src")
+	ds, err := NewDirStatFromDir(context.Background(), root, func(rel string, _ bool) bool { return rel == ".src" })
 	if err != nil {
 		t.Fatal(err)
 	}

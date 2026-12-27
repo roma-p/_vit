@@ -73,15 +73,45 @@ func ClassOf(rules types.ClassRules, path string) string {
 // PolicyOf returns the versioning policy of the file at path: the one of its class (ClassOf), the one of
 // default for a class the repo does not declare.
 func (c *RepoConfig) PolicyOf(rules types.ClassRules, path string) types.VersioningPolicy {
-	class := ClassOf(rules, path)
-	if policy, isDeclared := c.Classes[class]; isDeclared {
-		return policy
+	return c.policyOfClass(ClassOf(rules, path))
+}
+
+// IsIgnored tells whether the file at path, relative to its asset's root, has the policy ignore: it stays
+// on the branch, never in a commit.
+func (c *RepoConfig) IsIgnored(rules types.ClassRules, path string) bool {
+	return c.PolicyOf(rules, path) == types.PolicyIgnore
+}
+
+// IsWhollyIgnored tells whether every file under the folder dir has the policy ignore: dir is, and no
+// later rule may give a file under it another class with another policy. Such a folder need not be walked.
+func (c *RepoConfig) IsWhollyIgnored(rules types.ClassRules, dir string) bool {
+	if !c.IsIgnored(rules, dir) {
+		return false
 	}
-	return c.ClassList()[0].Policy
+	lastMatching := -1
+	for i, r := range rules {
+		if fsutil.MatchGlob(r.Pattern, dir) {
+			lastMatching = i
+		}
+	}
+	for _, r := range rules[lastMatching+1:] {
+		mayReclassify := fsutil.MayMatchUnder(r.Pattern, dir) && c.policyOfClass(r.Class) != types.PolicyIgnore
+		if mayReclassify {
+			return false
+		}
+	}
+	return true
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
 
 func newErrClass(message, name string) error {
 	return types.NewVitError(types.ErrInvalidInut, []string{message}, []any{"class", name})
+}
+
+func (c *RepoConfig) policyOfClass(class string) types.VersioningPolicy {
+	if policy, isDeclared := c.Classes[class]; isDeclared {
+		return policy
+	}
+	return c.ClassList()[0].Policy
 }

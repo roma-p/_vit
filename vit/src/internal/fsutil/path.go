@@ -126,6 +126,26 @@ func CheckGlob(pattern string) error {
 	return nil
 }
 
+// MayMatchUnder tells whether the glob pattern may match a path strictly under the folder dir: whether a
+// file there could take the class of a rule of that pattern.
+func MayMatchUnder(pattern, dir string) bool {
+	patternSegments := globSegments(pattern)
+	dirSegments := SplitInternal(dir)
+	for len(patternSegments) > 0 {
+		if patternSegments[0] == "**" {
+			return true
+		}
+		if len(dirSegments) == 0 {
+			return true
+		}
+		if isMatch, _ := path.Match(patternSegments[0], dirSegments[0]); !isMatch {
+			return false
+		}
+		patternSegments, dirSegments = patternSegments[1:], dirSegments[1:]
+	}
+	return false
+}
+
 func globSegments(pattern string) []string {
 	return strings.Split(strings.TrimSuffix(pattern, "/"), "/")
 }

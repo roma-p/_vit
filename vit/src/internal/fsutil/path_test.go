@@ -72,3 +72,26 @@ func TestCheckGlobRefusesAPatternItCannotTake(t *testing.T) {
 		}
 	}
 }
+
+// A glob may match under a folder when the folder's segments lead into the pattern, or ** takes them.
+func TestMayMatchUnderTellsAPatternThatCanReachUnderAFolder(t *testing.T) {
+	cases := []struct {
+		pattern, dir string
+		may          bool
+	}{
+		{"cache/keep", "cache", true},
+		{"cache/keep", "cache/keep/x", false},
+		{"cache/keep", "img", false},
+		{"**/*.exr", "cache", true},
+		{"img/**/*.exr", "cache", false},
+		{"img/**/*.exr", "img/a", true},
+		{"*/keep", "cache", true},
+		{"cache", "cache", false},
+		{"cache", "cache/sim", false},
+	}
+	for _, c := range cases {
+		if got := MayMatchUnder(c.pattern, c.dir); got != c.may {
+			t.Errorf("MayMatchUnder(%q, %q) = %v, want %v", c.pattern, c.dir, got, c.may)
+		}
+	}
+}

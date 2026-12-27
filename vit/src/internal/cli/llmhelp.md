@@ -103,6 +103,10 @@ the scene would not read what was snapshotted with it.
   naming a folder covers everything under it. The last rule matching a file gives its class; a file no
   rule matches is `default`. A class the repo does not declare is `InvalidInput`. `vit ls <asset>`
   shows its rules.
+- A file whose class is `ignore` is left out of `vit status` and of every snapshot: changing it never
+  makes the branch changed, and a folder whose files are all ignored is not even walked (caches cost
+  nothing). A file committed before its class became `ignore` shows as removed, and the next snapshot
+  leaves it out; the branch keeps it.
 
 ## Mount points: a repo on several disks
 

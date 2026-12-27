@@ -82,3 +82,33 @@ func TestClassRulesAreRefusedABadPatternOrAnUndeclaredClass(t *testing.T) {
 		}
 	}
 }
+
+// A folder is wholly ignored when it is ignored and no later rule may give a file under it a class with
+// another policy.
+func TestAFolderIsWhollyIgnoredWhenNoLaterRuleTakesAFileBack(t *testing.T) {
+	c := &RepoConfig{}
+	for name, policy := range map[string]types.VersioningPolicy{"volatile": types.PolicyIgnore, "scratch": types.PolicyIgnore, "image": types.PolicyMove} {
+		if err := SetClass(c, name, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		rules  types.ClassRules
+		dir    string
+		wholly bool
+	}{
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}}, "cache", true},
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}}, "cache/sim", true},
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}}, "img", false},
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}, {Pattern: "cache/keep", Class: types.DefaultClass}}, "cache", false},
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}, {Pattern: "cache/keep", Class: types.DefaultClass}}, "cache/sim", true},
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}, {Pattern: "**/*.exr", Class: "image"}}, "cache", false},
+		{types.ClassRules{{Pattern: "cache", Class: "volatile"}, {Pattern: "**/*.tmp", Class: "scratch"}}, "cache", true},
+		{types.ClassRules{{Pattern: "**/*.exr", Class: "image"}, {Pattern: "cache", Class: "volatile"}}, "cache", true},
+	}
+	for _, tc := range cases {
+		if got := c.IsWhollyIgnored(tc.rules, tc.dir); got != tc.wholly {
+			t.Errorf("IsWhollyIgnored(%+v, %q) = %v, want %v", tc.rules, tc.dir, got, tc.wholly)
+		}
+	}
+}

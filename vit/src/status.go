@@ -96,13 +96,8 @@ func resolveChangeRecord(
 		return request.Prepared, nil
 	}
 
-	// excluding sources from status evaluation.
-	// TODO: exclude results as some point!
-	sourcePaths := make([]string, 0, len(commitBranch.Dependencies))
-	for name := range commitBranch.Dependencies {
-		sourcePaths = append(sourcePaths, name)
-	}
-	workspaceDirStat, err := fsutil.NewDirStatFromDir(ctx, workspacePath, sourcePaths...)
+	isSkipped := versionedOnly(request.Opctx, jsonAsset.Data, commitBranch.Dependencies)
+	workspaceDirStat, err := fsutil.NewDirStatFromDir(ctx, workspacePath, isSkipped)
 	if err != nil {
 		return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
 	}
@@ -136,6 +131,30 @@ func resolveChangeRecord(
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
+
+// versionedOnly tells the walk of a branch's workspace what to leave out: its dependencies (sources and
+// products, presented as links) and the files its class rules ignore, a folder whose files are all
+// ignored not walked at all.
+func versionedOnly(opctx *opcontext.OperationContext, asset *types.Asset, dependencies types.AssetDependencies) func(string, bool) bool {
+	opctx.RepoRefFor(asset.RepoUID)
+	cfg := opctx.RefConfigs[asset.RepoUID]
+	return func(rel string, isDir bool) bool {
+		if _, isDependency := dependencies[rel]; isDependency {
+			return true
+		}
+		if cfg == nil {
+			return false
+		}
+		isAllDefaultCopy := len(asset.Classes) == 0 && len(cfg.Classes) == 0
+		if isAllDefaultCopy {
+			return false
+		}
+		if isDir {
+			return cfg.IsWhollyIgnored(asset.Classes, rel)
+		}
+		return cfg.IsIgnored(asset.Classes, rel)
+	}
+}
 
 func sameDiffBase(a, b *types.AssetCommit) bool {
 	if a.Parent != b.Parent || !a.Timestamp.Equal(b.Timestamp) || len(a.Dependencies) != len(b.Dependencies) {

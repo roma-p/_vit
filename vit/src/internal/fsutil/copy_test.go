@@ -47,7 +47,7 @@ func (w *testProgressWriter) CloseProgress(f types.ProgressFinish) {
 // dirStat walks src and returns its DirStat (fails the test on error).
 func dirStat(t *testing.T, src string) *types.DirStat {
 	t.Helper()
-	ds, err := NewDirStatFromDir(context.Background(), src)
+	ds, err := NewDirStatFromDir(context.Background(), src, nil)
 	testutils.AssertNoError(t, err)
 	return ds
 }

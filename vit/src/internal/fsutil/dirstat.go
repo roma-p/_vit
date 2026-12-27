@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"vit/internal/types"
 )
@@ -13,9 +12,9 @@ import (
 // NewDirStatFromDir walk given dir to build a DirStat object from it.
 // DirStat only tracks files, not dir (like git)
 //
-// skipRootDirs names direct children of path to skip entirely
-// (to not track dependencies)
-func NewDirStatFromDir(ctx context.Context, path string, skipRootDirs ...string) (*types.DirStat, error) {
+// isSkipped, when given, tells which paths (internal, relative to path) to leave out: a file left out
+// is not tracked, a folder left out is not walked at all.
+func NewDirStatFromDir(ctx context.Context, path string, isSkipped func(rel string, isDir bool) bool) (*types.DirStat, error) {
 	ret := types.NewDirStat(path)
 
 	path = PathOS(path)
@@ -26,8 +25,13 @@ func NewDirStatFromDir(ctx context.Context, path string, skipRootDirs ...string)
 			return err
 		}
 
-		if len(skipRootDirs) > 0 {
-			if rel, rerr := RelInternal(path, p); rerr == nil && slices.Contains(skipRootDirs, rel) {
+		isRoot := p == path
+		if isSkipped != nil && !isRoot {
+			rel, err := RelInternal(path, p)
+			if err != nil {
+				return err
+			}
+			if isSkipped(rel, d.IsDir()) {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}

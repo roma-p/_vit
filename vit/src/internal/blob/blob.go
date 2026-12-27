@@ -187,7 +187,7 @@ func sourceToDirStat(ctx context.Context, src string) (*types.DirStat, error) {
 		return nil, err
 	}
 	if srcInfo.IsDir() {
-		return fsutil.NewDirStatFromDir(ctx, src)
+		return fsutil.NewDirStatFromDir(ctx, src, nil)
 	}
 	ds := types.NewDirStat(fsutil.DirOS(src))
 	ds.Data[fsutil.BaseOS(src)] = types.FileStat{Size: srcInfo.Size(), MTime: srcInfo.ModTime()}
