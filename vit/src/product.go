@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"vit/internal/db"
 	"vit/internal/fsutil"
@@ -27,6 +28,14 @@ func (c *Client) ProductAdd(
 			types.ErrInvalidInut,
 			[]string{"a mount is chosen only for a target created: pass --create, or no --mount"},
 			[]any{"mount", req.Mount},
+		)
+	}
+	areClassesWithoutCreate := len(req.Classes) > 0 && !req.Create
+	if areClassesWithoutCreate {
+		return nil, types.NewVitError(
+			types.ErrInvalidInut,
+			[]string{"classes are given only to a target created: pass --create, or no --classes"},
+			[]any{"classes", req.Classes},
 		)
 	}
 
@@ -75,6 +84,7 @@ func (c *Client) ProductAdd(
 				ProductName: productName,
 				Create:      req.Create,
 				Mount:       req.Mount,
+				Classes:     req.Classes,
 			}
 
 			if err := c.runTransaction(ctx, transaction.Request{
@@ -110,7 +120,8 @@ type operationProductAdd struct {
 	RefTarget   *types.Ref
 	ProductName string
 	Create      bool
-	Mount       string // name of the mount to create the target on
+	Mount       string           // name of the mount to create the target on
+	Classes     types.ClassRules // the class rules to create the target with
 
 	// filled at Prepare
 	addOp        *operationAdd // target asset to create: nested add op.
@@ -128,8 +139,9 @@ func (o *operationProductAdd) Prepare(
 	if err != nil {
 		return err
 	}
-	if assetExists && o.Mount != "" {
-		if err := checkTargetOnMount(ctx, opctx, o.RefTarget, o.Mount); err != nil {
+	isCreationAsked := o.Mount != "" || len(o.Classes) > 0
+	if assetExists && isCreationAsked {
+		if err := checkExistingTarget(ctx, opctx, o.RefTarget, o.Mount, o.Classes); err != nil {
 			return err
 		}
 	}
@@ -143,6 +155,7 @@ func (o *operationProductAdd) Prepare(
 			opctx.RepoRefFor(o.RefTarget.RepoUID), o.RefTarget.AssetPath, "", nil, branches,
 		)
 		o.addOp.Mount = o.Mount
+		o.addOp.Classes = o.Classes
 	case assetExists && !branchExists:
 		o.createBranch = true
 	}
@@ -309,9 +322,9 @@ func productTargetState(
 	return true, branchExists, nil
 }
 
-// checkTargetOnMount refuses a target that exists already on another mount than the one named: a disk is
-// chosen once, when the asset is created.
-func checkTargetOnMount(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref, name string) error {
+// checkExistingTarget refuses a target that exists already on another mount than the one named, or with
+// other class rules than the ones given: both are chosen once, when the asset is created.
+func checkExistingTarget(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref, mountName string, classes types.ClassRules) error {
 	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return err
@@ -320,14 +333,23 @@ func checkTargetOnMount(ctx context.Context, opctx *opcontext.OperationContext, 
 	if err != nil {
 		return err
 	}
-	if mount.Name == name {
-		return nil
+	isOnAnotherMount := mountName != "" && mount.Name != mountName
+	if isOnAnotherMount {
+		return types.NewVitError(
+			types.ErrInvalidInut,
+			[]string{"the product target " + ref.AssetPath + " exists already, on the mount " + mount.Name + ", not " + mountName},
+			[]any{"target", ref.AssetPath, "mount", mount.Name},
+		)
 	}
-	return types.NewVitError(
-		types.ErrInvalidInut,
-		[]string{"the product target " + ref.AssetPath + " exists already, on the mount " + mount.Name + ", not " + name},
-		[]any{"target", ref.AssetPath, "mount", mount.Name},
-	)
+	hasOtherClasses := len(classes) > 0 && !slices.Equal(asset.Data.Classes, classes)
+	if hasOtherClasses {
+		return types.NewVitError(
+			types.ErrInvalidInut,
+			[]string{"the product target " + ref.AssetPath + " exists already, with other class rules"},
+			[]any{"target", ref.AssetPath, "classes", asset.Data.Classes},
+		)
+	}
+	return nil
 }
 
 func newErrProductTargetNotFound(ref *types.Ref, cause error) error {

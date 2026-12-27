@@ -127,3 +127,37 @@ func TestAnAssetIsRefusedRulesWithAnUndeclaredClassOrABadPattern(t *testing.T) {
 		}
 	}
 }
+
+// A product created with class rules takes the classes of its own repo; rules without --create, or other
+// rules than the ones of a target that exists already, are refused.
+func TestAProductTakesTheClassesOfItsRepo(t *testing.T) {
+	env := newLocksEnv(t)
+	other := filepath.Join(filepath.Dir(env.repoPath), "other")
+	env.must(env.client.InitRepo(ctx(), other))
+	must(env.client.ClassAdd(ctx(), other, "render", types.PolicyMove))
+	env.add("seq10/lgt")
+	lgt := env.branch("seq10/lgt")
+	rules := types.ClassRules{{Pattern: "**/*.exr", Class: "render"}}
+	withRules := types.ProductAddRequest{Create: true, Classes: rules}
+	target := filepath.Join(other, "seq10", "render") + "@branch=base"
+
+	if _, err := env.client.ProductAdd(ctx(), lgt, env.branch("seq10/render"), "render", withRules); !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("a product in a repo that does not declare the class: %v, want %s", err, types.ErrInvalidInut)
+	}
+	if _, err := env.client.ProductAdd(ctx(), lgt, target, "render", types.ProductAddRequest{Classes: rules}); !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("rules without --create: %v, want %s", err, types.ErrInvalidInut)
+	}
+
+	must(env.client.ProductAdd(ctx(), lgt, target, "render", withRules))
+	if product := must(env.client.Ls(ctx(), filepath.Join(other, "seq10", "render"), types.LsRequest{})); !slices.Equal(product.Classes, rules) {
+		t.Errorf("the product's rules: %+v, want %+v", product.Classes, rules)
+	}
+
+	env.add("seq10/cmp")
+	cmp := env.branch("seq10/cmp")
+	otherRules := types.ProductAddRequest{Create: true, Classes: types.ClassRules{{Pattern: "img", Class: "render"}}}
+	if _, err := env.client.ProductAdd(ctx(), cmp, target, "render", otherRules); !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("other rules for a target that exists: %v, want %s", err, types.ErrInvalidInut)
+	}
+	must(env.client.ProductAdd(ctx(), cmp, target, "render", withRules))
+}
