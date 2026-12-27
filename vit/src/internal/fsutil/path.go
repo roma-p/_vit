@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"errors"
 	"path"
 	"path/filepath"
 	"strings"
@@ -88,4 +89,64 @@ func IsWithinOS(dir, p string) bool {
 	}
 	isOutside := rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
 	return !isOutside
+}
+
+// MatchGlob tells whether the glob pattern matches the internal path p, or one of the folders holding it:
+// a pattern naming a folder matches everything under it. In a segment, * is any run of characters but /
+// and ? one character; a segment ** is any number of segments, none included. Both are relative.
+func MatchGlob(pattern, p string) bool {
+	patternSegments := globSegments(pattern)
+	pathSegments := SplitInternal(p)
+	for depth := 1; depth <= len(pathSegments); depth++ {
+		if matchSegments(patternSegments, pathSegments[:depth]) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckGlob refuses a pattern MatchGlob cannot take: empty, absolute, holding . or .. or an empty
+// segment, or a segment of bad syntax.
+func CheckGlob(pattern string) error {
+	if pattern == "" {
+		return errors.New("an empty pattern")
+	}
+	if strings.HasPrefix(pattern, "/") {
+		return errors.New("an absolute pattern: " + pattern)
+	}
+	for _, segment := range globSegments(pattern) {
+		isNotASegment := segment == "" || segment == "." || segment == ".."
+		if isNotASegment {
+			return errors.New("a pattern holds an empty, . or .. segment: " + pattern)
+		}
+		if _, err := path.Match(segment, ""); err != nil {
+			return errors.New("a pattern of bad syntax: " + pattern)
+		}
+	}
+	return nil
+}
+
+func globSegments(pattern string) []string {
+	return strings.Split(strings.TrimSuffix(pattern, "/"), "/")
+}
+
+func matchSegments(pattern, segments []string) bool {
+	for len(pattern) > 0 {
+		if pattern[0] == "**" {
+			for skipped := 0; skipped <= len(segments); skipped++ {
+				if matchSegments(pattern[1:], segments[skipped:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(segments) == 0 {
+			return false
+		}
+		if isMatch, _ := path.Match(pattern[0], segments[0]); !isMatch {
+			return false
+		}
+		pattern, segments = pattern[1:], segments[1:]
+	}
+	return len(segments) == 0
 }

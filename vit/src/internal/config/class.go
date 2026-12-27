@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	"vit/internal/fsutil"
 	"vit/internal/types"
 )
 
@@ -36,6 +37,41 @@ func SetClass(c *RepoConfig, name string, policy types.VersioningPolicy) error {
 	}
 	c.Classes[name] = policy
 	return nil
+}
+
+// CheckClassRules refuses rules with a pattern that is no valid glob or a class name that is not one.
+// Whether the repo declares the classes is the caller's to check.
+func CheckClassRules(rules types.ClassRules) error {
+	for _, r := range rules {
+		if err := fsutil.CheckGlob(r.Pattern); err != nil {
+			return newErrClass("a class rule has "+err.Error(), r.Class)
+		}
+		if !namePattern.MatchString(r.Class) {
+			return newErrClass("a class name is made of a-z, 0-9, _ and -: "+r.Class, r.Class)
+		}
+	}
+	return nil
+}
+
+// ClassOf returns the class of the file at path, relative to its asset's root: the one of the last rule
+// matching it, default when none does.
+func ClassOf(rules types.ClassRules, path string) string {
+	for i := len(rules) - 1; i >= 0; i-- {
+		if fsutil.MatchGlob(rules[i].Pattern, path) {
+			return rules[i].Class
+		}
+	}
+	return types.DefaultClass
+}
+
+// PolicyOf returns the versioning policy of the file at path: the one of its class (ClassOf), the one of
+// default for a class the repo does not declare.
+func (c *RepoConfig) PolicyOf(rules types.ClassRules, path string) types.VersioningPolicy {
+	class := ClassOf(rules, path)
+	if policy, isDeclared := c.Classes[class]; isDeclared {
+		return policy
+	}
+	return c.ClassList()[0].Policy
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

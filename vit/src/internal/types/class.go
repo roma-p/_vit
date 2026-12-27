@@ -19,3 +19,14 @@ type AssetClass struct {
 	Name   string           `json:"name"`
 	Policy VersioningPolicy `json:"policy"`
 }
+
+// ClassRule puts the files of an asset its Pattern matches in a class: a glob relative to the asset's root
+// (* and ? in a segment, ** for any number of segments), matching too everything under a folder it names.
+type ClassRule struct {
+	Pattern string `json:"pattern"`
+	Class   string `json:"class"`
+}
+
+// ClassRules are an asset's rules, in order: the last one matching a file gives its class, default when
+// none does.
+type ClassRules []ClassRule
