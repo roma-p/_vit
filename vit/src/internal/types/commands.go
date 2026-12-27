@@ -17,4 +17,5 @@ const (
 	CommandMetaSet    VitCommand = "meta-set"
 	CommandMetaRm     VitCommand = "meta-rm"
 	CommandMountAdd   VitCommand = "mount-add"
+	CommandClassAdd   VitCommand = "class-add"
 )

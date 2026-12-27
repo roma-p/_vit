@@ -21,6 +21,8 @@ type RepoConfig struct {
 	Repos    map[string]string `json:"repos"` // repoUID → local path
 
 	Mounts map[string]MountEntry `json:"mounts,omitempty"` // mount UID → the mount on this site
+
+	Classes map[string]types.VersioningPolicy `json:"classes,omitempty"` // class name → its versioning policy
 }
 
 func LoadRepoConfig(repoPath string) (*RepoConfig, error) {

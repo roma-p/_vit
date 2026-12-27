@@ -89,6 +89,14 @@ the scene would not read what was snapshotted with it.
   branch's blob file itself. Sources and products are symbolic links between presented folders.
 - Never edit `.vit` by hand: everything there is written by vit.
 
+## Classes: what a snapshot does with each file
+
+- A repo declares **classes** of files, each with a **versioning policy**: `copy` (a snapshot copies the
+  files changed into the commit, the branch keeps them), `move` (a snapshot moves them into the commit,
+  the branch is emptied of them: renders) or `ignore` (they stay on the branch, never in a commit:
+  caches). `vit class add <name> <copy|move|ignore>` declares a class or gives one a policy; `vit class
+  ls` lists them. Every repo has the class `default`, `copy` unless given another policy.
+
 ## Mount points: a repo on several disks
 
 A studio puts scenes on a fast disk and caches on a big slow one; a repo can span both.

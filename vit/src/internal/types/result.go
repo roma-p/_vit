@@ -452,6 +452,20 @@ func (r *SourcePushResult) ToStringSlice() []string {
 	return ret
 }
 
+// Class Result ---------------------------------------------------------------
+
+type ClassResult struct {
+	Classes []AssetClass `json:"classes"`
+}
+
+func (r *ClassResult) ToStringSlice() []string {
+	lines := make([]string, 0, len(r.Classes))
+	for _, c := range r.Classes {
+		lines = append(lines, fmt.Sprintf("%-16s %s", c.Name, c.Policy))
+	}
+	return lines
+}
+
 // Mount Result ---------------------------------------------------------------
 
 type MountResult struct {

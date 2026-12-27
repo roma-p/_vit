@@ -103,6 +103,26 @@ var cmdDefinition = clicore.CmdTree{
 				},
 			},
 		},
+		"class": {
+			Name:        "Class",
+			Description: "Manage the classes of files of a repo and their versioning policies (copy, move, ignore)",
+			SubCommands: map[string]*clicore.CmdTree{
+				"add": {
+					Name:        "Add class",
+					Description: "Declare a class of files with its versioning policy, or give a class that policy",
+					Run:         runClassAdd,
+					ArgParser:   buildClassAddArgParser(),
+					ResultType:  types.ClassResult{},
+				},
+				"ls": {
+					Name:        "List classes",
+					Description: "List the classes of the repo with their versioning policies, default first",
+					Run:         runClassLs,
+					ArgParser:   buildClassLsArgParser(),
+					ResultType:  types.ClassResult{},
+				},
+			},
+		},
 		"mount": {
 			Name:        "Mount",
 			Description: "Manage the mount points of a repo: disks besides the repo root holding blobs and workspaces",

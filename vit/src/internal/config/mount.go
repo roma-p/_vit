@@ -104,13 +104,14 @@ func mountMarkerPath(mountPath string) string {
 	return fsutil.PathOS(mountPath, fsutil.MountMarkerDir, "mount.json")
 }
 
-var mountNamePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+// namePattern is what the name of a mount or a class is made of.
+var namePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 func checkMountName(c *RepoConfig, name string) error {
 	if name == types.MasterMount {
 		return newErrMountName(types.MasterMount+" is the repo root's mount: name the mount otherwise", name)
 	}
-	if !mountNamePattern.MatchString(name) {
+	if !namePattern.MatchString(name) {
 		return newErrMountName("a mount name is made of a-z, 0-9, _ and -: "+name, name)
 	}
 	for _, other := range c.Mounts {
