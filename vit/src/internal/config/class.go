@@ -91,7 +91,19 @@ func (c *RepoConfig) IsMoved(rules types.ClassRules, path string) bool {
 // IsWhollyIgnored tells whether every file under the folder dir has the policy ignore: dir is, and no
 // later rule may give a file under it another class with another policy. Such a folder need not be walked.
 func (c *RepoConfig) IsWhollyIgnored(rules types.ClassRules, dir string) bool {
-	if !c.IsIgnored(rules, dir) {
+	return c.isWhollyOf(rules, dir, types.PolicyIgnore)
+}
+
+// IsWhollyMoved tells whether every file under the folder dir has the policy move: such a folder leaves the
+// branch for the snapshot whole.
+func (c *RepoConfig) IsWhollyMoved(rules types.ClassRules, dir string) bool {
+	return c.isWhollyOf(rules, dir, types.PolicyMove)
+}
+
+// isWhollyOf tells whether every file under the folder dir has policy: dir has, and no later rule may give
+// a file under it a class with another policy.
+func (c *RepoConfig) isWhollyOf(rules types.ClassRules, dir string, policy types.VersioningPolicy) bool {
+	if c.PolicyOf(rules, dir) != policy {
 		return false
 	}
 	lastMatching := -1
@@ -101,7 +113,7 @@ func (c *RepoConfig) IsWhollyIgnored(rules types.ClassRules, dir string) bool {
 		}
 	}
 	for _, r := range rules[lastMatching+1:] {
-		mayReclassify := fsutil.MayMatchUnder(r.Pattern, dir) && c.policyOfClass(r.Class) != types.PolicyIgnore
+		mayReclassify := fsutil.MayMatchUnder(r.Pattern, dir) && c.policyOfClass(r.Class) != policy
 		if mayReclassify {
 			return false
 		}

@@ -5,18 +5,16 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vit/internal/fsutil"
 	"vit/internal/types"
 )
 
-// A file a class moves is hard linked into the commit, not copied, and made read-only: the branch's file is
-// the commit's, so the branch is clean after the snapshot.
-func TestAMovedFileIsLinkedIntoTheCommit(t *testing.T) {
+// A snapshot takes the files a class moves out of the branch into its presentation, a folder whole when all
+// its files are moved: no copy, the same file as the commit's, read-only; the branch is clean.
+func TestASnapshotTakesTheMovedFilesOutOfTheBranch(t *testing.T) {
 	env := newLocksEnv(t)
 	ws := env.addWithClasses(t, map[string]types.VersioningPolicy{"image": types.PolicyMove},
 		types.ClassRules{{Pattern: "img", Class: "image"}})
-	render := filepath.Join(ws, "img", "beauty.0001.exr")
-	writeFile(t, render, "v1")
+	writeFile(t, filepath.Join(ws, "img", "beauty.0001.exr"), "v1")
 	fx := env.branch("seq10/fx")
 
 	status := must(env.client.Status(ctx(), fx))
@@ -24,59 +22,81 @@ func TestAMovedFileIsLinkedIntoTheCommit(t *testing.T) {
 		t.Fatalf("a new render: %+v, want it added", status.Files)
 	}
 	snapshot := must(env.client.Snapshot(ctx(), fx, types.SnapshotRequest{Message: "render"})).String
-	if !fsutil.IsSameFile(render, filepath.Join(snapshot, "img", "beauty.0001.exr")) {
-		t.Error("the snapshot's render is not the branch's file")
+	if _, err := os.Stat(filepath.Join(ws, "img")); !os.IsNotExist(err) {
+		t.Errorf("the renders' folder is still on the branch: %v", err)
 	}
-	if info, err := os.Stat(render); err != nil || info.Mode().Perm()&0o222 != 0 {
-		t.Errorf("the render committed is still writable: %v (%v)", info.Mode(), err)
+	info, err := os.Stat(filepath.Join(snapshot, "img", "beauty.0001.exr"))
+	if err != nil || info.Mode().Perm()&0o222 != 0 {
+		t.Errorf("the snapshot's render: %v (%v), want it read-only", info, err)
 	}
 	if status := must(env.client.Status(ctx(), fx)); status.HasChange() {
 		t.Errorf("the branch is changed after the snapshot: %+v", status)
 	}
 }
 
-// A commit inherits no moved file: one the branch no longer has is no change, and the next commit is
-// without it; one the branch still has is kept; a new render is a change.
+// A commit holds the moved files of its branch only: the next commit without new renders has none, the
+// earlier ones keep theirs, and a new render is a change.
 func TestACommitHoldsTheMovedFilesOfItsBranchOnly(t *testing.T) {
 	env := newLocksEnv(t)
 	ws := env.addWithClasses(t, map[string]types.VersioningPolicy{"image": types.PolicyMove},
 		types.ClassRules{{Pattern: "img", Class: "image"}})
 	fx := env.branch("seq10/fx")
 	writeFile(t, filepath.Join(ws, "img", "beauty.0001.exr"), "v1")
-	writeFile(t, filepath.Join(ws, "img", "beauty.0002.exr"), "v1")
 	first := must(env.client.Snapshot(ctx(), fx, types.SnapshotRequest{Message: "renders"})).String
 
-	if err := os.Remove(filepath.Join(ws, "img", "beauty.0002.exr")); err != nil {
-		t.Fatal(err)
-	}
-	if status := must(env.client.Status(ctx(), fx)); status.HasChange() {
-		t.Fatalf("a render gone from the branch is a change: %+v", status)
-	}
 	writeFile(t, filepath.Join(ws, "scene.ma"), "edited")
 	second := must(env.client.Snapshot(ctx(), fx, types.SnapshotRequest{Message: "scene"})).String
-	if _, err := os.Stat(filepath.Join(second, "img", "beauty.0002.exr")); !os.IsNotExist(err) {
-		t.Errorf("the next commit inherits a render the branch no longer has: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(second, "img", "beauty.0001.exr")); err != nil {
-		t.Errorf("the next commit lacks the render the branch still has: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(first, "img", "beauty.0002.exr")); err != nil {
-		t.Errorf("the first commit lost its render: %v", err)
+	if _, err := os.Stat(filepath.Join(second, "img")); !os.IsNotExist(err) {
+		t.Errorf("the next commit inherits the renders: %v", err)
 	}
 
-	if err := os.Remove(filepath.Join(ws, "img", "beauty.0001.exr")); err != nil {
-		t.Fatal(err)
-	}
 	writeFile(t, filepath.Join(ws, "img", "beauty.0001.exr"), "v2")
-	status := must(env.client.Status(ctx(), fx))
-	if len(status.Files) != 1 || status.Files[0].Path != "img/beauty.0001.exr" {
-		t.Fatalf("a new render over an old one: %+v, want it a change", status.Files)
+	if status := must(env.client.Status(ctx(), fx)); !status.HasChange() {
+		t.Fatal("a new render is no change")
 	}
 	third := must(env.client.Snapshot(ctx(), fx, types.SnapshotRequest{Message: "re-render"})).String
-	if got, err := os.ReadFile(filepath.Join(third, "img", "beauty.0001.exr")); err != nil || string(got) != "v2" {
-		t.Errorf("the re-render's commit holds %q (%v), want v2", got, err)
+	for snapshot, want := range map[string]string{first: "v1", third: "v2"} {
+		if got, err := os.ReadFile(filepath.Join(snapshot, "img", "beauty.0001.exr")); err != nil || string(got) != want {
+			t.Errorf("%s holds %q (%v), want %s", snapshot, got, err, want)
+		}
 	}
-	if got, err := os.ReadFile(filepath.Join(second, "img", "beauty.0001.exr")); err != nil || string(got) != "v1" {
-		t.Errorf("the earlier commit's render became %q (%v), want v1", got, err)
+}
+
+// In a folder holding moved files and others, the moved files leave the branch one by one and the others
+// stay; the snapshot has both.
+func TestAMixedFolderLosesItsMovedFilesOnly(t *testing.T) {
+	env := newLocksEnv(t)
+	ws := env.addWithClasses(t, map[string]types.VersioningPolicy{"image": types.PolicyMove},
+		types.ClassRules{{Pattern: "img", Class: "image"}, {Pattern: "img/notes.txt", Class: types.DefaultClass}})
+	writeFile(t, filepath.Join(ws, "img", "beauty.0001.exr"), "v1")
+	writeFile(t, filepath.Join(ws, "img", "notes.txt"), "notes")
+
+	snapshot := must(env.client.Snapshot(ctx(), env.branch("seq10/fx"), types.SnapshotRequest{Message: "render"})).String
+	if _, err := os.Stat(filepath.Join(ws, "img", "beauty.0001.exr")); !os.IsNotExist(err) {
+		t.Errorf("the render is still on the branch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "img", "notes.txt")); err != nil {
+		t.Errorf("the notes left the branch: %v", err)
+	}
+	for _, name := range []string{"beauty.0001.exr", "notes.txt"} {
+		if _, err := os.Stat(filepath.Join(snapshot, "img", name)); err != nil {
+			t.Errorf("the snapshot lacks %s: %v", name, err)
+		}
+	}
+}
+
+// The tag of a changed branch snapshots it first: its renders leave the branch too.
+func TestATagOfAChangedBranchTakesItsMovedFilesOut(t *testing.T) {
+	env := newLocksEnv(t)
+	ws := env.addWithClasses(t, map[string]types.VersioningPolicy{"image": types.PolicyMove},
+		types.ClassRules{{Pattern: "img", Class: "image"}})
+	writeFile(t, filepath.Join(ws, "img", "beauty.0001.exr"), "v1")
+
+	tag := must(env.client.Tag(ctx(), env.branch("seq10/fx"), types.TagRequest{Family: "review"})).String
+	if _, err := os.Stat(filepath.Join(ws, "img")); !os.IsNotExist(err) {
+		t.Errorf("the renders are still on the branch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tag, "img", "beauty.0001.exr")); err != nil {
+		t.Errorf("the tag lacks the render: %v", err)
 	}
 }

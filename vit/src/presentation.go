@@ -88,8 +88,39 @@ func commitPresentation(
 			Date:         opctx.TimeStamp,
 			Content:      c.contentNode,
 			Dependencies: graph,
+			MovedOut:     movedOutOf(opctx, c),
 		},
 	}
+}
+
+// movedOutOf lists what the presentation of the commit c takes from its branch's workspace: its files a
+// class moves, a folder whole when all its files are moved.
+func movedOutOf(opctx *opcontext.OperationContext, c *operationCommit) *workspace.MovedOut {
+	cfg := classConfigOf(opctx, c.Ref.RepoUID)
+	isMoved := movedByClasses(opctx, c.Ref.RepoUID, c.classes)
+	if isMoved == nil || c.workspaceDirStat == nil {
+		return nil
+	}
+	moved := &workspace.MovedOut{Workspace: c.workspaceDirStat.RootAbsPath}
+	var walk func(node *types.ContentNode, path string)
+	walk = func(node *types.ContentNode, path string) {
+		for _, f := range node.Files {
+			filePath := fsutil.PathInternal(path, f.Name)
+			if isMoved(filePath) {
+				moved.Files = append(moved.Files, filePath)
+			}
+		}
+		for _, child := range node.Children {
+			childPath := fsutil.PathInternal(path, child.Name)
+			if cfg.IsWhollyMoved(c.classes, childPath) {
+				moved.Dirs = append(moved.Dirs, childPath)
+				continue
+			}
+			walk(child, childPath)
+		}
+	}
+	walk(c.contentNode, "")
+	return moved
 }
 
 // tagPresentation readies the presentation of a new tag version, with its dependency graph.

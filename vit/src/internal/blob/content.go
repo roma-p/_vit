@@ -323,6 +323,13 @@ func applyPlanRecc(n *types.ContentNode, plan *applyPlan, nodePath string, basel
 		}
 		applyPlanRecc(child, plan, fsutil.PathInternal(nodePath, childName), baseline)
 	}
+	n.Children = slices.DeleteFunc(n.Children, isEmptyContent)
+}
+
+// isEmptyContent tells whether a folder of a content holds no file, at any depth: a content tracks files,
+// so a folder whose last file is removed leaves it.
+func isEmptyContent(n *types.ContentNode) bool {
+	return len(n.Files) == 0 && len(n.Children) == 0
 }
 
 func newErrContentNode(nestedErr error, msg, nodePath string) error {

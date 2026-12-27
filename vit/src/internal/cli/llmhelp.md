@@ -109,10 +109,10 @@ the scene would not read what was snapshotted with it.
   leaves it out; the branch keeps it. A branch made from a branch is its last snapshot plus the source branch's
   ignored files, copied as they are; one made from a snapshot or a tag has none. `vit add` puts the
   source's ignored files on the new asset's branches, not in its first commit.
-- A file whose class is `move` is hard linked into the commit by a snapshot, not copied, and becomes
-  read-only: delete it to write a new one. A commit holds the moved files its branch has, inheriting
-  none from the last commit: a moved file gone from the branch is no change, and is not in the next
-  commit.
+- A file whose class is `move` leaves the branch at the snapshot for the snapshot's folder, with no copy
+  (a folder whose files are all moved leaves whole); a file written in the branch since is left there.
+  A commit holds the moved files its branch has, inheriting none from the last commit: the next snapshot
+  without new renders has none, and the earlier ones keep theirs.
 
 ## Mount points: a repo on several disks
 

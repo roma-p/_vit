@@ -2,8 +2,12 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
+	"sync"
 	"time"
 
 	"vit/internal/blob"
@@ -73,14 +77,15 @@ func PresentCommitFiles(ctx context.Context, opctx *opcontext.OperationContext, 
 	ret := fsutil.PathOS(
 		r.Mount.Path,
 		genWorkspacePathForCommit(ref.AssetPath, types.FormatTimestampLocal(r.Date), r.BranchName, r.User, ref.CommitID))
-	if err := presentFromContentNode(
-		ctx,
-		r.Content,
-		blob.Root(r.Mount),
-		ret,
-		true,
-		p,
-	); err != nil {
+	taken := takeMovedOut(ctx, r.Content, blob.Root(r.Mount), ret, r.MovedOut)
+	var files []presentedFile
+	if err := presentContentDirs(ctx, r.Content, blob.Root(r.Mount), ret, "", taken, true, p, &files); err != nil {
+		return "", newErrWorkspaceInternal(
+			err,
+			fmt.Sprintf("failed to present commit to workspace: %s", ref.AssetPath),
+		)
+	}
+	if err := presentFiles(ctx, files, true, p); err != nil {
 		return "", newErrWorkspaceInternal(
 			err,
 			fmt.Sprintf("failed to present commit to workspace: %s", ref.AssetPath),
@@ -112,6 +117,15 @@ type PresentCommitRequest struct {
 	Date         time.Time
 	Content      *types.ContentNode
 	Dependencies *types.DepGraph
+	MovedOut     *MovedOut // what to take from the branch's workspace instead of linking it, nil for none
+}
+
+// MovedOut is what a commit's presentation takes from its branch's workspace instead of linking it from the
+// blob: the files a class moves, the very files of the commit, a folder whole when all its files are.
+type MovedOut struct {
+	Workspace string   // the branch's workspace
+	Dirs      []string // content paths of the folders to take whole
+	Files     []string // content paths of the files to take one by one
 }
 
 func WritePointer(ctx context.Context, pool *fsutil.JSONHandlerPool, ref *types.Ref, mount types.Mount, wsPath string) error {
@@ -170,7 +184,7 @@ func presentFromContentNode(
 	p Presenter,
 ) error {
 	var files []presentedFile
-	if err := presentContentDirs(ctx, node, blobRoot, wsPath, readOnly, p, &files); err != nil {
+	if err := presentContentDirs(ctx, node, blobRoot, wsPath, "", nil, readOnly, p, &files); err != nil {
 		return err
 	}
 	return presentFiles(ctx, files, readOnly, p)
@@ -193,10 +207,13 @@ type presentedFile struct {
 	blob, workspace string
 }
 
+// presentContentDirs makes the folders of node at wsPath and lists its files to present, but what taken
+// holds (content paths, nodePath being node's): those are in place already.
 func presentContentDirs(
 	ctx context.Context,
 	node *types.ContentNode,
-	blobRoot, wsPath string,
+	blobRoot, wsPath, nodePath string,
+	taken map[string]bool,
 	readOnly bool,
 	p Presenter,
 	files *[]presentedFile,
@@ -205,13 +222,20 @@ func presentContentDirs(
 		return err
 	}
 	for _, f := range node.Files {
+		if taken[fsutil.PathInternal(nodePath, f.Name)] {
+			continue
+		}
 		*files = append(*files, presentedFile{
 			blob:      fsutil.PathOS(blobRoot, f.BlobTarget),
 			workspace: fsutil.PathOS(wsPath, f.Name),
 		})
 	}
 	for _, c := range node.Children {
-		if err := presentContentDirs(ctx, c, blobRoot, fsutil.PathOS(wsPath, c.Name), readOnly, p, files); err != nil {
+		childPath := fsutil.PathInternal(nodePath, c.Name)
+		if taken[childPath] {
+			continue
+		}
+		if err := presentContentDirs(ctx, c, blobRoot, fsutil.PathOS(wsPath, c.Name), childPath, taken, readOnly, p, files); err != nil {
 			return err
 		}
 	}
@@ -259,4 +283,96 @@ func newErrWorkspaceInternal(nested error, msg string) error {
 		[]string{msg},
 		nil,
 	)
+}
+
+// takeMovedOut moves into the presentation at wsPath what moved names in the branch's workspace, a folder
+// whole when every file of it there is the commit's own and it holds no other, else its files one by one
+// when they are the commit's own: a file written since the commit stays on the branch. It returns the
+// content paths taken; what could not be is presented from the blob.
+func takeMovedOut(ctx context.Context, content *types.ContentNode, blobRoot, wsPath string, moved *MovedOut) map[string]bool {
+	taken := map[string]bool{}
+	if moved == nil {
+		return taken
+	}
+	files := slices.Clone(moved.Files)
+	for _, dir := range moved.Dirs {
+		node := contentNodeAt(content, dir)
+		if node == nil {
+			continue
+		}
+		branchDir := fsutil.PathOS(moved.Workspace, dir)
+		isCommitted := isWholeCommitted(ctx, node, blobRoot, branchDir)
+		if isCommitted && takeOne(branchDir, fsutil.PathOS(wsPath, dir)) {
+			taken[dir] = true
+			continue
+		}
+		walkContentPaths(node, dir, func(path string) { files = append(files, path) })
+	}
+	blobPaths := blob.ContentBlobPaths(content, blobRoot)
+	var mu sync.Mutex
+	_ = fsutil.ForEach(ctx, fsutil.IOWorkers, files, func(path string) error {
+		branchFile := fsutil.PathOS(moved.Workspace, path)
+		isCommitted := fsutil.IsSameFile(branchFile, blobPaths[path])
+		if isCommitted && takeOne(branchFile, fsutil.PathOS(wsPath, path)) {
+			mu.Lock()
+			taken[path] = true
+			mu.Unlock()
+		}
+		return nil
+	})
+	return taken
+}
+
+// takeOne moves the file or folder from into to, making the folder holding to; it tells whether it moved.
+func takeOne(from, to string) bool {
+	if err := os.MkdirAll(fsutil.DirOS(to), 0o755); err != nil {
+		return false
+	}
+	return os.Rename(from, to) == nil
+}
+
+// isWholeCommitted tells whether the folder branchDir holds exactly the files of node, each the commit's own.
+func isWholeCommitted(ctx context.Context, node *types.ContentNode, blobRoot, branchDir string) bool {
+	blobPaths := blob.ContentBlobPaths(node, blobRoot)
+	onTheBranch, err := fsutil.NewDirStatFromDir(ctx, branchDir, nil)
+	if err != nil || len(onTheBranch.Data) != len(blobPaths) {
+		return false
+	}
+	paths := slices.Collect(maps.Keys(blobPaths))
+	err = fsutil.ForEach(ctx, fsutil.IOWorkers, paths, func(path string) error {
+		if !fsutil.IsSameFile(fsutil.PathOS(branchDir, path), blobPaths[path]) {
+			return errNotCommitted
+		}
+		return nil
+	})
+	return err == nil
+}
+
+var errNotCommitted = errors.New("a file of the folder is not the commit's")
+
+func contentNodeAt(root *types.ContentNode, path string) *types.ContentNode {
+	node := root
+	for _, name := range fsutil.SplitInternal(path) {
+		var next *types.ContentNode
+		for _, c := range node.Children {
+			if c.Name == name {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		node = next
+	}
+	return node
+}
+
+func walkContentPaths(node *types.ContentNode, prefix string, fn func(string)) {
+	for _, f := range node.Files {
+		fn(fsutil.PathInternal(prefix, f.Name))
+	}
+	for _, c := range node.Children {
+		walkContentPaths(c, fsutil.PathInternal(prefix, c.Name), fn)
+	}
 }
