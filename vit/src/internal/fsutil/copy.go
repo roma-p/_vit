@@ -140,6 +140,14 @@ func copyOneRequest(ctx context.Context, req types.CopyFilesRequest, progress *C
 			dirs[DirOS(f.dst)] = true
 		}
 	}
+	for _, src := range req.Link {
+		srcRoot := PathOS(src.RootAbsPath)
+		for rel, stat := range src.Data {
+			f := copiedFile{src: PathOS(srcRoot, rel), dst: PathOS(tmpDir, rel), size: stat.Size, isLinked: true}
+			files = append(files, f)
+			dirs[DirOS(f.dst)] = true
+		}
+	}
 	for dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			cleanup()
@@ -147,6 +155,9 @@ func copyOneRequest(ctx context.Context, req types.CopyFilesRequest, progress *C
 		}
 	}
 	if err := ForEach(ctx, IOWorkers, files, func(f copiedFile) error {
+		if f.isLinked {
+			return linkReadOnly(f.src, f.dst, progress)
+		}
 		if err := copyFileDirect(ctx, f.src, f.dst, req.Writable, progress); err != nil {
 			return err
 		}
@@ -180,6 +191,19 @@ func copyOneRequest(ctx context.Context, req types.CopyFilesRequest, progress *C
 type copiedFile struct {
 	src, dst string
 	size     int64
+	isLinked bool
+}
+
+// linkReadOnly hard links src at dst and makes the file read-only, under both names.
+func linkReadOnly(src, dst string, progress *CopyProgress) error {
+	if err := os.Link(src, dst); err != nil {
+		return err
+	}
+	if err := MakeFileReadOnly(dst); err != nil {
+		return err
+	}
+	progress.report(types.ProgressItem{Name: BaseOS(src)})
+	return nil
 }
 
 func copyFileDirect(ctx context.Context, src, dst string, writable bool, progress *CopyProgress) error {

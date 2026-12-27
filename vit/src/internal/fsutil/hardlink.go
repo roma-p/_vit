@@ -11,6 +11,19 @@ import (
 
 // /!\ WARNING: vibe coded! probably to rewrite at some point (especially the windows part)
 
+// IsSameFile tells whether the paths a and b name the same file (one inode); false when one cannot be read.
+func IsSameFile(a, b string) bool {
+	aInfo, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Lstat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(aInfo, bInfo)
+}
+
 // CheckHardlinkIn reports whether hard links work in dir: the presentation of workspaces needs them on
 // every disk a repo stores blobs on.
 func CheckHardlinkIn(dir string) error {

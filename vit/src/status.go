@@ -62,6 +62,7 @@ type resolveChangeRecordResult struct {
 	PrevCommitContentNode *types.ContentNode
 	WorkspaceDirStat      *types.DirStat
 	Base                  *types.AssetCommit
+	DroppedMoved          []string // files of the last commit a class moves that the branch no longer has: out of the next commit
 }
 
 func resolveChangeRecord(
@@ -119,6 +120,10 @@ func resolveChangeRecord(
 		return nil, err
 	}
 	lastCommitStat := blob.ContentNodeToDirStat(contentRoot, "") // TODO: do we need root path?
+	droppedMoved, err := setMovedApart(request.Opctx, jsonAsset.Data, contentRoot, lastCommitStat, workspaceDirStat)
+	if err != nil {
+		return nil, err
+	}
 
 	changes := workspaceDirStat.Diff(lastCommitStat, baseline)
 	changes.Dependencies = dependencyChanges(parentCommit.Dependencies, commitBranch.Dependencies)
@@ -128,6 +133,7 @@ func resolveChangeRecord(
 		PrevCommitContentNode: contentRoot,
 		WorkspaceDirStat:      workspaceDirStat,
 		Base:                  commitBranch,
+		DroppedMoved:          droppedMoved,
 	}, nil
 }
 
@@ -215,6 +221,59 @@ func sameDependency(a, b *types.AssetDependency) bool {
 	}
 	isSource := a.Type == types.AssetDependencySource
 	return !isSource || a.Commit == b.Commit
+}
+
+// setMovedApart sets apart the files a class moves: a commit holds the ones its branch has, inheriting
+// none, so they leave the last commit's stat (a moved file gone from the branch is no change) and a file
+// of the branch that is the very file of the last commit (linked there by the snapshot) leaves the
+// workspace's (no change either). It returns the last commit's moved files the branch no longer has.
+func setMovedApart(
+	opctx *opcontext.OperationContext,
+	asset *types.Asset,
+	lastContent *types.ContentNode,
+	lastCommit, workspaceStat *types.DirStat,
+) ([]string, error) {
+	isMoved := movedByClasses(opctx, asset.RepoUID, asset.Classes)
+	if isMoved == nil {
+		return nil, nil
+	}
+	mount, err := opctx.MountOf(asset)
+	if err != nil {
+		return nil, err
+	}
+	blobPaths := blob.ContentBlobPaths(lastContent, blob.Root(mount))
+	var dropped []string
+	for path := range lastCommit.Data {
+		if !isMoved(path) {
+			continue
+		}
+		delete(lastCommit.Data, path)
+		_, isOnTheBranch := workspaceStat.Data[path]
+		if !isOnTheBranch {
+			dropped = append(dropped, path)
+			continue
+		}
+		isCommittedAlready := fsutil.IsSameFile(fsutil.PathOS(workspaceStat.RootAbsPath, path), blobPaths[path])
+		if isCommittedAlready {
+			delete(workspaceStat.Data, path)
+		}
+	}
+	slices.Sort(dropped)
+	return dropped, nil
+}
+
+// movedByClasses tells which files of an asset of the repo repoUID with rules a class moves; nil when none
+// can be.
+func movedByClasses(opctx *opcontext.OperationContext, repoUID string, rules types.ClassRules) func(string) bool {
+	cfg := classConfigOf(opctx, repoUID)
+	if cfg == nil {
+		return nil
+	}
+	isAllDefaultCopy := len(rules) == 0 && len(cfg.Classes) == 0
+	if isAllDefaultCopy {
+		return nil
+	}
+	return func(path string) bool { return cfg.IsMoved(rules, path) }
 }
 
 // ignoredFilesOf walks a branch's workspace for the files its class rules ignore, its dependencies left

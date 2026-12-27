@@ -14,6 +14,15 @@ func PlanCommitBranch(
 	r PlanCommitBranchRequest,
 ) (*types.BlobUpdatePlan, error) {
 	topCopy := filterFilesToCopyToBlob(r.WorkspaceDirStat, r.ChangeRecord)
+	linked := types.NewDirStat(topCopy.RootAbsPath)
+	if r.IsMoved != nil {
+		for path, stat := range topCopy.Data {
+			if r.IsMoved(path) {
+				linked.Data[path] = stat
+				delete(topCopy.Data, path)
+			}
+		}
+	}
 	commitPath := commitBlobPath(r.BlobRoot, r.AssetPath, r.BranchName, r.User, r.Timestamp)
 
 	if err := applyChangeRecord(
@@ -30,6 +39,7 @@ func PlanCommitBranch(
 		CopyRequests: []types.CopyFilesRequest{
 			{
 				Src:     []*types.DirStat{topCopy},
+				Link:    []*types.DirStat{linked},
 				DstRoot: commitPath,
 			},
 		},
@@ -54,6 +64,7 @@ func PlanCommitBranch(
 }
 
 type PlanCommitBranchRequest struct {
+	IsMoved          func(path string) bool // the files a class moves: hard linked into the commit, not copied; nil for none
 	RepoRef          *types.RepoRef
 	BlobRoot         string // of the asset's mount
 	AssetPath        string

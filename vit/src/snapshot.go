@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"vit/internal/blob"
@@ -83,6 +84,7 @@ type operationCommit struct {
 
 	// filled at validate
 	mount            types.Mount
+	classes          types.ClassRules
 	changeRecord     *types.ChangeRecord
 	contentNode      *types.ContentNode
 	workspaceDirStat *types.DirStat
@@ -156,8 +158,9 @@ func (o *operationCommit) Validate(
 	if err != nil {
 		return err
 	}
+	o.classes = asset.Data.Classes
 
-	o.changeRecord = r.ChangeRecord
+	o.changeRecord = withDroppedMoved(r.ChangeRecord, r.DroppedMoved)
 	o.contentNode = r.PrevCommitContentNode
 	o.workspaceDirStat = r.WorkspaceDirStat
 
@@ -204,6 +207,7 @@ func (o *operationCommit) PlanBlobUpdate(
 			User:             opctx.User,
 			Message:          o.Message,
 			Timestamp:        opctx.TimeStamp,
+			IsMoved:          movedByClasses(opctx, o.Ref.RepoUID, o.classes),
 			ContentNode:      o.contentNode,
 			WorkspaceDirStat: o.workspaceDirStat,
 			ChangeRecord:     o.changeRecord,
@@ -399,4 +403,17 @@ func isNoChangeToCommit(err error) bool {
 		return ve.Name == types.ErrNoChangeToCommit
 	}
 	return false
+}
+
+// withDroppedMoved is the change record of a commit: the branch's changes, and the moved files of the last
+// commit the branch no longer has, removed (a commit inherits no moved file).
+func withDroppedMoved(changes *types.ChangeRecord, dropped []string) *types.ChangeRecord {
+	if len(dropped) == 0 {
+		return changes
+	}
+	record := &types.ChangeRecord{Files: slices.Clone(changes.Files), Dependencies: changes.Dependencies}
+	for _, path := range dropped {
+		record.AddChange(path, types.FileChangeRemoved, 0)
+	}
+	return record
 }

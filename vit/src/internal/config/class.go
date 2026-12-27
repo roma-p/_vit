@@ -82,6 +82,12 @@ func (c *RepoConfig) IsIgnored(rules types.ClassRules, path string) bool {
 	return c.PolicyOf(rules, path) == types.PolicyIgnore
 }
 
+// IsMoved tells whether the file at path, relative to its asset's root, has the policy move: a snapshot
+// takes it from the branch, and a commit holds the files of its branch only, inheriting none.
+func (c *RepoConfig) IsMoved(rules types.ClassRules, path string) bool {
+	return c.PolicyOf(rules, path) == types.PolicyMove
+}
+
 // IsWhollyIgnored tells whether every file under the folder dir has the policy ignore: dir is, and no
 // later rule may give a file under it another class with another policy. Such a folder need not be walked.
 func (c *RepoConfig) IsWhollyIgnored(rules types.ClassRules, dir string) bool {

@@ -3,6 +3,7 @@ package blob
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,6 +150,15 @@ func ContentNodeToDirStatSlice(n *types.ContentNode, blobRoot string) []*types.D
 	return out
 }
 
+// ContentBlobPaths returns where the blob file of each file of a content node is, by tree path.
+func ContentBlobPaths(n *types.ContentNode, blobRoot string) map[string]string {
+	paths := map[string]string{}
+	walkContentFiles(n, "", func(treeRel string, f *types.ContentNodeFile) {
+		paths[treeRel] = fsutil.PathOS(blobRoot, f.BlobTarget)
+	})
+	return paths
+}
+
 func walkContentFiles(n *types.ContentNode, prefix string, fn func(string, *types.ContentNodeFile)) {
 	for _, f := range n.Files {
 		fn(fsutil.PathInternal(prefix, f.Name), f)
@@ -260,8 +270,18 @@ type contentChange struct {
 	blobTarget string
 }
 
+// hasFile tells whether the content node n holds a file named name.
+func hasFile(n *types.ContentNode, name string) bool {
+	return slices.ContainsFunc(n.Files, func(f *types.ContentNodeFile) bool { return f.Name == name })
+}
+
 func applyPlanRecc(n *types.ContentNode, plan *applyPlan, nodePath string, baseline time.Time) {
 	for _, fc := range plan.fileChanges[nodePath] {
+		isAdded := fc.typ == types.FileChangeAdded
+		isReplacing := isAdded && hasFile(n, fc.name)
+		if isReplacing {
+			fc.typ = types.FileChangeEdited
+		}
 		switch fc.typ {
 		case types.FileChangeAdded:
 			n.Files = append(n.Files, &types.ContentNodeFile{

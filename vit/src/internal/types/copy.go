@@ -10,4 +10,5 @@ type CopyFilesRequest struct {
 	DstRoot  string
 	Src      []*DirStat
 	Writable bool
+	Link     []*DirStat // files hard linked into DstRoot instead of copied, made read-only (the same file as their source)
 }
