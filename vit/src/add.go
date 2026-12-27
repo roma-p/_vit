@@ -169,9 +169,10 @@ func (o *operationAdd) PlanBlobUpdate(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) (*types.BlobUpdatePlan, error) {
-	plan, err := blob.PlanInitAsset(
+	plan, kept, err := blob.PlanInitAsset(
 		ctx,
 		blob.PlanInitAssetRequest{
+			IsIgnored: ignoredByClasses(opctx, o.RepoRef.UID, o.Classes),
 			RepoRef:   o.RepoRef,
 			BlobRoot:  blob.Root(o.mount),
 			AssetPath: o.AssetPath,
@@ -195,7 +196,7 @@ func (o *operationAdd) PlanBlobUpdate(
 	}
 
 	for _, name := range o.Branches {
-		p, err := blob.PlanBranchFromContentNode(blob.Root(o.mount), o.AssetPath, name, o.contentNode)
+		p, err := blob.PlanBranchFromContentNode(blob.Root(o.mount), o.AssetPath, name, o.contentNode, kept)
 		if err != nil {
 			return nil, err
 		}

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"vit/internal/blob"
+	"vit/internal/config"
 	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -136,8 +137,7 @@ func resolveChangeRecord(
 // products, presented as links) and the files its class rules ignore, a folder whose files are all
 // ignored not walked at all.
 func versionedOnly(opctx *opcontext.OperationContext, asset *types.Asset, dependencies types.AssetDependencies) func(string, bool) bool {
-	opctx.RepoRefFor(asset.RepoUID)
-	cfg := opctx.RefConfigs[asset.RepoUID]
+	cfg := classConfigOf(opctx, asset.RepoUID)
 	return func(rel string, isDir bool) bool {
 		if _, isDependency := dependencies[rel]; isDependency {
 			return true
@@ -215,4 +215,49 @@ func sameDependency(a, b *types.AssetDependency) bool {
 	}
 	isSource := a.Type == types.AssetDependencySource
 	return !isSource || a.Commit == b.Commit
+}
+
+// ignoredFilesOf walks a branch's workspace for the files its class rules ignore, its dependencies left
+// out: what a branch made from it keeps besides the last snapshot. None when the repo has no class.
+func ignoredFilesOf(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	asset *types.Asset,
+	dependencies types.AssetDependencies,
+	workspacePath string,
+) (*types.DirStat, error) {
+	isIgnored := ignoredByClasses(opctx, asset.RepoUID, asset.Classes)
+	if isIgnored == nil {
+		return nil, nil
+	}
+	ignored, err := fsutil.NewDirStatFromDir(ctx, workspacePath, func(rel string, isDir bool) bool {
+		if _, isDependency := dependencies[rel]; isDependency {
+			return true
+		}
+		return !isDir && !isIgnored(rel)
+	})
+	if err != nil {
+		return nil, workspace.NewErrUntrackedFile(workspacePath)
+	}
+	return ignored, nil
+}
+
+// ignoredByClasses tells which files of an asset of the repo repoUID with rules a class ignores; nil when
+// none can be (the repo has no class and the asset no rule: every file is default, copy).
+func ignoredByClasses(opctx *opcontext.OperationContext, repoUID string, rules types.ClassRules) func(string) bool {
+	cfg := classConfigOf(opctx, repoUID)
+	if cfg == nil {
+		return nil
+	}
+	isAllDefaultCopy := len(rules) == 0 && len(cfg.Classes) == 0
+	if isAllDefaultCopy {
+		return nil
+	}
+	return func(path string) bool { return cfg.IsIgnored(rules, path) }
+}
+
+// classConfigOf returns the config holding the classes of the repo repoUID, nil when it cannot be read.
+func classConfigOf(opctx *opcontext.OperationContext, repoUID string) *config.RepoConfig {
+	opctx.RepoRefFor(repoUID)
+	return opctx.RefConfigs[repoUID]
 }

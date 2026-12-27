@@ -84,10 +84,11 @@ func filterFilesToCopyToBlob(d *types.DirStat, c *types.ChangeRecord) *types.Dir
 // PlanInitAsset builds the BlobUpdatePlan for a new asset.
 // - plan the first commit (a copy of the src if any)
 // - plan the default branch wokring area
+// It returns the source's files a class ignores too, for the other branches the add creates.
 func PlanInitAsset(
 	ctx context.Context,
 	request PlanInitAssetRequest,
-) (*types.BlobUpdatePlan, error) {
+) (*types.BlobUpdatePlan, *types.DirStat, error) {
 	commitPath := commitBlobPath(
 		request.BlobRoot,
 		request.AssetPath,
@@ -99,24 +100,38 @@ func PlanInitAsset(
 
 	srcDirStat, err := sourceToDirStat(ctx, request.Src)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	ignored := types.NewDirStat(srcDirStat.RootAbsPath)
+	if request.IsIgnored != nil {
+		for path, stat := range srcDirStat.Data {
+			if request.IsIgnored(path) {
+				ignored.Data[path] = stat
+				delete(srcDirStat.Data, path)
+			}
+		}
 	}
 
-	// Copy source → commit blob (immutable), then commit → branch blob.
+	// Copy source → commit blob (immutable), then commit → branch blob; the ignored files of the source go
+	// to the branch only.
+	branchSrc := []*types.DirStat{srcDirStat.WithRoot(commitPath)}
+	if len(ignored.Data) > 0 {
+		branchSrc = append(branchSrc, ignored)
+	}
 	copyRequests := []types.CopyFilesRequest{
 		{DstRoot: commitPath, Src: []*types.DirStat{srcDirStat}},
-		{DstRoot: branchPath, Src: []*types.DirStat{srcDirStat.WithRoot(commitPath)}},
+		{DstRoot: branchPath, Src: branchSrc},
 	}
 
 	// Build the content tree in memory
 	rootContentNode, err := buildContentTreeFromDirStat(srcDirStat, commitPath, request.BlobRoot)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	ref := types.NewRefBranch(request.RepoRef, request.AssetPath, types.DefaultBranchName)
 
-	return &types.BlobUpdatePlan{
+	plan := &types.BlobUpdatePlan{
 		CopyRequests: copyRequests,
 		ContentRoots: []types.ContentRootWrite{
 			{
@@ -136,10 +151,12 @@ func PlanInitAsset(
 				},
 			},
 		},
-	}, nil
+	}
+	return plan, ignored, nil
 }
 
 type PlanInitAssetRequest struct {
+	IsIgnored func(path string) bool // the source's files a class ignores: on the branch, not in the commit; nil for none
 	RepoRef   *types.RepoRef
 	BlobRoot  string // of the asset's mount
 	AssetPath string

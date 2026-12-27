@@ -77,6 +77,7 @@ type operationBranch struct {
 	// filled at Prepare
 	prepared        *resolveChangeRecordResult
 	preparedContent *types.ContentNode
+	keptFiles       *types.DirStat // the files the source branch's classes ignore, copied to every new branch
 
 	// filled at Validate
 	mount           types.Mount
@@ -116,7 +117,12 @@ func (o *operationBranch) Prepare(
 		}
 		o.prepared = r
 		o.preparedContent = r.PrevCommitContentNode
-		return nil
+		asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
+		if err != nil {
+			return err
+		}
+		o.keptFiles, err = ignoredFilesOf(ctx, opctx, asset.Data, r.Base.Dependencies, r.WorkspaceDirStat.RootAbsPath)
+		return err
 	}
 	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.InputRef, false)
 	if err != nil {
@@ -279,7 +285,7 @@ func (o *operationBranch) PlanBlobUpdate(
 		}
 
 		self, err := blob.PlanBranchFromContentNode(
-			blob.Root(o.mount), o.InputRef.AssetPath, name, o.contentNode,
+			blob.Root(o.mount), o.InputRef.AssetPath, name, o.contentNode, o.keptFiles,
 		)
 		if err != nil {
 			return nil, err

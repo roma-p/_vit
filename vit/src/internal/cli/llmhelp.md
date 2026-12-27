@@ -106,7 +106,9 @@ the scene would not read what was snapshotted with it.
 - A file whose class is `ignore` is left out of `vit status` and of every snapshot: changing it never
   makes the branch changed, and a folder whose files are all ignored is not even walked (caches cost
   nothing). A file committed before its class became `ignore` shows as removed, and the next snapshot
-  leaves it out; the branch keeps it.
+  leaves it out; the branch keeps it. A branch made from a branch is its last snapshot plus the source branch's
+  ignored files, copied as they are; one made from a snapshot or a tag has none. `vit add` puts the
+  source's ignored files on the new asset's branches, not in its first commit.
 
 ## Mount points: a repo on several disks
 

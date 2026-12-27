@@ -93,6 +93,62 @@ func TestAFileCommittedThenIgnoredLeavesTheNextCommit(t *testing.T) {
 	}
 }
 
+// A branch made from a branch keeps the files its source's classes ignore, beside its last snapshot, and is
+// clean; a branch made from a snapshot has none.
+func TestABranchMadeFromABranchKeepsItsIgnoredFiles(t *testing.T) {
+	env := newLocksEnv(t)
+	ws := env.addWithClasses(t, map[string]types.VersioningPolicy{"cache_volatile": types.PolicyIgnore},
+		types.ClassRules{{Pattern: "cache", Class: "cache_volatile"}})
+	writeFile(t, filepath.Join(ws, "cache", "sim.bgeo"), "sim")
+	fx := env.branch("seq10/fx")
+
+	fromBranch := must(env.client.Branch(ctx(), fx, types.BranchRequest{Names: []string{"wip"}})).StringList[0]
+	if got, err := os.ReadFile(filepath.Join(fromBranch, "cache", "sim.bgeo")); err != nil || string(got) != "sim" {
+		t.Errorf("the branch made from a branch lacks the ignored file: %q (%v)", got, err)
+	}
+	if status := must(env.client.Status(ctx(), env.abs("seq10/fx")+"@branch=wip")); status.HasChange() {
+		t.Errorf("the branch made from a branch is changed: %+v", status)
+	}
+
+	head := env.headCommitID("seq10/fx")
+	fromCommit := must(env.client.Branch(ctx(), env.abs("seq10/fx")+"@commit="+head, types.BranchRequest{Names: []string{"retake"}})).StringList[0]
+	if _, err := os.Stat(filepath.Join(fromCommit, "cache")); !os.IsNotExist(err) {
+		t.Errorf("a branch made from a snapshot has ignored files: %v", err)
+	}
+}
+
+// An asset added from a source with files its classes ignore has them on its branches, not in its first
+// commit.
+func TestAnAddPutsTheIgnoredFilesOfItsSourceOnTheBranchesOnly(t *testing.T) {
+	env := newLocksEnv(t)
+	must(env.client.ClassAdd(ctx(), env.repoPath, "cache_volatile", types.PolicyIgnore))
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "scene.ma"), "scene")
+	writeFile(t, filepath.Join(src, "cache", "sim.bgeo"), "sim")
+	rules := types.ClassRules{{Pattern: "cache", Class: "cache_volatile"}}
+	base := must(env.client.Add(ctx(), env.abs("seq10/fx"), types.AddRequest{Src: src, Classes: rules, Branches: []string{"wip"}})).String
+
+	wip := filepath.Join(filepath.Dir(base), "branch-wip")
+	for _, branch := range []string{base, wip} {
+		if _, err := os.Stat(filepath.Join(branch, "cache", "sim.bgeo")); err != nil {
+			t.Errorf("%s lacks the ignored file: %v", branch, err)
+		}
+	}
+	snapshots, err := filepath.Glob(filepath.Join(env.abs("seq10/fx"), "snapshots", "*"))
+	if err != nil || len(snapshots) != 1 {
+		t.Fatalf("the first commit's presentation: %v (%v)", snapshots, err)
+	}
+	if _, err := os.Stat(filepath.Join(snapshots[0], "cache")); !os.IsNotExist(err) {
+		t.Errorf("the first commit has the ignored file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(snapshots[0], "scene.ma")); err != nil {
+		t.Errorf("the first commit lacks the scene: %v", err)
+	}
+	if status := must(env.client.Status(ctx(), env.branch("seq10/fx"))); status.HasChange() {
+		t.Errorf("the new asset's branch is changed: %+v", status)
+	}
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 // addWithClasses declares classes, then adds seq10/fx (a scene.ma) with rules; it returns its workspace.
