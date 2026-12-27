@@ -1,6 +1,8 @@
 package vit
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -66,4 +68,62 @@ func TestAClassAddIsInTheLog(t *testing.T) {
 		}
 	}
 	t.Fatalf("no class add in the log: %+v", log.Entries)
+}
+
+// An asset keeps the class rules it is created with, in their order, and ls shows them; an asset created
+// without has none.
+func TestAnAssetKeepsItsClassRules(t *testing.T) {
+	env := newLocksEnv(t)
+	for name, policy := range map[string]types.VersioningPolicy{"cache_to_keep": types.PolicyCopy, "cache_volatile": types.PolicyIgnore, "image": types.PolicyMove} {
+		must(env.client.ClassAdd(ctx(), env.repoPath, name, policy))
+	}
+	rules := types.ClassRules{
+		{Pattern: "*", Class: types.DefaultClass},
+		{Pattern: "cache", Class: "cache_to_keep"},
+		{Pattern: "cache/junk", Class: "cache_volatile"},
+		{Pattern: "**/*.exr", Class: "image"},
+	}
+	src := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(src, []byte("fx"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	must(env.client.Add(ctx(), env.abs("seq10/fx"), types.AddRequest{Src: src, Classes: rules}))
+	env.add("seq10/lgt")
+
+	asset := must(newClient(t).Ls(ctx(), env.abs("seq10/fx"), types.LsRequest{}))
+	if !slices.Equal(asset.Classes, rules) {
+		t.Errorf("the rules read back: %+v, want %+v", asset.Classes, rules)
+	}
+	wantLine := "classes *=default, cache=cache_to_keep, cache/junk=cache_volatile, **/*.exr=image"
+	if !slices.Contains(asset.ToStringSlice(), wantLine) {
+		t.Errorf("ls of the asset reads %q, want the line %q", asset.ToStringSlice(), wantLine)
+	}
+	if plain := must(env.client.Ls(ctx(), env.abs("seq10/lgt"), types.LsRequest{})); len(plain.Classes) != 0 {
+		t.Errorf("an asset created with no rules has %+v", plain.Classes)
+	}
+}
+
+// Rules with a class the repo does not declare, or a pattern that is no valid glob, are refused and the
+// asset is not created.
+func TestAnAssetIsRefusedRulesWithAnUndeclaredClassOrABadPattern(t *testing.T) {
+	env := newLocksEnv(t)
+	must(env.client.ClassAdd(ctx(), env.repoPath, "image", types.PolicyMove))
+	cases := map[string]types.ClassRules{
+		"an undeclared class": {{Pattern: "cache", Class: "cache_volatile"}},
+		"an absolute pattern": {{Pattern: "/img", Class: "image"}},
+		"a .. pattern":        {{Pattern: "../img", Class: "image"}},
+	}
+	for label, rules := range cases {
+		src := filepath.Join(t.TempDir(), "f.txt")
+		if err := os.WriteFile(src, []byte(label), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := env.client.Add(ctx(), env.abs("seq10/fx"), types.AddRequest{Src: src, Classes: rules})
+		if !types.IsErrCode(err, types.ErrInvalidInut) {
+			t.Errorf("%s: %v, want %s", label, err, types.ErrInvalidInut)
+		}
+		if _, err := os.Stat(env.abs("seq10/fx")); !os.IsNotExist(err) {
+			t.Errorf("%s: the asset was created", label)
+		}
+	}
 }

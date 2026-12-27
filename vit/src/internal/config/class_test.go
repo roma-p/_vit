@@ -62,18 +62,22 @@ func TestThePolicyOfAFileIsTheOneOfItsClass(t *testing.T) {
 	}
 }
 
-// Rules with an invalid pattern or a malformed class name are refused.
-func TestClassRulesAreRefusedABadPatternOrClassName(t *testing.T) {
-	if err := CheckClassRules(types.ClassRules{{Pattern: "*", Class: types.DefaultClass}, {Pattern: "**/*.exr", Class: "image"}}); err != nil {
+// Rules with an invalid pattern or a class the repo does not declare are refused.
+func TestClassRulesAreRefusedABadPatternOrAnUndeclaredClass(t *testing.T) {
+	c := &RepoConfig{}
+	if err := SetClass(c, "image", types.PolicyMove); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckClassRules(types.ClassRules{{Pattern: "*", Class: types.DefaultClass}, {Pattern: "**/*.exr", Class: "image"}}); err != nil {
 		t.Errorf("valid rules: %v", err)
 	}
 	for label, rules := range map[string]types.ClassRules{
 		"an absolute pattern": {{Pattern: "/cache", Class: "image"}},
 		"a .. pattern":        {{Pattern: "../x", Class: "image"}},
 		"an empty pattern":    {{Pattern: "", Class: "image"}},
-		"a bad class name":    {{Pattern: "img", Class: "Image"}},
+		"an undeclared class": {{Pattern: "img", Class: "cache"}},
 	} {
-		if err := CheckClassRules(rules); !types.IsErrCode(err, types.ErrInvalidInut) {
+		if err := c.CheckClassRules(rules); !types.IsErrCode(err, types.ErrInvalidInut) {
 			t.Errorf("%s: %v, want %s", label, err, types.ErrInvalidInut)
 		}
 	}

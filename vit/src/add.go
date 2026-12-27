@@ -57,6 +57,7 @@ func (c *Client) Add(
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 		op.Meta = req.Meta
 		op.Mount = req.Mount
+		op.Classes = req.Classes
 
 		if err := c.runTransaction(
 			ctx,
@@ -89,7 +90,8 @@ type operationAdd struct {
 	Attrs     map[string]string
 	Branches  []string
 	Meta      map[string]json.RawMessage
-	Mount     string // name of the mount the asset is created on, none for master
+	Mount     string           // name of the mount the asset is created on, none for master
+	Classes   types.ClassRules // the rules giving its files their class
 
 	// filled at Validate
 	closestPathFound string
@@ -149,6 +151,9 @@ func (o *operationAdd) Validate(
 
 	o.mount, err = mountToCreateOn(opctx, o.RepoRef.UID, o.Mount)
 	if err != nil {
+		return err
+	}
+	if err := opctx.RefConfigs[o.RepoRef.UID].CheckClassRules(o.Classes); err != nil {
 		return err
 	}
 
@@ -217,6 +222,7 @@ func (o *operationAdd) DBUpdate(
 			BaselineTimeStamp: o.baselineTimeStamp,
 			Attrs:             o.Attrs,
 			Mount:             o.mount.UID,
+			Classes:           o.Classes,
 		},
 	)
 	if err != nil {

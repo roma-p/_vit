@@ -3,6 +3,7 @@ package config
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"vit/internal/fsutil"
 	"vit/internal/types"
@@ -39,15 +40,20 @@ func SetClass(c *RepoConfig, name string, policy types.VersioningPolicy) error {
 	return nil
 }
 
-// CheckClassRules refuses rules with a pattern that is no valid glob or a class name that is not one.
-// Whether the repo declares the classes is the caller's to check.
-func CheckClassRules(rules types.ClassRules) error {
+// CheckClassRules refuses rules with a pattern that is no valid glob, or a class the repo does not declare
+// (default is always declared).
+func (c *RepoConfig) CheckClassRules(rules types.ClassRules) error {
 	for _, r := range rules {
 		if err := fsutil.CheckGlob(r.Pattern); err != nil {
 			return newErrClass("a class rule has "+err.Error(), r.Class)
 		}
-		if !namePattern.MatchString(r.Class) {
-			return newErrClass("a class name is made of a-z, 0-9, _ and -: "+r.Class, r.Class)
+		_, isDeclared := c.Classes[r.Class]
+		if !isDeclared && r.Class != types.DefaultClass {
+			var names []string
+			for _, class := range c.ClassList() {
+				names = append(names, class.Name)
+			}
+			return newErrClass("no class named "+r.Class+" in the repo, its classes: "+strings.Join(names, ", "), r.Class)
 		}
 	}
 	return nil
