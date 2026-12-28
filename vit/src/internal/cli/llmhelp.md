@@ -112,7 +112,8 @@ the scene would not read what was snapshotted with it.
 - A file whose class is `move` leaves the branch at the snapshot for the snapshot's folder, with no copy
   (a folder whose files are all moved leaves whole); a file written in the branch since is left there.
   A commit holds the moved files its branch has, inheriting none from the last commit: the next snapshot
-  without new renders has none, and the earlier ones keep theirs.
+  without new renders has none, and the earlier ones keep theirs. A new branch has no moved file, made from a branch or a
+  snapshot; `vit add` puts the source's moved files in the first commit only.
 
 ## Mount points: a repo on several disks
 

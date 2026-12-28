@@ -81,8 +81,9 @@ type operationBranch struct {
 
 	// filled at Validate
 	mount           types.Mount
-	targetCommit    string             // the commit every new branch roots at
-	contentNode     *types.ContentNode // its content
+	isMoved         func(path string) bool // the files a class moves, left out of every new branch
+	targetCommit    string                 // the commit every new branch roots at
+	contentNode     *types.ContentNode     // its content
 	productBranches []*operationBranch
 
 	// filled at PlanBlobUpdate (empty branches only): the empty content hash.
@@ -161,6 +162,7 @@ func (o *operationBranch) Validate(
 	if err != nil {
 		return err
 	}
+	o.isMoved = movedByClasses(opctx, o.InputRef.RepoUID, asset.Data.Classes)
 
 	o.BranchNames, err = checkNewBranchNames(asset.Data.Branches, o.InputRef.AssetPath, o.BranchNames)
 	if err != nil {
@@ -285,7 +287,7 @@ func (o *operationBranch) PlanBlobUpdate(
 		}
 
 		self, err := blob.PlanBranchFromContentNode(
-			blob.Root(o.mount), o.InputRef.AssetPath, name, o.contentNode, o.keptFiles,
+			blob.Root(o.mount), o.InputRef.AssetPath, name, o.contentNode, o.keptFiles, o.isMoved,
 		)
 		if err != nil {
 			return nil, err

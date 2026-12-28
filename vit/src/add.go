@@ -27,7 +27,13 @@ func (c *Client) Add(
 	if err := ctx.Err(); err != nil {
 		return nil, types.NewCancelledError(err)
 	}
-	c.logger.Info("AddAsset", "assetPath", assetPath, "src", req.Src, "attrs", req.Attrs, "branches", req.Branches)
+	c.logger.Info(
+		"AddAsset",
+		"assetPath", assetPath,
+		"src", req.Src,
+		"attrs", req.Attrs,
+		"branches", req.Branches,
+	)
 	if err := checkMetaValues(req.Meta); err != nil {
 		return nil, err
 	}
@@ -173,6 +179,7 @@ func (o *operationAdd) PlanBlobUpdate(
 		ctx,
 		blob.PlanInitAssetRequest{
 			IsIgnored: ignoredByClasses(opctx, o.RepoRef.UID, o.Classes),
+			IsMoved:   movedByClasses(opctx, o.RepoRef.UID, o.Classes),
 			RepoRef:   o.RepoRef,
 			BlobRoot:  blob.Root(o.mount),
 			AssetPath: o.AssetPath,
@@ -196,7 +203,13 @@ func (o *operationAdd) PlanBlobUpdate(
 	}
 
 	for _, name := range o.Branches {
-		p, err := blob.PlanBranchFromContentNode(blob.Root(o.mount), o.AssetPath, name, o.contentNode, kept)
+		p, err := blob.PlanBranchFromContentNode(
+			blob.Root(o.mount),
+			o.AssetPath, name,
+			o.contentNode,
+			kept,
+			movedByClasses(opctx, o.RepoRef.UID, o.Classes),
+		)
 		if err != nil {
 			return nil, err
 		}

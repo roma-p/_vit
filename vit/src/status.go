@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"time"
 
 	"vit/internal/blob"
 	"vit/internal/config"
@@ -120,7 +121,7 @@ func resolveChangeRecord(
 		return nil, err
 	}
 	lastCommitStat := blob.ContentNodeToDirStat(contentRoot, "") // TODO: do we need root path?
-	droppedMoved, err := setMovedApart(request.Opctx, jsonAsset.Data, contentRoot, lastCommitStat, workspaceDirStat)
+	droppedMoved, err := setMovedApart(ctx, request.Opctx, jsonAsset.Data, contentRoot, lastCommitStat, workspaceDirStat, baseline)
 	if err != nil {
 		return nil, err
 	}
@@ -226,12 +227,16 @@ func sameDependency(a, b *types.AssetDependency) bool {
 // setMovedApart sets apart the files a class moves: a commit holds the ones its branch has, inheriting
 // none, so they leave the last commit's stat (a moved file gone from the branch is no change) and a file
 // of the branch that is the very file of the last commit (linked there by the snapshot) leaves the
-// workspace's (no change either). It returns the last commit's moved files the branch no longer has.
+// workspace's (no change either). Only a file not changed since the branch's baseline can be the last
+// commit's: the others are not read again. It returns the last commit's moved files the branch no longer
+// has.
 func setMovedApart(
+	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	asset *types.Asset,
 	lastContent *types.ContentNode,
 	lastCommit, workspaceStat *types.DirStat,
+	baseline time.Time,
 ) ([]string, error) {
 	isMoved := movedByClasses(opctx, asset.RepoUID, asset.Classes)
 	if isMoved == nil {
@@ -242,19 +247,32 @@ func setMovedApart(
 		return nil, err
 	}
 	blobPaths := blob.ContentBlobPaths(lastContent, blob.Root(mount))
-	var dropped []string
+	var dropped, mayBeCommitted []string
 	for path := range lastCommit.Data {
 		if !isMoved(path) {
 			continue
 		}
 		delete(lastCommit.Data, path)
-		_, isOnTheBranch := workspaceStat.Data[path]
+		onTheBranch, isOnTheBranch := workspaceStat.Data[path]
 		if !isOnTheBranch {
 			dropped = append(dropped, path)
 			continue
 		}
-		isCommittedAlready := fsutil.IsSameFile(fsutil.PathOS(workspaceStat.RootAbsPath, path), blobPaths[path])
-		if isCommittedAlready {
+		isChangedSince := onTheBranch.MTime.After(baseline)
+		if !isChangedSince {
+			mayBeCommitted = append(mayBeCommitted, path)
+		}
+	}
+	isCommitted := make([]bool, len(mayBeCommitted))
+	if err := fsutil.ForEach(ctx, fsutil.IOWorkers, fsutil.Indices(len(mayBeCommitted)), func(i int) error {
+		path := mayBeCommitted[i]
+		isCommitted[i] = fsutil.IsSameFile(fsutil.PathOS(workspaceStat.RootAbsPath, path), blobPaths[path])
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for i, path := range mayBeCommitted {
+		if isCommitted[i] {
 			delete(workspaceStat.Data, path)
 		}
 	}

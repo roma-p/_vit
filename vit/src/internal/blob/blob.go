@@ -122,10 +122,18 @@ func PlanInitAsset(
 			}
 		}
 	}
+	onTheBranch := srcDirStat.WithRoot(commitPath)
+	if request.IsMoved != nil {
+		for path := range onTheBranch.Data {
+			if request.IsMoved(path) {
+				delete(onTheBranch.Data, path)
+			}
+		}
+	}
 
 	// Copy source → commit blob (immutable), then commit → branch blob; the ignored files of the source go
-	// to the branch only.
-	branchSrc := []*types.DirStat{srcDirStat.WithRoot(commitPath)}
+	// to the branch only, the moved ones to the commit only.
+	branchSrc := []*types.DirStat{onTheBranch}
 	if len(ignored.Data) > 0 {
 		branchSrc = append(branchSrc, ignored)
 	}
@@ -168,6 +176,7 @@ func PlanInitAsset(
 
 type PlanInitAssetRequest struct {
 	IsIgnored func(path string) bool // the source's files a class ignores: on the branch, not in the commit; nil for none
+	IsMoved   func(path string) bool // the source's files a class moves: in the commit, not on the branch; nil for none
 	RepoRef   *types.RepoRef
 	BlobRoot  string // of the asset's mount
 	AssetPath string

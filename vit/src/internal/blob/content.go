@@ -74,13 +74,24 @@ func loadContentTree(repoPath, hash string) (*types.ContentNode, error) {
 
 // PlanBranchFromContentNode plans copying a commit's content  into a new,
 // writable branch working dir, with the kept files besides (the files a class ignores, copied from the
-// branch the new one is made from), nil for none.
+// branch the new one is made from), nil for none. The files isMoved tells (a class moves them: they live
+// in commits) are left out; nil for none.
 func PlanBranchFromContentNode(
 	blobRoot, assetPath, branchName string,
 	node *types.ContentNode,
 	kept *types.DirStat,
+	isMoved func(path string) bool,
 ) (*types.BlobUpdatePlan, error) {
 	src := ContentNodeToDirStatSlice(node, blobRoot)
+	if isMoved != nil {
+		for _, ds := range src {
+			for path := range ds.Data {
+				if isMoved(path) {
+					delete(ds.Data, path)
+				}
+			}
+		}
+	}
 	if kept != nil && len(kept.Data) > 0 {
 		src = append(src, kept)
 	}
