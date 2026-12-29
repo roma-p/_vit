@@ -64,6 +64,9 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 	if err != nil {
 		return nil, err
 	}
+	if req.Path {
+		return onlyPath(out)
+	}
 	return out, nil
 }
 
@@ -168,6 +171,10 @@ func lsObject(
 		}
 		return lsInner(ctx, opctx, ref, asset.Data, commit)
 	}
+	presentedPath := presentedPathOf(opctx, ref, pinned)
+	if req.Path {
+		return &types.LsResult{Kind: "object", Path: ref.SnapshotPath(), AbsPath: presentedPath}, nil
+	}
 
 	size, err := contentSize(ref.RepoPath, ref.AssetPath, commit.Content)
 	if err != nil {
@@ -195,8 +202,9 @@ func lsObject(
 	}
 
 	return &types.LsResult{
-		Kind: "object",
-		Path: ref.SnapshotPath(),
+		Kind:    "object",
+		Path:    ref.SnapshotPath(),
+		AbsPath: presentedPath,
 		Object: &types.LsObject{
 			Ref:           ref,
 			WorkspacePath: wsPath,
@@ -291,7 +299,8 @@ func lsInner(ctx context.Context, opctx *opcontext.OperationContext, ref *types.
 			return nil, newErrNoSubasset(ref, subassets)
 		}
 		result.Kind = "subasset"
-		result.Subasset = &types.LsSubasset{DetectedSubasset: subassets[at], AbsPath: absIn(wsPath, subassets[at].Path)}
+		result.Subasset = &subassets[at]
+		result.AbsPath = absIn(wsPath, subassets[at].Path)
 		return result, nil
 	}
 
@@ -304,6 +313,7 @@ func lsInner(ctx context.Context, opctx *opcontext.OperationContext, ref *types.
 	}
 	if folder := blob.ContentNodeAt(content, ref.Inner); folder != nil {
 		result.Kind = "folder"
+		result.AbsPath = absIn(wsPath, ref.Inner)
 		for _, c := range folder.Children {
 			result.Entries = append(result.Entries, types.LsEntry{Name: c.Name, IsDir: true})
 		}
@@ -339,6 +349,7 @@ func lsBranchPath(result *types.LsResult, ref *types.Ref, asset *types.Asset, op
 		return nil, newErrNoPathInObject(ref)
 	}
 	result.Kind = "folder"
+	result.AbsPath = path
 	for _, e := range entries {
 		entry := types.LsEntry{Name: e.Name(), IsDir: e.IsDir()}
 		if info, err := e.Info(); err == nil && !e.IsDir() {
@@ -352,7 +363,7 @@ func lsBranchPath(result *types.LsResult, ref *types.Ref, asset *types.Asset, op
 
 // fileResult describes the file of an object the ref names: its size, path, subasset and class.
 func fileResult(result *types.LsResult, opctx *opcontext.OperationContext, asset *types.Asset, ref *types.Ref, wsPath string, size int64) (*types.LsResult, error) {
-	file := &types.LsFile{Path: ref.Inner, AbsPath: absIn(wsPath, ref.Inner), Size: size, Class: config.ClassOf(asset.Classes, ref.Inner)}
+	file := &types.LsFile{Path: ref.Inner, Size: size, Class: config.ClassOf(asset.Classes, ref.Inner)}
 	if cfg := classConfigOf(opctx, asset.RepoUID); cfg != nil {
 		file.Policy = cfg.PolicyOf(asset.Classes, ref.Inner)
 	}
@@ -365,6 +376,7 @@ func fileResult(result *types.LsResult, opctx *opcontext.OperationContext, asset
 	}
 	result.Kind = "file"
 	result.File = file
+	result.AbsPath = absIn(wsPath, ref.Inner)
 	return result, nil
 }
 
@@ -379,6 +391,38 @@ func sortEntries(entries []types.LsEntry) {
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
+}
+
+// onlyPath keeps the absolute path of an object or a part of one: an error for a folder of the repo or an
+// asset, which have none, and for an object not presented.
+func onlyPath(r *types.LsResult) (*types.LsResult, error) {
+	isObjectOrPart := r.Kind != "dir" && r.Kind != "asset"
+	if !isObjectOrPart {
+		return nil, types.NewVitError(
+			types.ErrInvalidInut,
+			[]string{"--path takes an object or a part of one, " + r.Path + " is a " + r.Kind},
+			[]any{"path", r.Path},
+		)
+	}
+	if r.AbsPath == "" {
+		return nil, types.NewVitError(
+			types.ErrPointerNotFound,
+			[]string{r.Path + " is not presented in the workspace"},
+			[]any{"ref", r.Path},
+		)
+	}
+	return &types.LsResult{Kind: "path", Path: r.Path, AbsPath: r.AbsPath}, nil
+}
+
+// presentedPathOf is the folder an object is presented in, none when it is not; a floating tag's is its
+// version's.
+func presentedPathOf(opctx *opcontext.OperationContext, ref, pinned *types.Ref) string {
+	presented := ref
+	if ref.RefType == types.RefTypeTag {
+		presented = pinned
+	}
+	path, _, _ := workspace.ResolveWorkspacePathFromRef(opctx, presented.RepoPath, presented)
+	return path
 }
 
 // absIn is the path of rel in the object's folder at wsPath, none when the object is not presented.

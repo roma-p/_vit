@@ -109,24 +109,19 @@ func (r *MetaResult) ToStringSlice() []string {
 
 // LsResult ------------------------------------------------------------------
 type LsResult struct {
-	Kind        string        `json:"kind"` // "dir" | "asset" | "object"
-	Path        string        `json:"path"`
-	Children    []LsChild     `json:"children,omitempty"`
-	Branches    []string      `json:"branches,omitempty"`
-	TagFamilies []LsTagFamily `json:"tag_families,omitempty"`
-	Mount       string        `json:"mount,omitempty"`     // asset: the name of its mount, none for master
-	Classes     ClassRules    `json:"classes,omitempty"`   // asset: its class rules
-	Subassets   SubassetRules `json:"subassets,omitempty"` // asset: its subasset rules
-	Object      *LsObject     `json:"object,omitempty"`
-	Subasset    *LsSubasset   `json:"subasset,omitempty"` // subasset: a part of an object, ref#name
-	Entries     []LsEntry     `json:"entries,omitempty"`  // folder: a folder of an object, ref::path
-	File        *LsFile       `json:"file,omitempty"`     // file: a file of an object, ref::path
-}
-
-// LsSubasset is a subasset of an object, with its path in the object's folder (none when not presented).
-type LsSubasset struct {
-	DetectedSubasset
-	AbsPath string `json:"abs_path,omitempty"`
+	Kind        string            `json:"kind"` // "dir" | "asset" | "object" | "subasset" | "folder" | "file" | "path"
+	Path        string            `json:"path"`
+	AbsPath     string            `json:"abs_path,omitempty"` // an object or a part of one: its path in the object's presented folder
+	Children    []LsChild         `json:"children,omitempty"`
+	Branches    []string          `json:"branches,omitempty"`
+	TagFamilies []LsTagFamily     `json:"tag_families,omitempty"`
+	Mount       string            `json:"mount,omitempty"`     // asset: the name of its mount, none for master
+	Classes     ClassRules        `json:"classes,omitempty"`   // asset: its class rules
+	Subassets   SubassetRules     `json:"subassets,omitempty"` // asset: its subasset rules
+	Object      *LsObject         `json:"object,omitempty"`
+	Subasset    *DetectedSubasset `json:"subasset,omitempty"` // subasset: a part of an object, ref#name
+	Entries     []LsEntry         `json:"entries,omitempty"`  // folder: a folder of an object, ref::path
+	File        *LsFile           `json:"file,omitempty"`     // file: a file of an object, ref::path
 }
 
 // LsEntry is a file or a folder of a folder of an object.
@@ -136,10 +131,9 @@ type LsEntry struct {
 	Size  int64  `json:"size,omitempty"`
 }
 
-// LsFile is a file of an object: its size, path in the object's folder, subasset and class.
+// LsFile is a file of an object: its size, path relative to the object's folder, subasset and class.
 type LsFile struct {
 	Path     string           `json:"path"`
-	AbsPath  string           `json:"abs_path,omitempty"`
 	Size     int64            `json:"size"`
 	Subasset string           `json:"subasset,omitempty"`
 	Class    string           `json:"class"`
@@ -226,9 +220,11 @@ func (r *LsResult) ToStringSlice() []string {
 			out = append(out, line)
 		}
 		return out
+	case "path":
+		return []string{r.AbsPath}
 	case "subasset":
 		s := r.Subasset
-		out := []string{r.Path, "  kind   : " + string(s.Kind), "  path   : " + orRelative(s.AbsPath, s.Path)}
+		out := []string{r.Path, "  kind   : " + string(s.Kind), "  path   : " + orRelative(r.AbsPath, s.Path)}
 		if s.Kind == SubassetSequence {
 			frames := fmt.Sprintf("  frames : %d-%d, %d frames", s.First, s.Last, s.Frames)
 			if s.Missing > 0 {
@@ -256,7 +252,7 @@ func (r *LsResult) ToStringSlice() []string {
 		return out
 	case "file":
 		f := r.File
-		out := []string{r.Path, "  path     : " + orRelative(f.AbsPath, f.Path), "  size     : " + humanSize(f.Size)}
+		out := []string{r.Path, "  path     : " + orRelative(r.AbsPath, f.Path), "  size     : " + humanSize(f.Size)}
 		if f.Subasset != "" {
 			out = append(out, "  subasset : "+f.Subasset)
 		}

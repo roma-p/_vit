@@ -1,11 +1,13 @@
 package vit
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"vit/internal/fsutil"
 	"vit/internal/types"
 )
 
@@ -21,8 +23,8 @@ func TestLsListsAPartOfATag(t *testing.T) {
 	if beauty.Kind != "subasset" || beauty.Subasset.First != 1001 || beauty.Subasset.Last != 1003 || beauty.Subasset.Missing != 1 {
 		t.Errorf("#aov_beauty: %+v", beauty.Subasset)
 	}
-	if want := filepath.Join(presented, "render", "beauty", "beauty.####.exr"); beauty.Subasset.AbsPath != want {
-		t.Errorf("#aov_beauty is at %q, want %q", beauty.Subasset.AbsPath, want)
+	if want := filepath.Join(presented, "render", "beauty", "beauty.####.exr"); beauty.AbsPath != want {
+		t.Errorf("#aov_beauty is at %q, want %q", beauty.AbsPath, want)
 	}
 	if !strings.HasSuffix(beauty.Path, "@tag=publish@name=001#aov_beauty") {
 		t.Errorf("#aov_beauty is named %q, want the tag's name and the subasset", beauty.Path)
@@ -53,8 +55,8 @@ func TestLsListsAPartOfATag(t *testing.T) {
 	if !isFrame {
 		t.Errorf("a frame: %s %+v", frame.Kind, frame.File)
 	}
-	if want := filepath.Join(presented, "render", "beauty", "beauty.1003.exr"); frame.File.AbsPath != want {
-		t.Errorf("the frame is at %q, want %q", frame.File.AbsPath, want)
+	if want := filepath.Join(presented, "render", "beauty", "beauty.1003.exr"); frame.AbsPath != want {
+		t.Errorf("the frame is at %q, want %q", frame.AbsPath, want)
 	}
 
 	lines := append(beauty.ToStringSlice(), frame.ToStringSlice()...)
@@ -118,6 +120,47 @@ func TestAWorkspacePathUnderAnObjectNamesAPartOfIt(t *testing.T) {
 	status := must(env.client.Status(ctx(), filepath.Join(ws, "notes")))
 	if !status.HasChange() {
 		t.Errorf("the status of a folder of the branch is not the branch's: %+v", status)
+	}
+}
+
+// ls --path gives only the absolute path of an object or a part of one: a floating tag's is its version's
+// folder; a folder of the repo and an asset have none, nor an object whose presentations are lost.
+func TestLsPathGivesTheAbsolutePathOfAnObjectOrAPart(t *testing.T) {
+	env, lgt, ws := newInnerEnv(t)
+	added := env.abs("seq10/lgt") + "@commit=" + env.headCommitID("seq10/lgt")
+	must(env.client.Tag(ctx(), lgt, types.TagRequest{Family: "publish"}))
+	tag := env.abs("seq10/lgt") + "@tag=publish"
+	presented := env.abs("seq10/lgt/tags/publish/publish-001")
+
+	cases := map[string]string{
+		lgt:                                     ws,
+		tag:                                     presented,
+		tag + "#scene":                          filepath.Join(presented, "scene.hip"),
+		tag + "#aov_beauty":                     filepath.Join(presented, "render", "beauty", "beauty.####.exr"),
+		tag + "::render/beauty":                 filepath.Join(presented, "render", "beauty"),
+		tag + "::render/beauty/beauty.1001.exr": filepath.Join(presented, "render", "beauty", "beauty.1001.exr"),
+		lgt + "::scene.hip":                     filepath.Join(ws, "scene.hip"),
+	}
+	for ref, want := range cases {
+		r, err := env.client.Ls(ctx(), ref, types.LsRequest{Path: true})
+		if err != nil || r.Kind != "path" || !slices.Equal(r.ToStringSlice(), []string{want}) {
+			t.Errorf("ls %s --path: %+v (%v), want %q", ref, r, err, want)
+		}
+	}
+
+	presentations := fsutil.StorePath(env.repoPath, types.StoreKindRefs, fsutil.StoreID("seq10/lgt"), ".json")
+	if err := os.Remove(presentations); err != nil {
+		t.Fatal(err)
+	}
+	for ref, code := range map[string]string{
+		env.abs("seq10"):      types.ErrInvalidInut,
+		env.abs("seq10/lgt"):  types.ErrInvalidInut,
+		added:                 types.ErrPointerNotFound,
+		added + "::scene.hip": types.ErrPointerNotFound,
+	} {
+		if _, err := env.client.Ls(ctx(), ref, types.LsRequest{Path: true}); !types.IsErrCode(err, code) {
+			t.Errorf("ls %s --path: %v, want %s", ref, err, code)
+		}
 	}
 }
 

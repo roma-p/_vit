@@ -15,6 +15,7 @@ func buildLsArgParser() *clicore.CmdParser {
 	_ = ret.AddFlag("f", false, "fuzzy-pick the target with fzf")
 	_ = ret.AddArgString("lineage", "", "an object's provenance: generations of producers to walk up, a number or all")
 	_ = ret.AddFlag("subassets", false, "a branch's subassets, detected in its workspace now")
+	_ = ret.AddFlag("path", false, "only the absolute path of an object or a part of one (#name, ::path)")
 	return ret
 }
 
@@ -38,7 +39,11 @@ func runLs(
 	if err != nil {
 		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
 	}
-	return client.Ls(ctx, path, types.LsRequest{Lineage: lineage, Subassets: *argParser.GetFlag("subassets").(*bool)})
+	return client.Ls(ctx, path, types.LsRequest{
+		Lineage:   lineage,
+		Subassets: *argParser.GetFlag("subassets").(*bool),
+		Path:      *argParser.GetFlag("path").(*bool),
+	})
 }
 
 func parseLineage(v string) (int, error) {

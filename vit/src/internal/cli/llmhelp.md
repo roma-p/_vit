@@ -133,6 +133,10 @@ the scene would not read what was snapshotted with it.
   path has its `####`), and `vit ls <ref>::<path>` lists a folder of the object (`::` alone is its root)
   or describes a file: its size, path, subasset and class. A commit or a tag is read from what its
   commit recorded, with no walk on disk; a branch from its workspace.
+- `vit ls <ref> --path` prints only the absolute path of an object (its presented folder; a floating
+  tag's is its version's) or of a part of one, for a program to open: `houdini "$(vit ls
+  lgt@tag=publish#scene --path)"`. In JSON, `vit ls` gives it as `abs_path`. A folder of the repo or an
+  asset is `InvalidInput`, an object not presented `PointerNotFound`.
 
 ## Mount points: a repo on several disks
 
