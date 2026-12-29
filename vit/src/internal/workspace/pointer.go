@@ -58,17 +58,37 @@ func writePointer(
 }
 
 // ResolveRefFromPath resolves a user-given path to a ref: first as a ref string
-// (@type=value), else by walking up from the workspace path to the nearest pointer.
+// (@type=value), else by walking up from the workspace path to the nearest pointer. A part of an object
+// (# or ::) is refused: the command takes the whole object.
 func ResolveRefFromPath(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	path string,
 ) (*types.Ref, error) {
+	return resolveRef(ctx, opctx, path, false)
+}
+
+// ResolveRefWithInner is ResolveRefFromPath that reads a part of an object (# or ::) into the ref: for ls
+// and resolve only.
+func ResolveRefWithInner(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	path string,
+) (*types.Ref, error) {
+	return resolveRef(ctx, opctx, path, true)
+}
+
+func resolveRef(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	path string,
+	isInnerRead bool,
+) (*types.Ref, error) {
 	repoRef, rel, err := repoRefForPath(opctx, path)
 	if err != nil {
 		return nil, err
 	}
-	ref, found, err := tryResolveRef(ctx, opctx, repoRef, rel, path)
+	ref, found, err := tryResolveRef(ctx, opctx, repoRef, rel, path, isInnerRead)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +107,7 @@ func ResolveCreateTarget(
 	if err != nil {
 		return nil, err
 	}
-	ref, found, err := tryResolveRef(ctx, opctx, repoRef, rel, path)
+	ref, found, err := tryResolveRef(ctx, opctx, repoRef, rel, path, false)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +180,17 @@ func tryResolveRef(
 	opctx *opcontext.OperationContext,
 	repoRef *types.RepoRef,
 	rel, origPath string,
+	isInnerRead bool,
 ) (*types.Ref, bool, error) {
+	if types.HasInner(rel) {
+		if !isInnerRead {
+			return nil, false, types.NewErrInnerNotRead(origPath)
+		}
+		if _, err := types.NewRefFromPath(repoRef.Path, rel); err != nil {
+			return nil, false, err
+		}
+	}
+
 	// 1. ref-string form (asset@type=value); succeeds without the asset existing.
 	if ref, err := types.NewRefFromPath(repoRef.Path, rel); err == nil {
 		ref.RepoUID = repoRef.UID

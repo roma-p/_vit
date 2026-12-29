@@ -62,6 +62,11 @@ type Ref struct {
 	// HR form of a commit which is was snapshot (@snapshot=<ts>-<user>),
 	// format is : @snapshot=<ts>-<user>-<four first charac of commit id>
 	SnapshotKey string `json:"-"`
+
+	// A part of the object the ref names after it (#name, ::path); none for the whole object. The object
+	// stays the same: ObjectPath and RelativePath leave it out, InnerPath writes it.
+	InnerType InnerType `json:"inner_type,omitempty"`
+	Inner     string    `json:"inner,omitempty"`
 }
 
 type RefType string
@@ -71,6 +76,17 @@ const (
 	RefTypeCommit RefType = "commit"
 	RefTypeTag    RefType = "tag"
 	RefTypeEmpty  RefType = "empty"
+)
+
+// InnerType tells what part of an object a ref names after it: none (the whole object), a subasset
+// (ref#name) or a file or folder of the object (ref::path, relative to its folder, its root when empty).
+// Only ls and resolve read a part: every other command takes the whole object.
+type InnerType string
+
+const (
+	InnerNone     InnerType = ""
+	InnerSubasset InnerType = "subasset"
+	InnerPath     InnerType = "path"
 )
 
 type RepoRef struct {
@@ -126,6 +142,10 @@ func NewRefCommit(repoRef *RepoRef, assetPath, commitID string) *Ref {
 }
 
 func NewRefFromPath(repoPath, refPath string) (*Ref, error) {
+	refPath, innerType, inner, err := splitInner(refPath)
+	if err != nil {
+		return nil, err
+	}
 	assetPath, tmp, found := strings.Cut(refPath, "@")
 	if !found {
 		return nil, newErrInvalidRef(refPath)
@@ -151,6 +171,8 @@ func NewRefFromPath(repoPath, refPath string) (*Ref, error) {
 		RepoPath:  repoPath,
 		AssetPath: assetPath,
 		RefType:   refType,
+		InnerType: innerType,
+		Inner:     inner,
 	}
 
 	switch refType {
@@ -270,6 +292,28 @@ func (r *Ref) CheckTypeOfRef(t RefType) error {
 	}
 }
 
+// InnerPath writes the part a ref names as it follows the ref: #name, ::path, or nothing.
+func (r *Ref) InnerPath() string {
+	switch r.InnerType {
+	case InnerSubasset:
+		return "#" + r.Inner
+	case InnerPath:
+		return "::" + r.Inner
+	default:
+		return ""
+	}
+}
+
+// HasInner tells whether refPath names a part of an object (# or ::).
+func HasInner(refPath string) bool {
+	return strings.Contains(refPath, "#") || strings.Contains(refPath, "::")
+}
+
+// NewErrInnerNotRead refuses a part of an object given to a command that takes the whole object.
+func NewErrInnerNotRead(refPath string) error {
+	return newErrInner("a part of an object (# or ::) is read by ls and resolve only: name the whole object", refPath)
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 func newErrInvalidRef(path string) error {
@@ -278,4 +322,35 @@ func newErrInvalidRef(path string) error {
 		[]string{fmt.Sprintf("not a valid ref path %s", path)},
 		[]any{"refPath", path},
 	)
+}
+
+// splitInner splits refPath into the ref of the object and the part it names after it, refusing a subasset
+// and a path at once, an empty subasset name, and a path absolute or with ...
+func splitInner(refPath string) (string, InnerType, string, error) {
+	ref, subasset, hasSubasset := strings.Cut(refPath, "#")
+	ref, path, hasPath := strings.Cut(ref, "::")
+	isBoth := hasSubasset && (hasPath || strings.Contains(subasset, "::"))
+	if isBoth {
+		return "", InnerNone, "", newErrInner("# and :: name either a subasset or a path, not both", refPath)
+	}
+	if hasSubasset {
+		if subasset == "" {
+			return "", InnerNone, "", newErrInner("# is followed by a subasset name", refPath)
+		}
+		return ref, InnerSubasset, subasset, nil
+	}
+	if !hasPath {
+		return ref, InnerNone, "", nil
+	}
+	path = strings.TrimSuffix(path, "/")
+	isOutside := strings.HasPrefix(path, "/") || path == ".." || strings.HasPrefix(path, "../") ||
+		strings.Contains(path, "/../") || strings.HasSuffix(path, "/..")
+	if isOutside {
+		return "", InnerNone, "", newErrInner("a path in an object is relative to it, with no ..", refPath)
+	}
+	return ref, InnerPath, path, nil
+}
+
+func newErrInner(message, refPath string) error {
+	return NewVitError(ErrInvalidInut, []string{message + ": " + refPath}, []any{"ref", refPath})
 }
