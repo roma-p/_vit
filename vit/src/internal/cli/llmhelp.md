@@ -129,6 +129,10 @@ the scene would not read what was snapshotted with it.
   add's first commit, a product's commit). `vit ls <object>` lists them with their paths relative to the
   object's folder, a sequence's frame range and missing frames, and flags. A branch records none:
   `vit ls <branch> --subassets` detects them in its workspace now, as a snapshot would.
+- `vit ls <ref>#<name>` shows one subasset with its absolute path in the object's folder (a sequence's
+  path has its `####`), and `vit ls <ref>::<path>` lists a folder of the object (`::` alone is its root)
+  or describes a file: its size, path, subasset and class. A commit or a tag is read from what its
+  commit recorded, with no walk on disk; a branch from its workspace.
 
 ## Mount points: a repo on several disks
 
@@ -160,6 +164,12 @@ A studio puts scenes on a fast disk and caches on a big slow one; a repo can spa
   (the latest version of the family) and `<asset>@tag=<family>@name=<NNN>` (one version, e.g. `001`).
 - A presented folder stands for its object: `shot/sh010/lgt/branches/branch-base` is
   `shot/sh010/lgt@branch=base`, a snapshot folder is its commit.
+- A part of an object follows its ref: `#<name>` a subasset (`lgt@tag=publish#aov_beauty`), `::<path>` a
+  file or folder relative to the object's folder (`lgt@tag=publish::render/beauty`), never both, no
+  `..`. Only `vit ls` reads a part, and a path under an object's folder is that part for it
+  (`.../publish-003/render/beauty` is `lgt@tag=publish@name=003::render/beauty`). Every other command
+  takes the whole object: a part given to it is `InvalidInput`, and a path under an object's folder
+  stands for the object.
 - Relative paths are read from the current directory. A path starting with `:/` is read from the root of
   the repository holding the current directory (`:/lib/char/hero`).
 

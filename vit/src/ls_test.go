@@ -12,7 +12,7 @@ import (
 // ls of a part of a tag reads it from the tag's commit: a subasset with its frames and path, a folder with
 // its files and their sizes, the root, a file with its subasset and class; an unknown one is not found.
 func TestLsListsAPartOfATag(t *testing.T) {
-	env, lgt := newInnerEnv(t)
+	env, lgt, _ := newInnerEnv(t)
 	must(env.client.Tag(ctx(), lgt, types.TagRequest{Family: "publish"}))
 	tag := env.abs("seq10/lgt") + "@tag=publish"
 	presented := env.abs("seq10/lgt/tags/publish/publish-001")
@@ -73,7 +73,7 @@ func TestLsListsAPartOfATag(t *testing.T) {
 
 // ls of a part of a branch reads it from its workspace, its subassets detected now.
 func TestLsListsAPartOfABranch(t *testing.T) {
-	env, lgt := newInnerEnv(t)
+	env, lgt, _ := newInnerEnv(t)
 	beauty := must(env.client.Ls(ctx(), lgt+"#aov_beauty", types.LsRequest{}))
 	if beauty.Kind != "subasset" || beauty.Subasset.Frames != 2 {
 		t.Errorf("#aov_beauty: %+v", beauty.Subasset)
@@ -91,9 +91,39 @@ func TestLsListsAPartOfABranch(t *testing.T) {
 	}
 }
 
+// A workspace path under an object's folder names that part of the object for ls, the same as its ref
+// with ::; any other command takes the whole object.
+func TestAWorkspacePathUnderAnObjectNamesAPartOfIt(t *testing.T) {
+	env, lgt, ws := newInnerEnv(t)
+	must(env.client.Tag(ctx(), lgt, types.TagRequest{Family: "publish"}))
+	presented := env.abs("seq10/lgt/tags/publish/publish-001")
+
+	frame := must(env.client.Ls(ctx(), filepath.Join(presented, "render", "beauty", "beauty.1003.exr"), types.LsRequest{}))
+	if frame.Kind != "file" || frame.File.Subasset != "aov_beauty" || !strings.HasSuffix(frame.Path, "@tag=publish@name=001::render/beauty/beauty.1003.exr") {
+		t.Errorf("a frame of the tag: %s %q %+v", frame.Kind, frame.Path, frame.File)
+	}
+	folder := must(env.client.Ls(ctx(), filepath.Join(presented, "render"), types.LsRequest{}))
+	if folder.Kind != "folder" || len(folder.Entries) != 1 || folder.Entries[0].Name != "beauty" {
+		t.Errorf("a folder of the tag: %s %+v", folder.Kind, folder.Entries)
+	}
+	if whole := must(env.client.Ls(ctx(), presented, types.LsRequest{})); whole.Kind != "object" {
+		t.Errorf("the tag's folder: %s, want the whole object", whole.Kind)
+	}
+
+	writeFile(t, filepath.Join(ws, "notes", "a.txt"), "a")
+	branchFolder := must(env.client.Ls(ctx(), filepath.Join(ws, "notes"), types.LsRequest{}))
+	if branchFolder.Kind != "folder" || len(branchFolder.Entries) != 1 || !strings.HasSuffix(branchFolder.Path, "@branch=base::notes") {
+		t.Errorf("a folder of the branch: %s %q %+v", branchFolder.Kind, branchFolder.Path, branchFolder.Entries)
+	}
+	status := must(env.client.Status(ctx(), filepath.Join(ws, "notes")))
+	if !status.HasChange() {
+		t.Errorf("the status of a folder of the branch is not the branch's: %+v", status)
+	}
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
-func newInnerEnv(t *testing.T) (*locksEnv, string) {
+func newInnerEnv(t *testing.T) (*locksEnv, string, string) {
 	env := newLocksEnv(t)
 	must(env.client.ClassAdd(ctx(), env.repoPath, "image", types.PolicyMove))
 	src := t.TempDir()
@@ -109,5 +139,5 @@ func newInnerEnv(t *testing.T) (*locksEnv, string) {
 	for _, frame := range []string{"render/beauty/beauty.1001.exr", "render/beauty/beauty.1003.exr"} {
 		writeFile(t, filepath.Join(ws, frame), frame)
 	}
-	return env, env.branch("seq10/lgt")
+	return env, env.branch("seq10/lgt"), ws
 }

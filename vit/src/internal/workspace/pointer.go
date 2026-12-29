@@ -214,6 +214,15 @@ func tryResolveRef(
 		ref := h.Data.Ref
 		ref.RepoUID = repoRef.UID
 		ref.RepoPath = repoRef.Path
+		isUnderObject := cur != rel
+		if isInnerRead && isUnderObject {
+			inner, err := fsutil.RelInternal(cur, rel)
+			if err != nil {
+				return nil, false, newErrWorkspaceInternal(err, "resolve ref: "+rel+" under "+cur)
+			}
+			ref.InnerType = types.InnerPath
+			ref.Inner = inner
+		}
 		return &ref, true, nil
 	}
 
