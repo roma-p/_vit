@@ -161,6 +161,13 @@ func ContentNodeToDirStatSlice(n *types.ContentNode, blobRoot string) []*types.D
 	return out
 }
 
+// ContentFilePaths returns the paths of the files of a content node, relative to it.
+func ContentFilePaths(n *types.ContentNode) []string {
+	var paths []string
+	walkContentFiles(n, "", func(treeRel string, _ *types.ContentNodeFile) { paths = append(paths, treeRel) })
+	return paths
+}
+
 // ContentBlobPaths returns where the blob file of each file of a content node is, by tree path.
 func ContentBlobPaths(n *types.ContentNode, blobRoot string) map[string]string {
 	paths := map[string]string{}

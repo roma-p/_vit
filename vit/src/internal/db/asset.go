@@ -60,6 +60,7 @@ func CommitBranch(r CommitBranchRequest) (string, error) {
 		Timestamp:    r.TimeStamp,
 		Dependencies: *deepCopyDependencies(&branchCommit.Dependencies),
 		IsSnapshot:   r.IsSnapshot,
+		Subassets:    r.Subassets,
 	}
 
 	// commits products if they were actually produced (otherwise skip it)
@@ -93,6 +94,7 @@ type CommitBranchRequest struct {
 	TimeStamp          time.Time
 	IsSnapshot         bool
 	ProducedProducts   map[string]*types.Ref // *types.Ref -> resolved ref
+	Subassets          []types.DetectedSubasset
 	// TODO dependancies
 }
 
@@ -442,8 +444,10 @@ func initAsset(
 	asset *types.Asset,
 	blobBranch, contentRootHash string,
 	baselineTimeStamp time.Time,
+	subassets []types.DetectedSubasset,
 ) error {
 	commitFirst := types.AssetCommit{
+		Subassets:  subassets,
 		Site:       opctx.RepoRefFor(asset.RepoUID).Site,
 		Author:     opctx.User,
 		Message:    "Asset creation",

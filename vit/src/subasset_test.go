@@ -1,11 +1,14 @@
 package vit
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"vit/internal/db"
+	"vit/internal/opcontext"
 	"vit/internal/types"
 )
 
@@ -93,4 +96,90 @@ func TestAProductIsCreatedWithItsSubassetRules(t *testing.T) {
 		t.Errorf("other rules for a target that exists: %v, want %s", err, types.ErrInvalidInut)
 	}
 	must(env.client.ProductAdd(ctx(), cmp, target, "render", withRules))
+}
+
+// Every new commit records the subassets of its whole content: the first one of an add, a snapshot (the
+// unchanged scene and thumbnail kept, moved renders only while the branch had them, ignored files never),
+// and the tag of a changed branch; read back by another client.
+func TestACommitRecordsTheSubassetsOfItsContent(t *testing.T) {
+	env := newLocksEnv(t)
+	must(env.client.ClassAdd(ctx(), env.repoPath, "image", types.PolicyMove))
+	must(env.client.ClassAdd(ctx(), env.repoPath, "volatile", types.PolicyIgnore))
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "scene.hip"), "scene")
+	writeFile(t, filepath.Join(src, "thumb.jpg"), "thumb")
+	ws := must(env.client.Add(ctx(), env.abs("seq10/lgt"), types.AddRequest{
+		Src:     src,
+		Classes: types.ClassRules{{Pattern: "render", Class: "image"}, {Pattern: "cache", Class: "volatile"}},
+		Subassets: types.SubassetRules{
+			{Name: "scene", Template: "scene.hip", Flags: []types.SubassetFlag{types.SubassetPrimary}},
+			{Name: "thumb", Template: "thumb.jpg", Flags: []types.SubassetFlag{types.SubassetPreview}},
+			{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr"},
+			{Name: "junk", Template: "cache/junk.bin"},
+		},
+	})).String
+	lgt := env.branch("seq10/lgt")
+	isDetected := func(label string, want ...string) {
+		t.Helper()
+		got := env.commitSubassets(t, "seq10/lgt")
+		names := make([]string, len(got))
+		for i, d := range got {
+			names[i] = d.Name
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s: subassets %v, want %v", label, names, want)
+		}
+	}
+	isDetected("the first commit", "scene", "thumb")
+
+	for _, frame := range []string{"render/beauty/beauty.1001.exr", "render/beauty/beauty.1002.exr", "render/diffuse/diffuse.1001.exr", "render/diffuse/diffuse.1004.exr", "cache/junk.bin"} {
+		writeFile(t, filepath.Join(ws, frame), frame)
+	}
+	must(env.client.Snapshot(ctx(), lgt, types.SnapshotRequest{Message: "render"}))
+	isDetected("a snapshot with renders", "aov_beauty", "aov_diffuse", "scene", "thumb")
+	for _, d := range env.commitSubassets(t, "seq10/lgt") {
+		if d.Name == "aov_diffuse" && (d.First != 1001 || d.Last != 1004 || d.Frames != 2 || d.Missing != 2) {
+			t.Errorf("aov_diffuse: %+v, want 1001-1004, 2 frames, 2 missing", d)
+		}
+	}
+
+	writeFile(t, filepath.Join(ws, "scene.hip"), "edited")
+	must(env.client.Snapshot(ctx(), lgt, types.SnapshotRequest{Message: "scene"}))
+	isDetected("a snapshot without new renders", "scene", "thumb")
+
+	writeFile(t, filepath.Join(ws, "render", "beauty", "beauty.1001.exr"), "v2")
+	must(env.client.Tag(ctx(), lgt, types.TagRequest{Family: "review"}))
+	isDetected("the tag of a changed branch", "aov_beauty", "scene", "thumb")
+}
+
+// A product's commit records the subassets of the product's rules, found in what the origin captured.
+func TestAProductCommitRecordsItsSubassets(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq10/lgt")
+	lgt := env.branch("seq10/lgt")
+	rules := types.SubassetRules{{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr", Flags: []types.SubassetFlag{types.SubassetPreview}}}
+	must(env.client.ProductAdd(ctx(), lgt, env.branch("seq10/render"), "render", types.ProductAddRequest{Create: true, Subassets: rules}))
+	writeFile(t, filepath.Join(env.workspaces["seq10/lgt"], "render", "render", "beauty", "beauty.1001.exr"), "frame")
+	must(env.client.Snapshot(ctx(), lgt, types.SnapshotRequest{Message: "render"}))
+
+	got := env.commitSubassets(t, "seq10/render")
+	if len(got) != 1 || got[0].Name != "aov_beauty" || got[0].Frames != 1 || !slices.Equal(got[0].Flags, rules[0].Flags) {
+		t.Errorf("the product commit's subassets: %+v, want aov_beauty, 1 frame, preview", got)
+	}
+}
+
+// commitSubassets reads, with a new client, the subassets of the head commit of assetPath's base branch.
+func (e *locksEnv) commitSubassets(t *testing.T, assetPath string) []types.DetectedSubasset {
+	t.Helper()
+	var subassets []types.DetectedSubasset
+	head := e.headCommitID(assetPath)
+	withCommitContext(t, newClient(t), e.branch(assetPath), func(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref) error {
+		asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
+		if err != nil {
+			return err
+		}
+		subassets = asset.Data.Commits[head].Subassets
+		return nil
+	})
+	return subassets
 }

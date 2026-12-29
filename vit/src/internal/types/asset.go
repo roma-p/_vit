@@ -53,6 +53,9 @@ type AssetCommit struct {
 	// Meta are held here while small; MetaFile says they live in their own store document.
 	Meta     Meta `json:"meta,omitempty"`
 	MetaFile bool `json:"meta_file,omitempty"`
+
+	// Subassets are the subassets found in the commit's content by its asset's rules, at its creation.
+	Subassets []DetectedSubasset `json:"subassets,omitempty"`
 }
 
 const snapshotIDLen = 4

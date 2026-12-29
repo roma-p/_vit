@@ -243,6 +243,10 @@ func (o *operationCommit) DBUpdate(
 		return err
 	}
 
+	subassets, err := blob.DetectSubassets(asset.Data.Subassets, blob.ContentFilePaths(o.contentNode))
+	if err != nil {
+		return err
+	}
 	o.NewCommitID, err = db.CommitBranch(
 		db.CommitBranchRequest{
 			Asset:              asset.Data,
@@ -254,6 +258,7 @@ func (o *operationCommit) DBUpdate(
 			TimeStamp:          opctx.TimeStamp,
 			IsSnapshot:         o.IsSnapshot,
 			ProducedProducts:   produced, // pins product deps' RefResolved
+			Subassets:          subassets,
 		},
 	)
 	if err != nil {

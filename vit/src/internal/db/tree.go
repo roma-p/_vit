@@ -39,15 +39,16 @@ func GetJSONAssetFromRef(
 }
 
 type AddAssetToTreeRequest struct {
-	RepoRef           *types.RepoRef
-	TreePath          string
-	BlobBranch        string
-	ContentRootHash   string
-	BaselineTimeStamp time.Time
-	Attrs             map[string]string
-	Mount             string              // UID of the mount the asset is created on, none for master
-	Classes           types.ClassRules    // the rules giving its files their class
-	Subassets         types.SubassetRules // the rules naming the parts of its content
+	RepoRef              *types.RepoRef
+	TreePath             string
+	BlobBranch           string
+	ContentRootHash      string
+	BaselineTimeStamp    time.Time
+	Attrs                map[string]string
+	Mount                string                   // UID of the mount the asset is created on, none for master
+	Classes              types.ClassRules         // the rules giving its files their class
+	Subassets            types.SubassetRules      // the rules naming the parts of its content
+	FirstCommitSubassets []types.DetectedSubasset // the subassets found in the first commit's content
 }
 
 func AddAssetToTree(
@@ -73,6 +74,7 @@ func AddAssetToTree(
 		request.BlobBranch,
 		request.ContentRootHash,
 		request.BaselineTimeStamp,
+		request.FirstCommitSubassets,
 	); err != nil {
 		return nil, nil, err
 	}

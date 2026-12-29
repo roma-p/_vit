@@ -230,19 +230,24 @@ func (o *operationAdd) DBUpdate(
 ) error {
 	o.baselineTimeStamp = fsutil.ServerNow(fsutil.PathOS(o.RepoRef.Path, ".vit"))
 
+	subassets, err := blob.DetectSubassets(o.Subassets, blob.ContentFilePaths(o.contentNode))
+	if err != nil {
+		return err
+	}
 	asset, node, err := db.AddAssetToTree(
 		ctx,
 		opctx,
 		db.AddAssetToTreeRequest{
-			RepoRef:           o.RepoRef,
-			TreePath:          o.AssetPath,
-			BlobBranch:        o.blobPathBranch,
-			ContentRootHash:   o.contentNode.ContentHash,
-			BaselineTimeStamp: o.baselineTimeStamp,
-			Attrs:             o.Attrs,
-			Mount:             o.mount.UID,
-			Classes:           o.Classes,
-			Subassets:         o.Subassets,
+			RepoRef:              o.RepoRef,
+			TreePath:             o.AssetPath,
+			BlobBranch:           o.blobPathBranch,
+			ContentRootHash:      o.contentNode.ContentHash,
+			BaselineTimeStamp:    o.baselineTimeStamp,
+			Attrs:                o.Attrs,
+			Mount:                o.mount.UID,
+			Classes:              o.Classes,
+			Subassets:            o.Subassets,
+			FirstCommitSubassets: subassets,
 		},
 	)
 	if err != nil {
