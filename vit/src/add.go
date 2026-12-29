@@ -64,6 +64,7 @@ func (c *Client) Add(
 		op.Meta = req.Meta
 		op.Mount = req.Mount
 		op.Classes = req.Classes
+		op.Subassets = req.Subassets
 
 		if err := c.runTransaction(
 			ctx,
@@ -96,8 +97,9 @@ type operationAdd struct {
 	Attrs     map[string]string
 	Branches  []string
 	Meta      map[string]json.RawMessage
-	Mount     string           // name of the mount the asset is created on, none for master
-	Classes   types.ClassRules // the rules giving its files their class
+	Mount     string              // name of the mount the asset is created on, none for master
+	Classes   types.ClassRules    // the rules giving its files their class
+	Subassets types.SubassetRules // the rules naming the parts of its content
 
 	// filled at Validate
 	closestPathFound string
@@ -160,6 +162,9 @@ func (o *operationAdd) Validate(
 		return err
 	}
 	if err := opctx.RefConfigs[o.RepoRef.UID].CheckClassRules(o.Classes); err != nil {
+		return err
+	}
+	if err := blob.CheckSubassetRules(o.Subassets); err != nil {
 		return err
 	}
 
@@ -237,6 +242,7 @@ func (o *operationAdd) DBUpdate(
 			Attrs:             o.Attrs,
 			Mount:             o.mount.UID,
 			Classes:           o.Classes,
+			Subassets:         o.Subassets,
 		},
 	)
 	if err != nil {

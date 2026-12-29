@@ -45,8 +45,9 @@ type AddAssetToTreeRequest struct {
 	ContentRootHash   string
 	BaselineTimeStamp time.Time
 	Attrs             map[string]string
-	Mount             string           // UID of the mount the asset is created on, none for master
-	Classes           types.ClassRules // the rules giving its files their class
+	Mount             string              // UID of the mount the asset is created on, none for master
+	Classes           types.ClassRules    // the rules giving its files their class
+	Subassets         types.SubassetRules // the rules naming the parts of its content
 }
 
 func AddAssetToTree(
@@ -78,6 +79,7 @@ func AddAssetToTree(
 
 	asset.Data.Mount = request.Mount
 	asset.Data.Classes = request.Classes
+	asset.Data.Subassets = request.Subassets
 	node, err := createAssetTreeNode(
 		ctx, opctx,
 		request.RepoRef,

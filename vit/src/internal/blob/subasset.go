@@ -10,8 +10,10 @@ import (
 )
 
 // CheckSubassetRules refuses rules with a template ParseTemplate refuses, a name using a variable its
-// template has not or holding a reserved character (/ , = [ ]), or an unknown flag.
+// template has not or holding a reserved character (/ , = [ ]), or an unknown flag; and a primary rule
+// (the file to open) unless it is the only one, on a file, with no variable: a commit has one primary.
 func CheckSubassetRules(rules types.SubassetRules) error {
+	primaries := 0
 	for _, r := range rules {
 		template, err := fsutil.ParseTemplate(r.Template)
 		if err != nil {
@@ -34,6 +36,17 @@ func CheckSubassetRules(rules types.SubassetRules) error {
 			if !isKnown {
 				return newErrSubassetRule("a subasset flag is preview or primary: "+string(flag), r)
 			}
+		}
+		if !slices.Contains(r.Flags, types.SubassetPrimary) {
+			continue
+		}
+		primaries++
+		if primaries > 1 {
+			return newErrSubassetRule("an asset has one primary subasset at most", r)
+		}
+		isOneFile := kindOf(template) == types.SubassetFile && len(template.Vars()) == 0
+		if !isOneFile {
+			return newErrSubassetRule("the primary subasset is one file, with no variable: "+r.Template, r)
 		}
 	}
 	return nil

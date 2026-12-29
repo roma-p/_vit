@@ -114,8 +114,9 @@ type LsResult struct {
 	Children    []LsChild     `json:"children,omitempty"`
 	Branches    []string      `json:"branches,omitempty"`
 	TagFamilies []LsTagFamily `json:"tag_families,omitempty"`
-	Mount       string        `json:"mount,omitempty"`   // asset: the name of its mount, none for master
-	Classes     ClassRules    `json:"classes,omitempty"` // asset: its class rules
+	Mount       string        `json:"mount,omitempty"`     // asset: the name of its mount, none for master
+	Classes     ClassRules    `json:"classes,omitempty"`   // asset: its class rules
+	Subassets   SubassetRules `json:"subassets,omitempty"` // asset: its subasset rules
 	Object      *LsObject     `json:"object,omitempty"`
 }
 
@@ -178,6 +179,13 @@ func (r *LsResult) ToStringSlice() []string {
 				rules[i] = rule.Pattern + "=" + rule.Class
 			}
 			out = append(out, "classes "+strings.Join(rules, ", "))
+		}
+		if len(r.Subassets) > 0 {
+			rules := make([]string, len(r.Subassets))
+			for i, rule := range r.Subassets {
+				rules[i] = rule.String()
+			}
+			out = append(out, "subassets "+strings.Join(rules, ", "))
 		}
 		for _, b := range r.Branches {
 			out = append(out, "branch  "+b)

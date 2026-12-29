@@ -13,12 +13,13 @@ type (
 )
 
 type Asset struct {
-	AssetUID string                  `json:"asset-uid"`
-	Commits  map[string]*AssetCommit `json:"commits"`
-	Branches map[string]*AssetCommit `json:"branches"`
-	Tags     TagsCollection          `json:"tags,omitempty"`
-	Mount    string                  `json:"mount,omitempty"`
-	Classes  ClassRules              `json:"classes,omitempty"` // the rules giving its files their class, set at its creation // UID of the mount point, none is master
+	AssetUID  string                  `json:"asset-uid"`
+	Commits   map[string]*AssetCommit `json:"commits"`
+	Branches  map[string]*AssetCommit `json:"branches"`
+	Tags      TagsCollection          `json:"tags,omitempty"`
+	Mount     string                  `json:"mount,omitempty"`
+	Classes   ClassRules              `json:"classes,omitempty"`   // the rules giving its files their class, set at its creation
+	Subassets SubassetRules           `json:"subassets,omitempty"` // the rules naming the parts of its content, set at its creation // UID of the mount point, none is master
 
 	// set at load time, not persisted, buffered data for ease
 	RepoUID   string `json:"-"`

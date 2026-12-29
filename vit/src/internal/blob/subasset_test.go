@@ -48,22 +48,37 @@ func TestTheSubassetsOfAContentAreDetected(t *testing.T) {
 }
 
 // Rules with a bad template, a name using a variable its template has not or holding a reserved
-// character, or an unknown flag are refused.
+// character, an unknown flag, or a primary that is not one file with no variable, or two, are refused;
+// previews are many.
 func TestSubassetRulesAreRefusedWhatTheyCannotHold(t *testing.T) {
 	valid := types.SubassetRules{{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr"}, {Name: "thumb", Template: "thumb.jpg", Flags: []types.SubassetFlag{types.SubassetPreview}}}
 	if err := CheckSubassetRules(valid); err != nil {
 		t.Errorf("valid rules: %v", err)
 	}
-	cases := map[string]types.SubassetRule{
-		"a bad template":       {Name: "aov", Template: "render/{aov"},
-		"a variable not there": {Name: "aov_{layer}", Template: "render/{aov}/{aov}.####.exr"},
-		"a reserved character": {Name: "a,b", Template: "a.exr"},
-		"an empty name":        {Name: "", Template: "a.exr"},
-		"an unknown flag":      {Name: "thumb", Template: "thumb.jpg", Flags: []types.SubassetFlag{"hidden"}},
+	primary := []types.SubassetFlag{types.SubassetPrimary}
+	cases := map[string]types.SubassetRules{
+		"a bad template":       {{Name: "aov", Template: "render/{aov"}},
+		"a variable not there": {{Name: "aov_{layer}", Template: "render/{aov}/{aov}.####.exr"}},
+		"a reserved character": {{Name: "a,b", Template: "a.exr"}},
+		"an empty name":        {{Name: "", Template: "a.exr"}},
+		"an unknown flag":      {{Name: "thumb", Template: "thumb.jpg", Flags: []types.SubassetFlag{"hidden"}}},
+		"a primary folder":     {{Name: "scene", Template: "scene/", Flags: primary}},
+		"a primary sequence":   {{Name: "scene", Template: "scene.####.hip", Flags: primary}},
+		"a primary variable":   {{Name: "scene", Template: "{name}.hip", Flags: primary}},
+		"two primaries":        {{Name: "scene", Template: "scene.hip", Flags: primary}, {Name: "comp", Template: "comp.nk", Flags: primary}},
 	}
-	for label, rule := range cases {
-		if err := CheckSubassetRules(types.SubassetRules{rule}); !types.IsErrCode(err, types.ErrInvalidInut) {
+	for label, rules := range cases {
+		if err := CheckSubassetRules(rules); !types.IsErrCode(err, types.ErrInvalidInut) {
 			t.Errorf("%s: %v, want %s", label, err, types.ErrInvalidInut)
 		}
+	}
+	previews := []types.SubassetFlag{types.SubassetPreview}
+	manyPreviews := types.SubassetRules{
+		{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr", Flags: previews},
+		{Name: "thumb", Template: "thumb.jpg", Flags: previews},
+		{Name: "scene", Template: "scene.hip", Flags: primary},
+	}
+	if err := CheckSubassetRules(manyPreviews); err != nil {
+		t.Errorf("many previews and one primary: %v", err)
 	}
 }

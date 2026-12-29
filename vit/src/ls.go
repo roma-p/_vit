@@ -123,6 +123,7 @@ func lsAsset(
 		TagFamilies: fams,
 		Mount:       mountName(opctx, repo.UID, asset.Data.Mount),
 		Classes:     asset.Data.Classes,
+		Subassets:   asset.Data.Subassets,
 	}, nil
 }
 
