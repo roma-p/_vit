@@ -30,11 +30,11 @@ func (c *Client) ProductAdd(
 			[]any{"mount", req.Mount},
 		)
 	}
-	areClassesWithoutCreate := len(req.Classes) > 0 && !req.Create
-	if areClassesWithoutCreate {
+	areRulesWithoutCreate := (len(req.Classes) > 0 || len(req.Subassets) > 0) && !req.Create
+	if areRulesWithoutCreate {
 		return nil, types.NewVitError(
 			types.ErrInvalidInut,
-			[]string{"classes are given only to a target created: pass --create, or no --classes"},
+			[]string{"class and subasset rules are given only to a target created: pass --create"},
 			[]any{"classes", req.Classes},
 		)
 	}
@@ -85,6 +85,7 @@ func (c *Client) ProductAdd(
 				Create:      req.Create,
 				Mount:       req.Mount,
 				Classes:     req.Classes,
+				Subassets:   req.Subassets,
 			}
 
 			if err := c.runTransaction(ctx, transaction.Request{
@@ -120,8 +121,9 @@ type operationProductAdd struct {
 	RefTarget   *types.Ref
 	ProductName string
 	Create      bool
-	Mount       string           // name of the mount to create the target on
-	Classes     types.ClassRules // the class rules to create the target with
+	Mount       string              // name of the mount to create the target on
+	Classes     types.ClassRules    // the class rules to create the target with
+	Subassets   types.SubassetRules // the subasset rules to create the target with
 
 	// filled at Prepare
 	addOp        *operationAdd // target asset to create: nested add op.
@@ -139,9 +141,9 @@ func (o *operationProductAdd) Prepare(
 	if err != nil {
 		return err
 	}
-	isCreationAsked := o.Mount != "" || len(o.Classes) > 0
+	isCreationAsked := o.Mount != "" || len(o.Classes) > 0 || len(o.Subassets) > 0
 	if assetExists && isCreationAsked {
-		if err := checkExistingTarget(ctx, opctx, o.RefTarget, o.Mount, o.Classes); err != nil {
+		if err := checkExistingTarget(ctx, opctx, o.RefTarget, o); err != nil {
 			return err
 		}
 	}
@@ -156,6 +158,7 @@ func (o *operationProductAdd) Prepare(
 		)
 		o.addOp.Mount = o.Mount
 		o.addOp.Classes = o.Classes
+		o.addOp.Subassets = o.Subassets
 	case assetExists && !branchExists:
 		o.createBranch = true
 	}
@@ -323,8 +326,8 @@ func productTargetState(
 }
 
 // checkExistingTarget refuses a target that exists already on another mount than the one named, or with
-// other class rules than the ones given: both are chosen once, when the asset is created.
-func checkExistingTarget(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref, mountName string, classes types.ClassRules) error {
+// other class or subasset rules than the ones given: they are chosen once, when the asset is created.
+func checkExistingTarget(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref, o *operationProductAdd) error {
 	asset, err := db.GetJSONAssetFromRef(ctx, opctx, ref, false)
 	if err != nil {
 		return err
@@ -333,23 +336,28 @@ func checkExistingTarget(ctx context.Context, opctx *opcontext.OperationContext,
 	if err != nil {
 		return err
 	}
-	isOnAnotherMount := mountName != "" && mount.Name != mountName
+	isOnAnotherMount := o.Mount != "" && mount.Name != o.Mount
 	if isOnAnotherMount {
 		return types.NewVitError(
 			types.ErrInvalidInut,
-			[]string{"the product target " + ref.AssetPath + " exists already, on the mount " + mount.Name + ", not " + mountName},
+			[]string{"the product target " + ref.AssetPath + " exists already, on the mount " + mount.Name + ", not " + o.Mount},
 			[]any{"target", ref.AssetPath, "mount", mount.Name},
 		)
 	}
-	hasOtherClasses := len(classes) > 0 && !slices.Equal(asset.Data.Classes, classes)
-	if hasOtherClasses {
+	hasOtherClasses := len(o.Classes) > 0 && !slices.Equal(asset.Data.Classes, o.Classes)
+	hasOtherSubassets := len(o.Subassets) > 0 && !sameSubassetRules(asset.Data.Subassets, o.Subassets)
+	if hasOtherClasses || hasOtherSubassets {
 		return types.NewVitError(
 			types.ErrInvalidInut,
-			[]string{"the product target " + ref.AssetPath + " exists already, with other class rules"},
-			[]any{"target", ref.AssetPath, "classes", asset.Data.Classes},
+			[]string{"the product target " + ref.AssetPath + " exists already, with other class or subasset rules"},
+			[]any{"target", ref.AssetPath, "classes", asset.Data.Classes, "subassets", asset.Data.Subassets},
 		)
 	}
 	return nil
+}
+
+func sameSubassetRules(a, b types.SubassetRules) bool {
+	return slices.EqualFunc(a, b, func(x, y types.SubassetRule) bool { return x.String() == y.String() })
 }
 
 func newErrProductTargetNotFound(ref *types.Ref, cause error) error {

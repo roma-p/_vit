@@ -115,6 +115,17 @@ the scene would not read what was snapshotted with it.
   without new renders has none, and the earlier ones keep theirs. A new branch has no moved file, made from a branch or a
   snapshot; `vit add` puts the source's moved files in the first commit only.
 
+## Subassets: the named parts of an asset
+
+- An asset names the parts of its content with ordered **subasset rules** `name[flags]=template`, given
+  at its creation: `vit add <path> <src> --subassets "scene[primary]=scene.hip,thumb[preview]=thumb.jpg,
+  aov_{aov}[preview]=render/{aov}/{aov}.####.exr"` (and `vit product add ... --create --subassets ...`).
+  A template is a folder (`proxy/`: every file under it), a file, or a sequence (`####` is the frame
+  number); `{var}` is a part of one name, and the name may use the template's variables (`aov_{aov}`
+  gives `aov_beauty`, `aov_diffuse`). Flags: `preview` (a thumbnail to show, many allowed), `primary`
+  (the file to open: one at most, a file with no variable). The last rule matching a file wins. `vit ls
+  <asset>` shows its rules.
+
 ## Mount points: a repo on several disks
 
 A studio puts scenes on a fast disk and caches on a big slow one; a repo can span both.

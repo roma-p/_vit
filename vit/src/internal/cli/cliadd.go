@@ -14,6 +14,7 @@ func buildAddArgParser() *clicore.CmdParser {
 	ret.AddArgCommaString("attr", "comma-separated attributes to set at init, as key=value")
 	addMetaFlags(ret, "of every new branch")
 	_ = ret.AddArgCommaString("classes", "comma-separated class rules, as pattern=class, the last matching one winning")
+	_ = ret.AddArgString("subassets", "", "comma-separated subasset rules, as name[flags]=template")
 	_ = ret.AddArgString("mount", "", "the mount to create the asset on (vit mount ls), master by default")
 	return ret
 }
@@ -31,12 +32,17 @@ func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParse
 	if err != nil {
 		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
 	}
+	subassets, err := parseSubassetRules(*argParser.GetFlag("subassets").(*string))
+	if err != nil {
+		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
+	}
 	return client.Add(ctx, argParser.GetArg("assetPath"), types.AddRequest{
-		Src:      argParser.GetArg("src"),
-		Branches: argParser.GetCommaString("branches"),
-		Attrs:    attrs,
-		Meta:     meta,
-		Mount:    *argParser.GetFlag("mount").(*string),
-		Classes:  classes,
+		Src:       argParser.GetArg("src"),
+		Branches:  argParser.GetCommaString("branches"),
+		Attrs:     attrs,
+		Meta:      meta,
+		Mount:     *argParser.GetFlag("mount").(*string),
+		Classes:   classes,
+		Subassets: subassets,
 	})
 }

@@ -67,3 +67,30 @@ func TestAnAssetIsRefusedBadSubassetRules(t *testing.T) {
 		}
 	}
 }
+
+// A product created with subasset rules keeps them; rules without --create, or other rules than the ones
+// of a target that exists already, are refused.
+func TestAProductIsCreatedWithItsSubassetRules(t *testing.T) {
+	env := newLocksEnv(t)
+	env.add("seq10/lgt")
+	lgt := env.branch("seq10/lgt")
+	rules := types.SubassetRules{{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr", Flags: []types.SubassetFlag{types.SubassetPreview}}}
+	target := env.branch("seq10/render")
+
+	if _, err := env.client.ProductAdd(ctx(), lgt, target, "render", types.ProductAddRequest{Subassets: rules}); !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("rules without --create: %v, want %s", err, types.ErrInvalidInut)
+	}
+	withRules := types.ProductAddRequest{Create: true, Subassets: rules}
+	must(env.client.ProductAdd(ctx(), lgt, target, "render", withRules))
+	if product := must(env.client.Ls(ctx(), env.abs("seq10/render"), types.LsRequest{})); len(product.Subassets) != 1 || product.Subassets[0].String() != rules[0].String() {
+		t.Errorf("the product's rules: %+v, want %+v", product.Subassets, rules)
+	}
+
+	env.add("seq10/cmp")
+	cmp := env.branch("seq10/cmp")
+	other := types.ProductAddRequest{Create: true, Subassets: types.SubassetRules{{Name: "beauty", Template: "beauty.####.exr"}}}
+	if _, err := env.client.ProductAdd(ctx(), cmp, target, "render", other); !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("other rules for a target that exists: %v, want %s", err, types.ErrInvalidInut)
+	}
+	must(env.client.ProductAdd(ctx(), cmp, target, "render", withRules))
+}

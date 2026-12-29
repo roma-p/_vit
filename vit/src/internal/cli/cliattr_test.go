@@ -57,3 +57,26 @@ func TestClassRulesAreReadInTheirOrder(t *testing.T) {
 		}
 	}
 }
+
+// Subasset rules are read name[flags]=template, split on the commas outside brackets, in their order; an
+// item without = or with a bracket unclosed is refused.
+func TestSubassetRulesAreReadInTheirOrder(t *testing.T) {
+	got, err := parseSubassetRules("scene[primary]=scene.hip, thumb[preview,primary]=thumb.jpg,aov_{aov}=render/{aov}/{aov}.####.exr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"scene[primary]=scene.hip", "thumb[preview,primary]=thumb.jpg", "aov_{aov}=render/{aov}/{aov}.####.exr"}
+	if len(got) != len(want) {
+		t.Fatalf("parseSubassetRules = %+v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i].String() != want[i] {
+			t.Errorf("rule %d = %q, want %q", i, got[i].String(), want[i])
+		}
+	}
+	for _, s := range []string{"scene.hip", "thumb[preview=thumb.jpg"} {
+		if _, err := parseSubassetRules(s); err == nil {
+			t.Errorf("parseSubassetRules(%q) took it", s)
+		}
+	}
+}

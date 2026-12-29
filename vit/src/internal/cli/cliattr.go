@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"vit"
@@ -97,4 +98,47 @@ func parseClassRules(args []string) (types.ClassRules, error) {
 		rules = append(rules, types.ClassRule{Pattern: kv[0], Class: kv[1]})
 	}
 	return rules, nil
+}
+
+// parseSubassetRules reads subasset rules name[flag,...]=template, separated by commas outside brackets,
+// in their order.
+func parseSubassetRules(s string) (types.SubassetRules, error) {
+	var rules types.SubassetRules
+	for _, item := range splitOutsideBrackets(s) {
+		left, template, ok := strings.Cut(item, "=")
+		if !ok {
+			return nil, fmt.Errorf("expected name[flags]=template, got %q", item)
+		}
+		name, flags, hasFlags := strings.Cut(left, "[")
+		rule := types.SubassetRule{Name: strings.TrimSpace(name), Template: strings.TrimSpace(template)}
+		if hasFlags {
+			if !strings.HasSuffix(flags, "]") {
+				return nil, fmt.Errorf("a bracket is not closed in %q", item)
+			}
+			for _, flag := range strings.Split(strings.TrimSuffix(flags, "]"), ",") {
+				rule.Flags = append(rule.Flags, types.SubassetFlag(strings.TrimSpace(flag)))
+			}
+		}
+		rules = append(rules, rule)
+	}
+	return rules, nil
+}
+
+// splitOutsideBrackets splits s on the commas that are not between brackets, dropping empty items.
+func splitOutsideBrackets(s string) []string {
+	var items []string
+	depth, start := 0, 0
+	for i, c := range s {
+		switch {
+		case c == '[':
+			depth++
+		case c == ']' && depth > 0:
+			depth--
+		case c == ',' && depth == 0:
+			items = append(items, s[start:i])
+			start = i + 1
+		}
+	}
+	items = append(items, s[start:])
+	return slices.DeleteFunc(items, func(item string) bool { return strings.TrimSpace(item) == "" })
 }
