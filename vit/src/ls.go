@@ -2,6 +2,8 @@ package vit
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"vit/internal/cache"
@@ -30,7 +32,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
 		if strings.Contains(p, "@") {
 			var err error
-			out, err = lsObject(ctx, opctx, p, req.Lineage)
+			out, err = lsObject(ctx, opctx, p, req)
 			return err
 		}
 
@@ -54,7 +56,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 				return nil
 			}
 		}
-		out, err = lsObject(ctx, opctx, p, req.Lineage)
+		out, err = lsObject(ctx, opctx, p, req)
 		return err
 	})
 	if err != nil {
@@ -131,8 +133,9 @@ func lsObject(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	pathOrRef string,
-	lineageDepth int,
+	req types.LsRequest,
 ) (*types.LsResult, error) {
+	lineageDepth := req.Lineage
 	ref, err := workspace.ResolveRefFromPath(ctx, opctx, pathOrRef)
 	if err != nil {
 		return nil, err
@@ -176,6 +179,13 @@ func lsObject(
 	}
 
 	wsPath, _, _ := workspace.ResolveWorkspacePathFromRef(opctx, ref.RepoPath, ref)
+	subassets := commit.Subassets
+	if ref.RefType == types.RefTypeBranch {
+		subassets, err = branchSubassets(ctx, opctx, asset.Data, ref, wsPath, req.Subassets)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	return &types.LsResult{
 		Kind: "object",
@@ -184,6 +194,7 @@ func lsObject(
 			Ref:           ref,
 			WorkspacePath: wsPath,
 			Mount:         mountName(opctx, ref.RepoUID, asset.Data.Mount),
+			Subassets:     subassets,
 			Author:        commit.Author,
 			Timestamp:     commit.Timestamp,
 			Size:          size,
@@ -193,6 +204,30 @@ func lsObject(
 			Lineage:       lineage,
 		},
 	}, nil
+}
+
+// branchSubassets detects, when asked, the subassets a snapshot of the branch would record now: in its
+// workspace, its dependencies and ignored files left out. None when not asked: a branch records none.
+func branchSubassets(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	asset *types.Asset,
+	ref *types.Ref,
+	wsPath string,
+	isAsked bool,
+) ([]types.DetectedSubasset, error) {
+	if !isAsked || len(asset.Subassets) == 0 || wsPath == "" {
+		return nil, nil
+	}
+	branch, err := db.GetBranchCommit(asset, ref.BranchName)
+	if err != nil {
+		return nil, err
+	}
+	onTheBranch, err := fsutil.NewDirStatFromDir(ctx, wsPath, versionedOnly(opctx, asset, branch.Dependencies))
+	if err != nil {
+		return nil, workspace.NewErrUntrackedFile(ref.RelativePath())
+	}
+	return blob.DetectSubassets(asset.Subassets, slices.Collect(maps.Keys(onTheBranch.Data)))
 }
 
 // mountName names the mount uid of the repo repoUID on this site: none for master, the uid itself for a

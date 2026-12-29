@@ -1,6 +1,9 @@
 package types
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // SubassetRule declares subassets of an asset: the files its Template matches, named Name. A template is
 // a folder (ending with /: every file under it), a file, or a sequence (#### standing for the frame
@@ -54,4 +57,24 @@ type DetectedSubasset struct {
 	Last    int            `json:"last,omitempty"`
 	Frames  int            `json:"frames,omitempty"`
 	Missing int            `json:"missing,omitempty"`
+}
+
+// Describe writes the subasset on one line: name, kind, path, a sequence's range, frames and missing ones,
+// its flags.
+func (d DetectedSubasset) Describe() string {
+	line := fmt.Sprintf("%-14s %-8s %s", d.Name, d.Kind, d.Path)
+	if d.Kind == SubassetSequence {
+		line += fmt.Sprintf("  %d-%d, %d frames", d.First, d.Last, d.Frames)
+		if d.Missing > 0 {
+			line += fmt.Sprintf(", %d missing", d.Missing)
+		}
+	}
+	if len(d.Flags) > 0 {
+		flags := make([]string, len(d.Flags))
+		for i, f := range d.Flags {
+			flags[i] = string(f)
+		}
+		line += "  [" + strings.Join(flags, ",") + "]"
+	}
+	return line
 }

@@ -132,12 +132,14 @@ type LsTagFamily struct {
 }
 
 type LsObject struct {
-	Ref           *Ref      `json:"ref"`
-	WorkspacePath string    `json:"workspace_path,omitempty"`
-	Mount         string    `json:"mount,omitempty"` // the name of its asset's mount, none for master
-	Author        string    `json:"author"`
-	Timestamp     time.Time `json:"timestamp"`
-	Size          int64     `json:"size"`
+	Ref           *Ref   `json:"ref"`
+	WorkspacePath string `json:"workspace_path,omitempty"`
+	Mount         string `json:"mount,omitempty"` // the name of its asset's mount, none for master
+	// Subassets are the object's: a commit's or a tag's recorded, a branch's detected when asked.
+	Subassets []DetectedSubasset `json:"subassets,omitempty"`
+	Author    string             `json:"author"`
+	Timestamp time.Time          `json:"timestamp"`
+	Size      int64              `json:"size"`
 	// Dependencies is the object's forward graph: both its sources (inputs it
 	// consumes) and its products (outputs it produces into).
 	Dependencies *DepGraph `json:"dependencies,omitempty"`
@@ -209,6 +211,12 @@ func (r *LsResult) ToStringSlice() []string {
 		}
 		if o.Mount != "" {
 			out = append(out, fmt.Sprintf("  mount  : %s", o.Mount))
+		}
+		if len(o.Subassets) > 0 {
+			out = append(out, "  subassets:")
+			for _, s := range o.Subassets {
+				out = append(out, "    "+s.Describe())
+			}
 		}
 		out = append(out,
 			fmt.Sprintf("  author : %s", o.Author),

@@ -125,6 +125,10 @@ the scene would not read what was snapshotted with it.
   gives `aov_beauty`, `aov_diffuse`). Flags: `preview` (a thumbnail to show, many allowed), `primary`
   (the file to open: one at most, a file with no variable). The last rule matching a file wins. `vit ls
   <asset>` shows its rules.
+- Every commit records the subassets found in its content (a snapshot, a tag of a changed branch, an
+  add's first commit, a product's commit). `vit ls <object>` lists them with their paths relative to the
+  object's folder, a sequence's frame range and missing frames, and flags. A branch records none:
+  `vit ls <branch> --subassets` detects them in its workspace now, as a snapshot would.
 
 ## Mount points: a repo on several disks
 

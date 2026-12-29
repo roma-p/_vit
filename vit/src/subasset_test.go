@@ -183,3 +183,54 @@ func (e *locksEnv) commitSubassets(t *testing.T, assetPath string) []types.Detec
 	})
 	return subassets
 }
+
+// ls of a snapshot or a tag lists the subassets its commit recorded; ls of a branch lists none unless asked,
+// then those its workspace holds now, ignored files left out.
+func TestLsListsTheSubassetsOfAnObject(t *testing.T) {
+	env := newLocksEnv(t)
+	must(env.client.ClassAdd(ctx(), env.repoPath, "volatile", types.PolicyIgnore))
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "scene.hip"), "scene")
+	ws := must(env.client.Add(ctx(), env.abs("seq10/lgt"), types.AddRequest{
+		Src:     src,
+		Classes: types.ClassRules{{Pattern: "cache", Class: "volatile"}},
+		Subassets: types.SubassetRules{
+			{Name: "scene", Template: "scene.hip", Flags: []types.SubassetFlag{types.SubassetPrimary}},
+			{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr"},
+			{Name: "junk", Template: "cache/junk.bin"},
+		},
+	})).String
+	lgt := env.branch("seq10/lgt")
+	for _, frame := range []string{"render/beauty/beauty.1001.exr", "render/beauty/beauty.1003.exr", "cache/junk.bin"} {
+		writeFile(t, filepath.Join(ws, frame), frame)
+	}
+	names := func(r *types.LsResult) []string {
+		var out []string
+		for _, s := range r.Object.Subassets {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+
+	if branch := must(env.client.Ls(ctx(), lgt, types.LsRequest{})); len(branch.Object.Subassets) != 0 {
+		t.Errorf("a branch lists subassets unasked: %v", names(branch))
+	}
+	if branch := must(env.client.Ls(ctx(), lgt, types.LsRequest{Subassets: true})); !slices.Equal(names(branch), []string{"aov_beauty", "scene"}) {
+		t.Errorf("a branch's subassets now: %v, want aov_beauty and scene", names(branch))
+	}
+
+	must(env.client.Tag(ctx(), lgt, types.TagRequest{Family: "review"}))
+	tag := must(env.client.Ls(ctx(), env.abs("seq10/lgt")+"@tag=review", types.LsRequest{}))
+	if !slices.Equal(names(tag), []string{"aov_beauty", "scene"}) {
+		t.Errorf("the tag's subassets: %v, want aov_beauty and scene", names(tag))
+	}
+	lines := tag.ToStringSlice()
+	for _, want := range []string{
+		"    aov_beauty     sequence render/beauty/beauty.####.exr  1001-1003, 2 frames, 1 missing",
+		"    scene          file     scene.hip  [primary]",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("ls of the tag reads %q, want the line %q", lines, want)
+		}
+	}
+}
