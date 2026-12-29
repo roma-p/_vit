@@ -1,0 +1,113 @@
+package vit
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"vit/internal/types"
+)
+
+// ls of a part of a tag reads it from the tag's commit: a subasset with its frames and path, a folder with
+// its files and their sizes, the root, a file with its subasset and class; an unknown one is not found.
+func TestLsListsAPartOfATag(t *testing.T) {
+	env, lgt := newInnerEnv(t)
+	must(env.client.Tag(ctx(), lgt, types.TagRequest{Family: "publish"}))
+	tag := env.abs("seq10/lgt") + "@tag=publish"
+	presented := env.abs("seq10/lgt/tags/publish/publish-001")
+
+	beauty := must(env.client.Ls(ctx(), tag+"#aov_beauty", types.LsRequest{}))
+	if beauty.Kind != "subasset" || beauty.Subasset.First != 1001 || beauty.Subasset.Last != 1003 || beauty.Subasset.Missing != 1 {
+		t.Errorf("#aov_beauty: %+v", beauty.Subasset)
+	}
+	if want := filepath.Join(presented, "render", "beauty", "beauty.####.exr"); beauty.Subasset.AbsPath != want {
+		t.Errorf("#aov_beauty is at %q, want %q", beauty.Subasset.AbsPath, want)
+	}
+	if !strings.HasSuffix(beauty.Path, "@tag=publish@name=001#aov_beauty") {
+		t.Errorf("#aov_beauty is named %q, want the tag's name and the subasset", beauty.Path)
+	}
+
+	isListed := func(inner string, want ...string) {
+		t.Helper()
+		r := must(env.client.Ls(ctx(), tag+inner, types.LsRequest{}))
+		var got []string
+		for _, e := range r.Entries {
+			if e.IsDir {
+				got = append(got, e.Name+"/")
+				continue
+			}
+			got = append(got, e.Name)
+		}
+		if r.Kind != "folder" || !slices.Equal(got, want) {
+			t.Errorf("%s: %s %v, want a folder of %v", inner, r.Kind, got, want)
+		}
+	}
+	isListed("::", "render/", "scene.hip")
+	isListed("::render", "beauty/")
+	isListed("::render/beauty/", "beauty.1001.exr", "beauty.1003.exr")
+
+	frame := must(env.client.Ls(ctx(), tag+"::render/beauty/beauty.1003.exr", types.LsRequest{}))
+	isFrame := frame.Kind == "file" && frame.File.Size == int64(len("render/beauty/beauty.1003.exr")) &&
+		frame.File.Subasset == "aov_beauty" && frame.File.Class == "image" && frame.File.Policy == types.PolicyMove
+	if !isFrame {
+		t.Errorf("a frame: %s %+v", frame.Kind, frame.File)
+	}
+	if want := filepath.Join(presented, "render", "beauty", "beauty.1003.exr"); frame.File.AbsPath != want {
+		t.Errorf("the frame is at %q, want %q", frame.File.AbsPath, want)
+	}
+
+	lines := append(beauty.ToStringSlice(), frame.ToStringSlice()...)
+	for _, want := range []string{"  kind   : sequence", "  frames : 1001-1003, 2 frames, 1 missing", "  subasset : aov_beauty", "  class    : image (move)"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("ls reads %q, want the line %q", lines, want)
+		}
+	}
+
+	for _, missing := range []string{"#aov_spec", "::render/beauty/beauty.2000.exr", "::comp"} {
+		if _, err := env.client.Ls(ctx(), tag+missing, types.LsRequest{}); !types.IsErrCode(err, types.ErrPathNotFound) {
+			t.Errorf("%s: %v, want %s", missing, err, types.ErrPathNotFound)
+		}
+	}
+}
+
+// ls of a part of a branch reads it from its workspace, its subassets detected now.
+func TestLsListsAPartOfABranch(t *testing.T) {
+	env, lgt := newInnerEnv(t)
+	beauty := must(env.client.Ls(ctx(), lgt+"#aov_beauty", types.LsRequest{}))
+	if beauty.Kind != "subasset" || beauty.Subasset.Frames != 2 {
+		t.Errorf("#aov_beauty: %+v", beauty.Subasset)
+	}
+	folder := must(env.client.Ls(ctx(), lgt+"::render/beauty", types.LsRequest{}))
+	if folder.Kind != "folder" || len(folder.Entries) != 2 || folder.Entries[0].Name != "beauty.1001.exr" {
+		t.Errorf("::render/beauty: %s %+v", folder.Kind, folder.Entries)
+	}
+	scene := must(env.client.Ls(ctx(), lgt+"::scene.hip", types.LsRequest{}))
+	if scene.Kind != "file" || scene.File.Subasset != "scene" || scene.File.Class != "default" {
+		t.Errorf("::scene.hip: %s %+v", scene.Kind, scene.File)
+	}
+	if _, err := env.client.Ls(ctx(), lgt+"::comp", types.LsRequest{}); !types.IsErrCode(err, types.ErrPathNotFound) {
+		t.Errorf("::comp: %v, want %s", err, types.ErrPathNotFound)
+	}
+}
+
+// -- FILE LOCAL -------------------------------------------------------------
+
+func newInnerEnv(t *testing.T) (*locksEnv, string) {
+	env := newLocksEnv(t)
+	must(env.client.ClassAdd(ctx(), env.repoPath, "image", types.PolicyMove))
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "scene.hip"), "scene")
+	ws := must(env.client.Add(ctx(), env.abs("seq10/lgt"), types.AddRequest{
+		Src:     src,
+		Classes: types.ClassRules{{Pattern: "render", Class: "image"}},
+		Subassets: types.SubassetRules{
+			{Name: "scene", Template: "scene.hip", Flags: []types.SubassetFlag{types.SubassetPrimary}},
+			{Name: "aov_{aov}", Template: "render/{aov}/{aov}.####.exr"},
+		},
+	})).String
+	for _, frame := range []string{"render/beauty/beauty.1001.exr", "render/beauty/beauty.1003.exr"} {
+		writeFile(t, filepath.Join(ws, frame), frame)
+	}
+	return env, env.branch("seq10/lgt")
+}

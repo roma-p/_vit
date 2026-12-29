@@ -161,6 +161,25 @@ func ContentNodeToDirStatSlice(n *types.ContentNode, blobRoot string) []*types.D
 	return out
 }
 
+// ContentNodeAt returns the folder at path of a content, nil when it has none; the root for an empty path.
+func ContentNodeAt(root *types.ContentNode, path string) *types.ContentNode {
+	node := root
+	for _, name := range fsutil.SplitInternal(path) {
+		var next *types.ContentNode
+		for _, c := range node.Children {
+			if c.Name == name {
+				next = c
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		node = next
+	}
+	return node
+}
+
 // ContentFilePaths returns the paths of the files of a content node, relative to it.
 func ContentFilePaths(n *types.ContentNode) []string {
 	var paths []string

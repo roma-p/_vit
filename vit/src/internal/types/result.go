@@ -118,6 +118,32 @@ type LsResult struct {
 	Classes     ClassRules    `json:"classes,omitempty"`   // asset: its class rules
 	Subassets   SubassetRules `json:"subassets,omitempty"` // asset: its subasset rules
 	Object      *LsObject     `json:"object,omitempty"`
+	Subasset    *LsSubasset   `json:"subasset,omitempty"` // subasset: a part of an object, ref#name
+	Entries     []LsEntry     `json:"entries,omitempty"`  // folder: a folder of an object, ref::path
+	File        *LsFile       `json:"file,omitempty"`     // file: a file of an object, ref::path
+}
+
+// LsSubasset is a subasset of an object, with its path in the object's folder (none when not presented).
+type LsSubasset struct {
+	DetectedSubasset
+	AbsPath string `json:"abs_path,omitempty"`
+}
+
+// LsEntry is a file or a folder of a folder of an object.
+type LsEntry struct {
+	Name  string `json:"name"`
+	IsDir bool   `json:"is_dir,omitempty"`
+	Size  int64  `json:"size,omitempty"`
+}
+
+// LsFile is a file of an object: its size, path in the object's folder, subasset and class.
+type LsFile struct {
+	Path     string           `json:"path"`
+	AbsPath  string           `json:"abs_path,omitempty"`
+	Size     int64            `json:"size"`
+	Subasset string           `json:"subasset,omitempty"`
+	Class    string           `json:"class"`
+	Policy   VersioningPolicy `json:"policy"`
 }
 
 type LsChild struct {
@@ -200,6 +226,41 @@ func (r *LsResult) ToStringSlice() []string {
 			out = append(out, line)
 		}
 		return out
+	case "subasset":
+		s := r.Subasset
+		out := []string{r.Path, "  kind   : " + string(s.Kind), "  path   : " + orRelative(s.AbsPath, s.Path)}
+		if s.Kind == SubassetSequence {
+			frames := fmt.Sprintf("  frames : %d-%d, %d frames", s.First, s.Last, s.Frames)
+			if s.Missing > 0 {
+				frames += fmt.Sprintf(", %d missing", s.Missing)
+			}
+			out = append(out, frames)
+		}
+		if len(s.Flags) > 0 {
+			flags := make([]string, len(s.Flags))
+			for i, f := range s.Flags {
+				flags[i] = string(f)
+			}
+			out = append(out, "  flags  : "+strings.Join(flags, ","))
+		}
+		return out
+	case "folder":
+		out := make([]string, 0, len(r.Entries))
+		for _, e := range r.Entries {
+			if e.IsDir {
+				out = append(out, e.Name+"/")
+				continue
+			}
+			out = append(out, fmt.Sprintf("%-24s %s", e.Name, humanSize(e.Size)))
+		}
+		return out
+	case "file":
+		f := r.File
+		out := []string{r.Path, "  path     : " + orRelative(f.AbsPath, f.Path), "  size     : " + humanSize(f.Size)}
+		if f.Subasset != "" {
+			out = append(out, "  subasset : "+f.Subasset)
+		}
+		return append(out, fmt.Sprintf("  class    : %s (%s)", f.Class, f.Policy))
 	case "object":
 		o := r.Object
 		if o == nil {
@@ -328,6 +389,13 @@ func resolvedLabel(r *Ref) string {
 
 func sameRefObject(a, b *Ref) bool {
 	return a.RepoUID == b.RepoUID && a.AssetPath == b.AssetPath && a.ObjectPath() == b.ObjectPath()
+}
+
+func orRelative(abs, rel string) string {
+	if abs != "" {
+		return abs
+	}
+	return rel
 }
 
 func humanSize(n int64) string {

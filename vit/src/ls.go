@@ -3,12 +3,14 @@ package vit
 import (
 	"context"
 	"maps"
+	"os"
 	"slices"
 	"sort"
 	"strings"
 	"vit/internal/cache"
 
 	"vit/internal/blob"
+	"vit/internal/config"
 	"vit/internal/db"
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -30,7 +32,7 @@ func (c *Client) Ls(ctx context.Context, path string, req types.LsRequest) (*typ
 
 	var out *types.LsResult
 	err := c.withOperation(ctx, path, func(opctx *opcontext.OperationContext, p string) error {
-		if strings.Contains(p, "@") {
+		if strings.Contains(p, "@") || types.HasInner(p) {
 			var err error
 			out, err = lsObject(ctx, opctx, p, req)
 			return err
@@ -136,7 +138,7 @@ func lsObject(
 	req types.LsRequest,
 ) (*types.LsResult, error) {
 	lineageDepth := req.Lineage
-	ref, err := workspace.ResolveRefFromPath(ctx, opctx, pathOrRef)
+	ref, err := workspace.ResolveRefWithInner(ctx, opctx, pathOrRef)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +146,7 @@ func lsObject(
 	if err != nil {
 		return nil, err
 	}
-	_, commitID, err := db.ResolveCommitForDependency(asset.Data, ref)
+	pinned, commitID, err := db.ResolveCommitForDependency(asset.Data, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +154,6 @@ func lsObject(
 	if err != nil {
 		return nil, err
 	}
-
 	if ref.RefType == types.RefTypeCommit {
 		if ref.CommitID == "" {
 			ref.CommitID = commitID
@@ -160,6 +161,12 @@ func lsObject(
 		if commit.IsSnapshot {
 			ref.SnapshotKey = commit.SnapshotKey(commitID)
 		}
+	}
+	if ref.InnerType != types.InnerNone {
+		if ref.RefType == types.RefTypeTag {
+			ref.TagName = pinned.TagName
+		}
+		return lsInner(ctx, opctx, ref, asset.Data, commit)
 	}
 
 	size, err := contentSize(ref.RepoPath, ref.AssetPath, commit.Content)
@@ -260,4 +267,144 @@ func sumContentSize(n *types.ContentNode) int64 {
 		s += sumContentSize(c)
 	}
 	return s
+}
+
+// lsInner lists the part of an object its ref names: a subasset, or a folder or a file of the object. A
+// commit or a tag is read from its commit (its content and the subassets it recorded), with no walk; a
+// branch from its workspace, its subassets detected now.
+func lsInner(ctx context.Context, opctx *opcontext.OperationContext, ref *types.Ref, asset *types.Asset, commit *types.AssetCommit) (*types.LsResult, error) {
+	wsPath, _, _ := workspace.ResolveWorkspacePathFromRef(opctx, ref.RepoPath, ref)
+	result := &types.LsResult{Path: ref.SnapshotPath() + ref.InnerPath()}
+	isBranch := ref.RefType == types.RefTypeBranch
+
+	if ref.InnerType == types.InnerSubasset {
+		subassets := commit.Subassets
+		if isBranch {
+			var err error
+			subassets, err = branchSubassets(ctx, opctx, asset, ref, wsPath, true)
+			if err != nil {
+				return nil, err
+			}
+		}
+		at := slices.IndexFunc(subassets, func(s types.DetectedSubasset) bool { return s.Name == ref.Inner })
+		if at < 0 {
+			return nil, newErrNoSubasset(ref, subassets)
+		}
+		result.Kind = "subasset"
+		result.Subasset = &types.LsSubasset{DetectedSubasset: subassets[at], AbsPath: absIn(wsPath, subassets[at].Path)}
+		return result, nil
+	}
+
+	if isBranch {
+		return lsBranchPath(result, ref, asset, opctx, wsPath)
+	}
+	content, err := blob.LoadContentTree(ref.RepoPath, ref.AssetPath, commit.Content)
+	if err != nil {
+		return nil, err
+	}
+	if folder := blob.ContentNodeAt(content, ref.Inner); folder != nil {
+		result.Kind = "folder"
+		for _, c := range folder.Children {
+			result.Entries = append(result.Entries, types.LsEntry{Name: c.Name, IsDir: true})
+		}
+		for _, f := range folder.Files {
+			result.Entries = append(result.Entries, types.LsEntry{Name: f.Name, Size: f.Size})
+		}
+		sortEntries(result.Entries)
+		return result, nil
+	}
+	parent := blob.ContentNodeAt(content, fsutil.DirInternal(ref.Inner))
+	if parent != nil {
+		for _, f := range parent.Files {
+			if f.Name == fsutil.BaseInternal(ref.Inner) {
+				return fileResult(result, opctx, asset, ref, wsPath, f.Size)
+			}
+		}
+	}
+	return nil, newErrNoPathInObject(ref)
+}
+
+// lsBranchPath lists a folder or a file of a branch's workspace.
+func lsBranchPath(result *types.LsResult, ref *types.Ref, asset *types.Asset, opctx *opcontext.OperationContext, wsPath string) (*types.LsResult, error) {
+	path := fsutil.PathOS(wsPath, ref.Inner)
+	info, err := os.Stat(path)
+	if wsPath == "" || err != nil {
+		return nil, newErrNoPathInObject(ref)
+	}
+	if !info.IsDir() {
+		return fileResult(result, opctx, asset, ref, wsPath, info.Size())
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, newErrNoPathInObject(ref)
+	}
+	result.Kind = "folder"
+	for _, e := range entries {
+		entry := types.LsEntry{Name: e.Name(), IsDir: e.IsDir()}
+		if info, err := e.Info(); err == nil && !e.IsDir() {
+			entry.Size = info.Size()
+		}
+		result.Entries = append(result.Entries, entry)
+	}
+	sortEntries(result.Entries)
+	return result, nil
+}
+
+// fileResult describes the file of an object the ref names: its size, path, subasset and class.
+func fileResult(result *types.LsResult, opctx *opcontext.OperationContext, asset *types.Asset, ref *types.Ref, wsPath string, size int64) (*types.LsResult, error) {
+	file := &types.LsFile{Path: ref.Inner, AbsPath: absIn(wsPath, ref.Inner), Size: size, Class: config.ClassOf(asset.Classes, ref.Inner)}
+	if cfg := classConfigOf(opctx, asset.RepoUID); cfg != nil {
+		file.Policy = cfg.PolicyOf(asset.Classes, ref.Inner)
+	}
+	detected, err := blob.DetectSubassets(asset.Subassets, []string{ref.Inner})
+	if err != nil {
+		return nil, err
+	}
+	if len(detected) > 0 {
+		file.Subasset = detected[0].Name
+	}
+	result.Kind = "file"
+	result.File = file
+	return result, nil
+}
+
+// sortEntries puts the folders first, then the files, each by name.
+func sortEntries(entries []types.LsEntry) {
+	slices.SortFunc(entries, func(a, b types.LsEntry) int {
+		if a.IsDir != b.IsDir {
+			if a.IsDir {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+}
+
+// absIn is the path of rel in the object's folder at wsPath, none when the object is not presented.
+func absIn(wsPath, rel string) string {
+	if wsPath == "" {
+		return ""
+	}
+	return fsutil.PathOS(wsPath, rel)
+}
+
+func newErrNoSubasset(ref *types.Ref, subassets []types.DetectedSubasset) error {
+	names := make([]string, len(subassets))
+	for i, s := range subassets {
+		names[i] = s.Name
+	}
+	return types.NewVitError(
+		types.ErrPathNotFound,
+		[]string{"no subasset " + ref.Inner + " in " + ref.SnapshotPath() + ", its subassets: " + strings.Join(names, ", ")},
+		[]any{"ref", ref.SnapshotPath(), "subasset", ref.Inner},
+	)
+}
+
+func newErrNoPathInObject(ref *types.Ref) error {
+	return types.NewVitError(
+		types.ErrPathNotFound,
+		[]string{"no file or folder " + ref.Inner + " in " + ref.SnapshotPath()},
+		[]any{"ref", ref.SnapshotPath(), "path", ref.Inner},
+	)
 }

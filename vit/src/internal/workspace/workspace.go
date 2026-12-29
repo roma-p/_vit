@@ -296,7 +296,7 @@ func takeMovedOut(ctx context.Context, content *types.ContentNode, blobRoot, wsP
 	}
 	files := slices.Clone(moved.Files)
 	for _, dir := range moved.Dirs {
-		node := contentNodeAt(content, dir)
+		node := blob.ContentNodeAt(content, dir)
 		if node == nil {
 			continue
 		}
@@ -349,24 +349,6 @@ func isWholeCommitted(ctx context.Context, node *types.ContentNode, blobRoot, br
 }
 
 var errNotCommitted = errors.New("a file of the folder is not the commit's")
-
-func contentNodeAt(root *types.ContentNode, path string) *types.ContentNode {
-	node := root
-	for _, name := range fsutil.SplitInternal(path) {
-		var next *types.ContentNode
-		for _, c := range node.Children {
-			if c.Name == name {
-				next = c
-				break
-			}
-		}
-		if next == nil {
-			return nil
-		}
-		node = next
-	}
-	return node
-}
 
 func walkContentPaths(node *types.ContentNode, prefix string, fn func(string)) {
 	for _, f := range node.Files {
