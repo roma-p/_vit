@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"maps"
 	"path/filepath"
 	"testing"
 )
@@ -92,6 +93,54 @@ func TestMayMatchUnderTellsAPatternThatCanReachUnderAFolder(t *testing.T) {
 	for _, c := range cases {
 		if got := MayMatchUnder(c.pattern, c.dir); got != c.may {
 			t.Errorf("MayMatchUnder(%q, %q) = %v, want %v", c.pattern, c.dir, got, c.may)
+		}
+	}
+}
+
+// A template matches a folder's files, a file or a sequence's frames, giving its variables' values; a
+// variable appearing twice must have one value, and #### takes at least its width of digits.
+func TestATemplateMatchesAndGivesItsVariables(t *testing.T) {
+	cases := []struct {
+		template, path string
+		isMatch        bool
+		vars           map[string]string
+		frame          int
+	}{
+		{"proxy/", "proxy/a.mov", true, map[string]string{}, 0},
+		{"proxy/", "proxy/1k/a.mov", true, map[string]string{}, 0},
+		{"proxy/", "proxy", false, nil, 0},
+		{"proxy/{res}/", "proxy/1k/a.mov", true, map[string]string{"res": "1k"}, 0},
+		{"scene.hip", "scene.hip", true, map[string]string{}, 0},
+		{"scene.hip", "old/scene.hip", false, nil, 0},
+		{"render/{aov}/{aov}.####.exr", "render/beauty/beauty.1001.exr", true, map[string]string{"aov": "beauty"}, 1001},
+		{"render/{aov}/{aov}.####.exr", "render/beauty/diffuse.1001.exr", false, nil, 0},
+		{"render/{aov}/{aov}.####.exr", "render/beauty/beauty.10001.exr", true, map[string]string{"aov": "beauty"}, 10001},
+		{"render/{aov}/{aov}.####.exr", "render/beauty/beauty.101.exr", false, nil, 0},
+		{"render/{aov}/{aov}.####.exr", "render/beauty/beauty.1001.jpg", false, nil, 0},
+		{"{name}_v{version}.ma", "lgt_v012.ma", true, map[string]string{"name": "lgt", "version": "012"}, 0},
+	}
+	for _, c := range cases {
+		template, err := ParseTemplate(c.template)
+		if err != nil {
+			t.Fatalf("ParseTemplate(%q): %v", c.template, err)
+		}
+		match, isMatch := template.Match(c.path)
+		if isMatch != c.isMatch {
+			t.Errorf("%q on %q: match %v, want %v", c.template, c.path, isMatch, c.isMatch)
+			continue
+		}
+		if isMatch && (!maps.Equal(match.Vars, c.vars) || match.Frame != c.frame) {
+			t.Errorf("%q on %q: %+v, want vars %v frame %d", c.template, c.path, match, c.vars, c.frame)
+		}
+	}
+}
+
+// A template empty, absolute, with an empty, . or .. name, an unclosed brace, a bad variable, or a ####
+// twice, in a folder name or in a folder template is refused.
+func TestParseTemplateRefusesATemplateItCannotTake(t *testing.T) {
+	for _, invalid := range []string{"", "/a.exr", "a//b", "../a", "{aov.exr", "{Aov}.exr", "a.####.####.exr", "####/a.exr", "render.####/"} {
+		if _, err := ParseTemplate(invalid); err == nil {
+			t.Errorf("ParseTemplate(%q) took it", invalid)
 		}
 	}
 }

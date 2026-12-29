@@ -4,6 +4,9 @@ import (
 	"errors"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -169,4 +172,140 @@ func matchSegments(pattern, segments []string) bool {
 		pattern, segments = pattern[1:], segments[1:]
 	}
 	return len(segments) == 0
+}
+
+// Template is a parsed path template: segments of literal text, {var} (a part of one name) and #### (a
+// frame number, at least as many digits as #), relative to an asset's root; a folder template ends with /.
+type Template struct {
+	text     string
+	segments []*regexp.Regexp
+	vars     []string // in order of appearance in each segment, repeats included
+	isFolder bool
+	hasFrame bool
+}
+
+// TemplateMatch is what a path gives a template: its variables' values and, for a sequence, its frame.
+type TemplateMatch struct {
+	Vars  map[string]string
+	Frame int
+}
+
+var templateVarPattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// ParseTemplate parses a path template, refusing one empty, absolute, holding . or .. or an empty
+// segment, with a brace unclosed or a variable not made of a-z, 0-9 and _, or a #### twice, in a folder
+// name or in a folder template.
+func ParseTemplate(text string) (*Template, error) {
+	if text == "" || strings.HasPrefix(text, "/") {
+		return nil, errors.New("an empty or absolute template: " + text)
+	}
+	t := &Template{text: text, isFolder: strings.HasSuffix(text, "/")}
+	names := strings.Split(strings.TrimSuffix(text, "/"), "/")
+	for i, name := range names {
+		isNotAName := name == "" || name == "." || name == ".."
+		if isNotAName {
+			return nil, errors.New("a template holds an empty, . or .. name: " + text)
+		}
+		isFileName := i == len(names)-1 && !t.isFolder
+		pattern, err := t.parseName(name, isFileName)
+		if err != nil {
+			return nil, errors.New(err.Error() + ": " + text)
+		}
+		t.segments = append(t.segments, pattern)
+	}
+	return t, nil
+}
+
+// Vars returns the template's variables, each once, in order of appearance.
+func (t *Template) Vars() []string {
+	var vars []string
+	for _, v := range t.vars {
+		if !slices.Contains(vars, v) {
+			vars = append(vars, v)
+		}
+	}
+	return vars
+}
+
+func (t *Template) IsFolder() bool { return t.isFolder }
+func (t *Template) HasFrame() bool { return t.hasFrame }
+func (t *Template) String() string { return t.text }
+
+// Match tells whether the internal path p matches the template, a folder template matching every path
+// under it; the variables appearing twice must have the same value.
+func (t *Template) Match(p string) (TemplateMatch, bool) {
+	names := SplitInternal(p)
+	isUnderTheFolder := t.isFolder && len(names) > len(t.segments)
+	isTheFile := !t.isFolder && len(names) == len(t.segments)
+	if !isUnderTheFolder && !isTheFile {
+		return TemplateMatch{}, false
+	}
+	match := TemplateMatch{Vars: map[string]string{}}
+	at := 0
+	for i, segment := range t.segments {
+		groups := segment.FindStringSubmatch(names[i])
+		if groups == nil {
+			return TemplateMatch{}, false
+		}
+		for _, name := range segment.SubexpNames()[1:] {
+			value := groups[segment.SubexpIndex(name)]
+			if name == "frame" {
+				match.Frame, _ = strconv.Atoi(value)
+				continue
+			}
+			v := t.vars[at]
+			at++
+			if previous, isSet := match.Vars[v]; isSet && previous != value {
+				return TemplateMatch{}, false
+			}
+			match.Vars[v] = value
+		}
+	}
+	return match, true
+}
+
+// Expand replaces the {var} of text by their values in vars.
+func Expand(text string, vars map[string]string) string {
+	for name, value := range vars {
+		text = strings.ReplaceAll(text, "{"+name+"}", value)
+	}
+	return text
+}
+
+func (t *Template) parseName(name string, isFileName bool) (*regexp.Regexp, error) {
+	var pattern strings.Builder
+	pattern.WriteString("^")
+	for i := 0; i < len(name); {
+		switch {
+		case name[i] == '{':
+			end := strings.IndexByte(name[i:], '}')
+			if end < 0 {
+				return nil, errors.New("a brace is not closed")
+			}
+			v := name[i+1 : i+end]
+			if !templateVarPattern.MatchString(v) {
+				return nil, errors.New("a variable is made of a-z, 0-9 and _: {" + v + "}")
+			}
+			t.vars = append(t.vars, v)
+			pattern.WriteString(`(?P<v` + strconv.Itoa(len(t.vars)) + `>.+?)`)
+			i += end + 1
+		case name[i] == '#':
+			width := len(name[i:]) - len(strings.TrimLeft(name[i:], "#"))
+			if !isFileName || t.hasFrame {
+				return nil, errors.New("#### stands once, in a file name")
+			}
+			t.hasFrame = true
+			pattern.WriteString(`(?P<frame>\d{` + strconv.Itoa(width) + `,})`)
+			i += width
+		default:
+			end := strings.IndexAny(name[i:], "{#")
+			if end < 0 {
+				end = len(name) - i
+			}
+			pattern.WriteString(regexp.QuoteMeta(name[i : i+end]))
+			i += end
+		}
+	}
+	pattern.WriteString("$")
+	return regexp.Compile(pattern.String())
 }
