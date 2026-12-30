@@ -194,6 +194,79 @@ func (r *loaded) readInputs() error {
 	return err
 }
 
+// field is a field of the recipe, a function of the variables called with them.
+func (r *loaded) field(field string, vars map[string]string) (lua.LValue, error) {
+	value := r.table.RawGetString(field)
+	fn, isFunction := value.(*lua.LFunction)
+	if !isFunction {
+		return value, nil
+	}
+	arg := r.state.NewTable()
+	for k, v := range vars {
+		arg.RawSetString(k, lua.LString(v))
+	}
+	if err := r.state.CallByParam(lua.P{Fn: fn, NRet: 1, Protect: true}, arg); err != nil {
+		return nil, r.newErr(field + ": " + err.Error())
+	}
+	result := r.state.Get(-1)
+	r.state.Pop(1)
+	return result, nil
+}
+
+// matches tells whether the whole value matches a Lua pattern.
+func (r *loaded) matches(value, pattern string) (bool, error) {
+	anchored := pattern
+	if !strings.HasPrefix(anchored, "^") {
+		anchored = "^" + anchored
+	}
+	if !strings.HasSuffix(anchored, "$") {
+		anchored += "$"
+	}
+	find := r.state.GetField(r.state.GetGlobal("string"), "find")
+	if err := r.state.CallByParam(lua.P{Fn: find, NRet: 1, Protect: true}, lua.LString(value), lua.LString(anchored)); err != nil {
+		return false, r.newErr("pattern " + pattern + ": " + err.Error())
+	}
+	found := r.state.Get(-1)
+	r.state.Pop(1)
+	return found != lua.LNil, nil
+}
+
+// list is the items of a Lua list (1..n).
+func (r *loaded) list(field string, value lua.LValue) ([]lua.LValue, error) {
+	t, isTable := value.(*lua.LTable)
+	if !isTable {
+		return nil, r.newErr(field + " is a list { ... }, not a " + value.Type().String())
+	}
+	items := make([]lua.LValue, 0, t.MaxN())
+	for i := 1; i <= t.MaxN(); i++ {
+		items = append(items, t.RawGetInt(i))
+	}
+	return items, nil
+}
+
+// tableStrings is a table of named strings (numbers and booleans written as strings), each interpolated.
+func (r *loaded) tableStrings(field string, value lua.LValue, vars map[string]string) (map[string]string, error) {
+	t, isTable := value.(*lua.LTable)
+	if !isTable {
+		return nil, r.newErr(field + " is a table { name = value }, not a " + value.Type().String())
+	}
+	out := map[string]string{}
+	var err error
+	t.ForEach(func(k, v lua.LValue) {
+		if err != nil {
+			return
+		}
+		key, isName := k.(lua.LString)
+		s, isString := scalar(v)
+		if !isName || !isString {
+			err = r.newErr(field + ": " + k.String() + " = " + v.String() + " is not a name = string")
+			return
+		}
+		out[string(key)], err = r.interpolate(field, s, vars)
+	})
+	return out, err
+}
+
 // scalar is a string, a number or a boolean as a string.
 func scalar(value lua.LValue) (string, bool) {
 	switch v := value.(type) {

@@ -25,3 +25,40 @@ const (
 	RecipeInputInt  RecipeInputType = "int"
 	RecipeInputPath RecipeInputType = "path"
 )
+
+// RecipePlan is what an add recipe makes of its inputs: the asset to add, at a path computed from its
+// attributes, and what to set on it.
+type RecipePlan struct {
+	Recipe    string              `json:"recipe"`
+	AssetPath string              `json:"asset_path"`
+	Attrs     map[string]string   `json:"attrs,omitempty"`
+	Src       string              `json:"src,omitempty"`
+	Message   string              `json:"message,omitempty"`
+	Branches  []string            `json:"branches,omitempty"`
+	Meta      map[string]string   `json:"meta,omitempty"`
+	Sources   []RecipePlanSource  `json:"sources,omitempty"`
+	Products  []RecipePlanProduct `json:"products,omitempty"`
+	Storage   []string            `json:"storage,omitempty"`   // class rules pattern=class, a deeper pattern after
+	Subassets []string            `json:"subassets,omitempty"` // subasset rules name[flags]=template
+	Mount     string              `json:"mount,omitempty"`
+	OnExists  RecipeOnExists      `json:"on_exists"`
+}
+
+type RecipePlanSource struct {
+	Ref      string `json:"ref"`
+	Name     string `json:"name"`
+	Optional bool   `json:"optional,omitempty"` // skipped when its ref does not resolve
+}
+
+type RecipePlanProduct struct {
+	Name   string `json:"name"`
+	Target string `json:"target"`
+}
+
+// RecipeOnExists is what running a recipe does when its asset already exists.
+type RecipeOnExists string
+
+const (
+	RecipeOnExistsFail RecipeOnExists = "fail"
+	RecipeOnExistsSkip RecipeOnExists = "skip"
+)
