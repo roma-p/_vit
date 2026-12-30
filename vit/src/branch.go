@@ -48,10 +48,8 @@ func (c *Client) Branch(
 		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   types.CommandBranch,
-				Ref:       ref,
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			},
 		); err != nil {
 			return err
@@ -485,3 +483,9 @@ func newErrBranchDirty(ref *types.Ref, files []types.FileChange) error {
 
 // branchDirtyFilesShown is how many changed files a BranchDirty error names.
 const branchDirtyFilesShown = 10
+
+func (o *operationBranch) Command() types.VitCommand { return types.CommandBranch }
+
+func (o *operationBranch) History() transaction.History {
+	return transaction.History{Ref: o.InputRef}
+}

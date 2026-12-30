@@ -50,11 +50,8 @@ func (c *Client) Snapshot(ctx context.Context, path string, req types.SnapshotRe
 		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   types.CommandCommit,
-				Message:   req.Message,
-				Ref:       ref, // history subject = the origin
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			},
 		); err != nil {
 			return err
@@ -308,7 +305,7 @@ func (o *operationCommit) dependencyGraph(
 	return commitRef, g
 }
 
-func (o *operationCommit) HistorySummary() string {
+func (o *operationCommit) historySummary() string {
 	if len(o.productCommits) == 0 {
 		return ""
 	}
@@ -421,4 +418,10 @@ func withDroppedMoved(changes *types.ChangeRecord, dropped []string) *types.Chan
 		record.AddChange(path, types.FileChangeRemoved, 0)
 	}
 	return record
+}
+
+func (o *operationCommit) Command() types.VitCommand { return types.CommandCommit }
+
+func (o *operationCommit) History() transaction.History {
+	return transaction.History{Ref: o.Ref, Message: o.Message, Details: o.historySummary()}
 }

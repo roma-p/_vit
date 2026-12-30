@@ -111,6 +111,26 @@ type Operation interface {
 		logger *slog.Logger,
 		p workspace.Presenter,
 	)
+
+	// Command is the command the operation runs for: its transaction file and its activity-log entry
+	// name it.
+	Command() types.VitCommand
+
+	// History is what the operation's activity-log entry says of it, asked once DBUpdate ran: its
+	// subject, message, a summary and the attributes it changed on a node.
+	History() History
+}
+
+// History is what an operation's activity-log entry says of it:
+//   - Ref is its subject; none takes the object of its first transaction id.
+//   - Details is a command-specific summary.
+//   - NodeID and Attrs are the attributes it changed on one node, none for most operations.
+type History struct {
+	Ref     *types.Ref
+	Message string
+	Details string
+	NodeID  string
+	Attrs   []types.AttrChange
 }
 
 // Locks is what an operation declares it changes (see Operation.Locks):
@@ -126,14 +146,4 @@ type Locks struct {
 	Created []*types.Ref
 	Edited  []*types.Ref
 	EditOp  TransactionOperation
-}
-
-// historyDescriber is optionally implemented by operations that want to add a
-// command-specific summary to their activity-log entry.
-type historyDescriber interface {
-	HistorySummary() string
-}
-
-type historyAttrs interface {
-	HistoryAttrs() (nodeID string, changes []types.AttrChange)
 }

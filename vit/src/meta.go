@@ -93,9 +93,10 @@ func (c *Client) MetaLs(ctx context.Context, path string, keys ...string) (*type
 
 type operationMeta struct {
 	// input given at init
-	Ref *types.Ref
-	Set map[string]json.RawMessage
-	Rm  []string
+	Ref     *types.Ref
+	command types.VitCommand // meta set or meta rm
+	Set     map[string]json.RawMessage
+	Rm      []string
 
 	// filled at Validate, then DBUpdate
 	visible types.Meta
@@ -169,7 +170,7 @@ func (o *operationMeta) Finish(
 ) {
 }
 
-func (o *operationMeta) HistorySummary() string {
+func (o *operationMeta) historySummary() string {
 	parts := make([]string, 0, len(o.Set)+len(o.Rm))
 	for _, k := range sortedKeys(o.Set) {
 		parts = append(parts, k+"="+string(o.Set[k]))
@@ -178,6 +179,12 @@ func (o *operationMeta) HistorySummary() string {
 		parts = append(parts, "-"+k)
 	}
 	return strings.Join(parts, " ")
+}
+
+func (o *operationMeta) Command() types.VitCommand { return o.command }
+
+func (o *operationMeta) History() transaction.History {
+	return transaction.History{Ref: o.Ref, Details: o.historySummary()}
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
@@ -203,14 +210,12 @@ func (c *Client) runMeta(
 			)
 		}
 
-		op := &operationMeta{Ref: ref, Set: set, Rm: rm}
+		op := &operationMeta{Ref: ref, command: command, Set: set, Rm: rm}
 		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   command,
-				Ref:       ref,
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			},
 		); err != nil {
 			return err

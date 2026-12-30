@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"vit/internal/blob"
@@ -15,21 +16,24 @@ import (
 
 // Run runs an operation within its transaction, step by step below.
 func Run(ctx context.Context, r Request) error {
+	if len(r.Operations) != 1 {
+		return newErrPlanNotRun(len(r.Operations))
+	}
 	// 1. Prepare, before any transaction: read only, it gathers what Locks needs to declare.
-	if err := r.Operation.Prepare(ctx, r.Opctx); err != nil {
+	if err := r.operation().Prepare(ctx, r.Opctx); err != nil {
 		return err
 	}
 
 	// 2. Open the transaction on the objects the operation declares it changes: one transaction file
 	//    per object, refused while a conflicting operation runs. An operation declaring nothing runs
 	//    no transaction.
-	tids := transactionIDsOf(r.Operation.Locks())
+	tids := transactionIDsOf(r.operation().Locks())
 	if len(tids) == 0 {
 		return nil
 	}
 	phases := newPhaseTimer()
 	defer phases.log(r)
-	tx, err := beginTransaction(ctx, tids, transactionPayload{Command: r.Command, User: r.Opctx.User, Modified: r.Opctx.TimeStamp})
+	tx, err := beginTransaction(ctx, tids, transactionPayload{Command: r.operation().Command(), User: r.Opctx.User, Modified: r.Opctx.TimeStamp})
 	if err != nil {
 		return err
 	}
@@ -56,22 +60,21 @@ func Run(ctx context.Context, r Request) error {
 	return err
 }
 
+// Request is a transaction to run: its operations, in their order (a plan), and what they run with.
 type Request struct {
-	Opctx     *opcontext.OperationContext
-	Presenter workspace.Presenter
-	Operation Operation
-	Logger    *slog.Logger
-	Progress  types.ProgressWriter
-
-	Command types.VitCommand
-
-	Ref     *types.Ref
-	Message string
+	Opctx      *opcontext.OperationContext
+	Presenter  workspace.Presenter
+	Operations []Operation
+	Logger     *slog.Logger
+	Progress   types.ProgressWriter
 
 	// OnWritten, when set, is told each intent the transaction wrote, once its outcome is recorded: one
 	// per repo it changed.
 	OnWritten func(repoPath string, intent types.HistoryEntry)
 }
+
+// operation is the one operation of a request.
+func (r Request) operation() Operation { return r.Operations[0] }
 
 // isVitError tells whether err is a vit error of that name.
 func isVitError(err error, name string) bool {
@@ -99,7 +102,7 @@ func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *ph
 	phases.mark("start")
 	r.Opctx.StartTransaction(now)
 
-	if err := r.Operation.Validate(ctx, r.Opctx); err != nil {
+	if err := r.operation().Validate(ctx, r.Opctx); err != nil {
 		return err
 	}
 	phases.mark("validate")
@@ -121,7 +124,7 @@ func executeTransaction(
 	phases.mark("blob")
 
 	// 5. Database update, in memory: the files it changes are locked, nothing is written yet.
-	if err := r.Operation.DBUpdate(ctx, r.Opctx); err != nil {
+	if err := r.operation().DBUpdate(ctx, r.Opctx); err != nil {
 		return nil, err
 	}
 	phases.mark("db_update")
@@ -145,7 +148,7 @@ func executeTransaction(
 	phases.mark("flush")
 
 	// 8. Finish: the presentation in the workspace, best effort: what fails here fails no operation.
-	r.Operation.Finish(ctx, r.Opctx, r.Logger, r.Presenter)
+	r.operation().Finish(ctx, r.Opctx, r.Logger, r.Presenter)
 	phases.mark("finish")
 	return intents, concurrent
 }
@@ -153,7 +156,7 @@ func executeTransaction(
 // updateBlob executes the blob plan of the operation, skipped (with its progress bar) when there is
 // nothing to copy or write.
 func updateBlob(ctx context.Context, r Request) error {
-	plan, err := r.Operation.PlanBlobUpdate(ctx, r.Opctx)
+	plan, err := r.operation().PlanBlobUpdate(ctx, r.Opctx)
 	if err != nil {
 		return err
 	}
@@ -200,7 +203,16 @@ func (p *phaseTimer) mark(phase string) {
 }
 
 func (p *phaseTimer) log(r Request) {
-	r.Logger.Debug("transaction phases", append([]any{"command", r.Command}, p.attrs...)...)
+	r.Logger.Debug("transaction phases", append([]any{"command", r.operation().Command()}, p.attrs...)...)
+}
+
+func newErrPlanNotRun(n int) error {
+	return types.NewInternalVitError(
+		types.ErrTransactionFailed,
+		nil,
+		[]string{"a transaction runs one operation for now, not " + strconv.Itoa(n)},
+		[]any{"operations", n},
+	)
 }
 
 func newErrConcurrentWrite(err error) error {

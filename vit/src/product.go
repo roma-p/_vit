@@ -89,10 +89,8 @@ func (c *Client) ProductAdd(
 			}
 
 			if err := c.runTransaction(ctx, transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   types.CommandProductAdd,
-				Ref:       refOrigin,
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			}); err != nil {
 				return err
 			}
@@ -300,7 +298,7 @@ func (o *operationProductAdd) Finish(
 }
 
 // HistorySummary: "<name> → <target>".
-func (o *operationProductAdd) HistorySummary() string {
+func (o *operationProductAdd) historySummary() string {
 	return fmt.Sprintf("%s → %s", o.ProductName, o.RefTarget.RelativePath())
 }
 
@@ -369,4 +367,10 @@ func newErrProductTargetNotFound(ref *types.Ref, cause error) error {
 		)},
 		[]any{"target", ref, "cause", cause},
 	)
+}
+
+func (o *operationProductAdd) Command() types.VitCommand { return types.CommandProductAdd }
+
+func (o *operationProductAdd) History() transaction.History {
+	return transaction.History{Ref: o.RefOrigin, Details: o.historySummary()}
 }

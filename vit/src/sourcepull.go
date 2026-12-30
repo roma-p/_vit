@@ -45,9 +45,8 @@ func (c *Client) SourcePull(
 			return c.runTransaction(
 				ctx,
 				transaction.Request{
-					Opctx:     opctx,
-					Operation: op,
-					Command:   types.CommandSourcePull,
+					Opctx:      opctx,
+					Operations: []transaction.Operation{op},
 				},
 			)
 		},
@@ -75,7 +74,7 @@ type operationSourcePull struct {
 }
 
 // HistorySummary: "<name> <spec>: <oldCommit>→<newCommit>" per updated source.
-func (o *operationSourcePull) HistorySummary() string {
+func (o *operationSourcePull) historySummary() string {
 	if len(o.Updates) == 0 {
 		return "no source updates"
 	}
@@ -229,4 +228,10 @@ func (o *operationSourcePull) Finish(
 	if err := workspace.PresentSources(ctx, opctx, g, o.RefConsumer, p); err != nil {
 		logger.Log(ctx, slog.LevelError, "source pull: present sources failed", "err", err)
 	}
+}
+
+func (o *operationSourcePull) Command() types.VitCommand { return types.CommandSourcePull }
+
+func (o *operationSourcePull) History() transaction.History {
+	return transaction.History{Details: o.historySummary()}
 }

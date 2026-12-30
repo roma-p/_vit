@@ -56,7 +56,7 @@ func recordOutcomes(ctx context.Context, r Request, intents []intent, err error)
 			outcome.Aborted = in.entry.UID
 		}
 		if err := history.Record(context.WithoutCancel(ctx), in.repoPath, in.site, outcome); err != nil {
-			r.Logger.Warn("history: failed to record an outcome", "command", r.Command, "repo", in.repoPath, "err", err)
+			r.Logger.Warn("history: failed to record an outcome", "command", in.entry.Command, "repo", in.repoPath, "err", err)
 		}
 		if written && r.OnWritten != nil {
 			r.OnWritten(in.repoPath, in.entry)
@@ -91,7 +91,9 @@ func newIntent(r Request, tids []TransactionID, repoPath string, changes []types
 
 	isSubjectRepo := fsutil.PathOS(repoPath) == fsutil.PathOS(r.Opctx.RepoPath())
 	if isSubjectRepo {
-		e.NodeID, e.Attrs = attrChangesOf(r.Operation)
+		if h := r.operation().History(); len(h.Attrs) > 0 {
+			e.NodeID, e.Attrs = h.NodeID, h.Attrs
+		}
 		return intent{repoPath: repoPath, site: r.Opctx.Site(), entry: e}, nil
 	}
 
@@ -102,18 +104,6 @@ func newIntent(r Request, tids []TransactionID, repoPath string, changes []types
 	}
 	site := r.Opctx.RepoRefFor(uid).Site
 	return intent{repoPath: repoPath, site: site, entry: e}, nil
-}
-
-func attrChangesOf(op Operation) (string, []types.AttrChange) {
-	a, ok := op.(historyAttrs)
-	if !ok {
-		return "", nil
-	}
-	nodeID, changes := a.HistoryAttrs()
-	if len(changes) == 0 {
-		return "", nil
-	}
-	return nodeID, changes
 }
 
 // assetPathIn is the asset path of the first transaction id in repoPath: it picks the history stream of
@@ -129,22 +119,21 @@ func assetPathIn(tids []TransactionID, repoPath string) string {
 }
 
 func newHistoryEntry(r Request, tids []TransactionID) types.HistoryEntry {
-	subject := r.Ref
+	h := r.operation().History()
+	subject := h.Ref
 	if subject == nil && len(tids) > 0 {
 		subject = tids[0].Ref
 	}
 	e := types.HistoryEntry{
-		Command:   r.Command,
-		Message:   r.Message,
+		Command:   r.operation().Command(),
+		Message:   h.Message,
 		User:      r.Opctx.User,
 		Timestamp: r.Opctx.TimeStamp,
+		Details:   h.Details,
 	}
 	if subject != nil {
 		e.Ref = subject
 		e.AssetPath = subject.AssetPath
-	}
-	if d, ok := r.Operation.(historyDescriber); ok {
-		e.Details = d.HistorySummary()
 	}
 	return e
 }

@@ -48,11 +48,8 @@ func (c *Client) Tag(ctx context.Context, path string, req types.TagRequest) (*t
 		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   types.CommandTag,
-				Message:   req.Message,
-				Ref:       ref,
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			},
 		); err != nil {
 			return err
@@ -368,4 +365,10 @@ func (o *operationTag) newCommitOperation() *operationCommit {
 		Message:        o.Message,
 		productCommits: productCommitOperations(o.productTargets, o.Message, false),
 	}
+}
+
+func (o *operationTag) Command() types.VitCommand { return types.CommandTag }
+
+func (o *operationTag) History() transaction.History {
+	return transaction.History{Ref: o.InputRef, Message: o.Message}
 }

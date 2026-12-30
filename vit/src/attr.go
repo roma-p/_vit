@@ -79,6 +79,7 @@ type operationAttr struct {
 	// input given at init
 	RepoRef  *types.RepoRef
 	TreePath string
+	command  types.VitCommand // attr set or attr rm
 	Set      map[string]string
 	Rm       []string
 
@@ -153,7 +154,7 @@ func (o *operationAttr) Finish(
 ) {
 }
 
-func (o *operationAttr) HistorySummary() string {
+func (o *operationAttr) historySummary() string {
 	parts := make([]string, 0, len(o.Set)+len(o.Rm))
 	for _, k := range sortedKeys(o.Set) {
 		parts = append(parts, k+"="+o.Set[k])
@@ -164,7 +165,7 @@ func (o *operationAttr) HistorySummary() string {
 	return strings.Join(parts, " ")
 }
 
-func (o *operationAttr) HistoryAttrs() (string, []types.AttrChange) {
+func (o *operationAttr) historyAttrs() (string, []types.AttrChange) {
 	changes := make([]types.AttrChange, 0, len(o.Set)+len(o.Rm))
 	for _, k := range sortedKeys(o.Set) {
 		changes = append(changes, types.AttrChange{Key: k, Value: o.Set[k]})
@@ -173,6 +174,18 @@ func (o *operationAttr) HistoryAttrs() (string, []types.AttrChange) {
 		changes = append(changes, types.AttrChange{Key: k, Removed: true})
 	}
 	return o.node.ID, changes
+}
+
+func (o *operationAttr) Command() types.VitCommand { return o.command }
+
+func (o *operationAttr) History() transaction.History {
+	node, attrs := o.historyAttrs()
+	return transaction.History{
+		Ref:     types.NewRefEmpty(o.RepoRef.Path, o.TreePath),
+		Details: o.historySummary(),
+		NodeID:  node,
+		Attrs:   attrs,
+	}
 }
 
 // -- FILE LOCAL -------------------------------------------------------------
@@ -193,14 +206,12 @@ func (c *Client) runAttr(
 			return err
 		}
 
-		op := &operationAttr{RepoRef: opctx.Repo(), TreePath: treePath, Set: set, Rm: rm}
+		op := &operationAttr{RepoRef: opctx.Repo(), TreePath: treePath, command: command, Set: set, Rm: rm}
 		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   command,
-				Ref:       types.NewRefEmpty(opctx.RepoPath(), treePath),
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			},
 		); err != nil {
 			return err

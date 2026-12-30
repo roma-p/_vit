@@ -59,10 +59,8 @@ func (c *Client) SourcePush(
 			return c.runTransaction(
 				ctx,
 				transaction.Request{
-					Opctx:     opctx,
-					Operation: op,
-					Command:   types.CommandSourcePush,
-					Ref:       producer, // history subject = the producer, not a consumer
+					Opctx:      opctx,
+					Operations: []transaction.Operation{op},
 				},
 			)
 		},
@@ -102,7 +100,7 @@ type pushConsumerErr struct {
 }
 
 // HistorySummary: "N update(s) → M consumer(s): <consumer refs>".
-func (o *operationSourcePush) HistorySummary() string {
+func (o *operationSourcePush) historySummary() string {
 	if len(o.subOps) == 0 {
 		return "no live consumers"
 	}
@@ -188,6 +186,12 @@ func (o *operationSourcePush) Finish(
 		}
 		s.Finish(ctx, opctx, logger, p)
 	}
+}
+
+func (o *operationSourcePush) Command() types.VitCommand { return types.CommandSourcePush }
+
+func (o *operationSourcePush) History() transaction.History {
+	return transaction.History{Ref: o.Producer, Details: o.historySummary()}
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

@@ -377,10 +377,9 @@ func TestAnOperationIsDatedByTheServerClockOfItsTransactionFile(t *testing.T) {
 	}}
 
 	err := Run(context.Background(), Request{
-		Opctx:     opctx,
-		Operation: op,
-		Logger:    slog.New(slog.DiscardHandler),
-		Command:   types.CommandTag,
+		Opctx:      opctx,
+		Operations: []Operation{op},
+		Logger:     slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -406,10 +405,9 @@ func TestTransactionLogsItsPhases(t *testing.T) {
 	t.Cleanup(opctx.Close)
 
 	err := Run(context.Background(), Request{
-		Opctx:     opctx,
-		Operation: &attrDocOperation{&docOperation{path: doc, value: "after"}},
-		Logger:    slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Command:   types.CommandAttrSet,
+		Opctx:      opctx,
+		Operations: []Operation{&attrDocOperation{&docOperation{path: doc, value: "after"}}},
+		Logger:     slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -495,12 +493,18 @@ func (o *docOperation) Finish(
 	o.finished = true
 }
 
+func (o *docOperation) Command() types.VitCommand { return types.CommandTag }
+
+func (o *docOperation) History() History { return History{} }
+
 type attrDocOperation struct {
 	*docOperation
 }
 
-func (o *attrDocOperation) HistoryAttrs() (string, []types.AttrChange) {
-	return "uid", []types.AttrChange{{Key: "task", Value: o.value}}
+func (o *attrDocOperation) Command() types.VitCommand { return types.CommandAttrSet }
+
+func (o *attrDocOperation) History() History {
+	return History{NodeID: "uid", Attrs: []types.AttrChange{{Key: "task", Value: o.value}}}
 }
 
 type preparedDocOperation struct {
@@ -545,10 +549,9 @@ func runDocCtx(t *testing.T, ctx context.Context, repo string, op Operation) err
 	opctx := newTestOpctx(repo, time.Now())
 	t.Cleanup(opctx.Close)
 	return Run(ctx, Request{
-		Opctx:     opctx,
-		Operation: op,
-		Logger:    slog.New(slog.DiscardHandler),
-		Command:   types.CommandTag,
+		Opctx:      opctx,
+		Operations: []Operation{op},
+		Logger:     slog.New(slog.DiscardHandler),
 	})
 }
 
@@ -926,13 +929,28 @@ func TestAnOperationIsInItsTransactionFromItsValidate(t *testing.T) {
 	op.duringValidate = func() { inTransactionInValidate = opctx.InTransaction() }
 
 	err := Run(context.Background(), Request{
-		Opctx:     opctx,
-		Operation: op,
-		Logger:    slog.New(slog.DiscardHandler),
-		Command:   types.CommandTag,
+		Opctx:      opctx,
+		Operations: []Operation{op},
+		Logger:     slog.New(slog.DiscardHandler),
 	})
 
 	if err != nil || inTransactionBefore || !inTransactionInValidate {
 		t.Fatalf("err %v, in a transaction before %v, in Validate %v", err, inTransactionBefore, inTransactionInValidate)
+	}
+}
+
+// A transaction runs one operation for now: a plan of several, or none, is refused before anything.
+func TestARequestRunsOneOperation(t *testing.T) {
+	repo := t.TempDir()
+	doc := filepath.Join(repo, "doc.json")
+	opctx := newTestOpctx(repo, time.Now())
+	for _, ops := range [][]Operation{nil, {&docOperation{path: doc}, &docOperation{path: doc}}} {
+		err := Run(context.Background(), Request{Opctx: opctx, Operations: ops, Logger: slog.New(slog.DiscardHandler)})
+		if !isVitError(err, types.ErrTransactionFailed) {
+			t.Errorf("%d operations: %v, want %s", len(ops), err, types.ErrTransactionFailed)
+		}
+	}
+	if _, err := os.Stat(doc); !os.IsNotExist(err) {
+		t.Errorf("the refused plan wrote: %v", err)
 	}
 }

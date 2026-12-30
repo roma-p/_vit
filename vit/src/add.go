@@ -70,10 +70,8 @@ func (c *Client) Add(
 		if err := c.runTransaction(
 			ctx,
 			transaction.Request{
-				Opctx:     opctx,
-				Operation: op,
-				Command:   types.CommandAdd,
-				Message:   req.Message,
+				Opctx:      opctx,
+				Operations: []transaction.Operation{op},
 			},
 		); err != nil {
 			return err
@@ -339,10 +337,17 @@ func newSourceNotFoundErr(assetPath, src string) error {
 	)
 }
 
-func (o *operationAdd) HistoryAttrs() (string, []types.AttrChange) {
+func (o *operationAdd) historyAttrs() (string, []types.AttrChange) {
 	changes := make([]types.AttrChange, 0, len(o.Attrs))
 	for _, k := range sortedKeys(o.Attrs) {
 		changes = append(changes, types.AttrChange{Key: k, Value: o.Attrs[k]})
 	}
 	return o.nodeID, changes
+}
+
+func (o *operationAdd) Command() types.VitCommand { return types.CommandAdd }
+
+func (o *operationAdd) History() transaction.History {
+	node, attrs := o.historyAttrs()
+	return transaction.History{Message: o.Message, NodeID: node, Attrs: attrs}
 }

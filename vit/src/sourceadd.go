@@ -65,9 +65,8 @@ func (c *Client) SourceAdd(
 			if err := c.runTransaction(
 				ctx,
 				transaction.Request{
-					Opctx:     opctx,
-					Operation: op,
-					Command:   types.CommandSourceAdd,
+					Opctx:      opctx,
+					Operations: []transaction.Operation{op},
 				},
 			); err != nil {
 				return err
@@ -183,7 +182,7 @@ func (o *operationSourceAdd) DBUpdate(
 }
 
 // HistorySummary: "<name> ← <requested spec> (→ <resolved product>)".
-func (o *operationSourceAdd) HistorySummary() string {
+func (o *operationSourceAdd) historySummary() string {
 	return fmt.Sprintf("%s ← %s (→ %s)",
 		o.NewDepedencyName,
 		o.RefDepSpec.RelativePath(),
@@ -240,4 +239,10 @@ func checkNoCycle(
 		}
 	}
 	return db.CheckSourceAddNoCycle(ctx, opctx, consumer, target)
+}
+
+func (o *operationSourceAdd) Command() types.VitCommand { return types.CommandSourceAdd }
+
+func (o *operationSourceAdd) History() transaction.History {
+	return transaction.History{Details: o.historySummary()}
 }

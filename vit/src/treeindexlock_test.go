@@ -28,10 +28,9 @@ func TestAddSeesAnAssetAddedAfterTheTreeIndexWasLoaded(t *testing.T) {
 		}
 
 		return transaction.Run(ctx, transaction.Request{
-			Opctx:     opctx,
-			Operation: newOperationAdd(opctx.Repo(), assetPath, src, nil, nil),
-			Logger:    client.logger,
-			Command:   types.CommandAdd,
+			Opctx:      opctx,
+			Operations: []transaction.Operation{newOperationAdd(opctx.Repo(), assetPath, src, nil, nil)},
+			Logger:     client.logger,
 		})
 	})
 	if !types.IsErrCode(err, types.ErrPathTaken) {
