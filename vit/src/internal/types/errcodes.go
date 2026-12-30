@@ -53,8 +53,9 @@ const (
 
 	ErrHardlinkNotSupported = "HardlinkNotSupported"
 
-	ErrAttr = "Attr"
-	ErrMeta = "Meta"
+	ErrAttr   = "Attr"
+	ErrMeta   = "Meta"
+	ErrRecipe = "Recipe" // a recipe that cannot be read, or inputs it refuses
 
 	ErrQuery = "Query"
 )
