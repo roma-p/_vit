@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -77,4 +78,57 @@ func (d DetectedSubasset) Describe() string {
 		line += "  [" + strings.Join(flags, ",") + "]"
 	}
 	return line
+}
+
+// ParseSubassetRules reads subasset rules name[flag,...]=template, separated by commas outside brackets,
+// in their order. The error is plain: the caller says where the rules come from.
+func ParseSubassetRules(s string) (SubassetRules, error) {
+	var rules SubassetRules
+	for _, item := range splitOutsideBrackets(s) {
+		rule, err := ParseSubassetRule(item)
+		if err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+	return rules, nil
+}
+
+// ParseSubassetRule reads one subasset rule name[flag,...]=template; one without = or with a bracket
+// unclosed is refused.
+func ParseSubassetRule(item string) (SubassetRule, error) {
+	left, template, ok := strings.Cut(item, "=")
+	if !ok {
+		return SubassetRule{}, fmt.Errorf("expected name[flags]=template, got %q", item)
+	}
+	name, flags, hasFlags := strings.Cut(left, "[")
+	rule := SubassetRule{Name: strings.TrimSpace(name), Template: strings.TrimSpace(template)}
+	if hasFlags {
+		if !strings.HasSuffix(flags, "]") {
+			return SubassetRule{}, fmt.Errorf("a bracket is not closed in %q", item)
+		}
+		for _, flag := range strings.Split(strings.TrimSuffix(flags, "]"), ",") {
+			rule.Flags = append(rule.Flags, SubassetFlag(strings.TrimSpace(flag)))
+		}
+	}
+	return rule, nil
+}
+
+// splitOutsideBrackets splits s on the commas that are not between brackets, dropping empty items.
+func splitOutsideBrackets(s string) []string {
+	var items []string
+	depth, start := 0, 0
+	for i, c := range s {
+		switch {
+		case c == '[':
+			depth++
+		case c == ']' && depth > 0:
+			depth--
+		case c == ',' && depth == 0:
+			items = append(items, s[start:i])
+			start = i + 1
+		}
+	}
+	items = append(items, s[start:])
+	return slices.DeleteFunc(items, func(item string) bool { return strings.TrimSpace(item) == "" })
 }

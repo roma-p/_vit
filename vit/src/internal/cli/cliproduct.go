@@ -22,11 +22,11 @@ func runProductAdd(
 	client *vit.Client,
 	argParser *clicore.CmdParser,
 ) (types.Result, error) {
-	classes, err := parseClassRules(argParser.GetCommaString("classes"))
+	classes, err := types.ParseClassRules(argParser.GetCommaString("classes"))
 	if err != nil {
 		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
 	}
-	subassets, err := parseSubassetRules(*argParser.GetFlag("subassets").(*string))
+	subassets, err := types.ParseSubassetRules(*argParser.GetFlag("subassets").(*string))
 	if err != nil {
 		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
 	}

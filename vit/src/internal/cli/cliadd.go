@@ -29,11 +29,11 @@ func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParse
 	if err != nil {
 		return nil, err
 	}
-	classes, err := parseClassRules(argParser.GetCommaString("classes"))
+	classes, err := types.ParseClassRules(argParser.GetCommaString("classes"))
 	if err != nil {
 		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
 	}
-	subassets, err := parseSubassetRules(*argParser.GetFlag("subassets").(*string))
+	subassets, err := types.ParseSubassetRules(*argParser.GetFlag("subassets").(*string))
 	if err != nil {
 		return nil, clicore.NewUsageError(argParser.Name, []string{}, clicore.ErrInvalidCommand, err)
 	}
