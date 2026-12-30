@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"sort"
 	"strconv"
@@ -77,7 +78,7 @@ func Plan(ctx context.Context, file string, source []byte, given map[string]stri
 	if plan.Subassets, err = r.stringList("subassets", all); err != nil {
 		return nil, err
 	}
-	if plan.Meta, err = r.stringMap("meta", all); err != nil {
+	if plan.Meta, err = r.jsonMap("meta", all); err != nil {
 		return nil, err
 	}
 	if plan.Storage, err = r.storage(all); err != nil {
@@ -201,6 +202,83 @@ func (r *loaded) stringMap(field string, vars map[string]string) (map[string]str
 		return nil, err
 	}
 	return r.tableStrings(field, value, vars)
+}
+
+// jsonMap is a table of named values kept typed as JSON: a number, a string (interpolated), a boolean, a
+// list (1..n) or an object, nested as deep as they are.
+func (r *loaded) jsonMap(field string, vars map[string]string) (map[string]json.RawMessage, error) {
+	value, err := r.field(field, vars)
+	if err != nil || value == lua.LNil {
+		return nil, err
+	}
+	t, isTable := value.(*lua.LTable)
+	if !isTable {
+		return nil, r.newErr(field + " is a table { name = value }, not a " + value.Type().String())
+	}
+	out := map[string]json.RawMessage{}
+	t.ForEach(func(k, v lua.LValue) {
+		if err != nil {
+			return
+		}
+		key, isName := k.(lua.LString)
+		if !isName {
+			err = r.newErr(field + ": " + k.String() + " is not a name")
+			return
+		}
+		var typed any
+		if typed, err = r.toJSON(field+"."+string(key), v, vars); err != nil {
+			return
+		}
+		out[string(key)], err = json.Marshal(typed)
+	})
+	return out, err
+}
+
+// toJSON is a Lua value as the Go value of its JSON: a string interpolated, a table a list when it has
+// only 1..n keys, an object else.
+func (r *loaded) toJSON(field string, value lua.LValue, vars map[string]string) (any, error) {
+	switch v := value.(type) {
+	case lua.LString:
+		return r.interpolate(field, string(v), vars)
+	case lua.LNumber:
+		return float64(v), nil
+	case lua.LBool:
+		return bool(v), nil
+	case *lua.LTable:
+		isList := v.MaxN() > 0 && v.Len() == countKeys(v)
+		if isList {
+			list := make([]any, 0, v.MaxN())
+			for i := 1; i <= v.MaxN(); i++ {
+				item, err := r.toJSON(field, v.RawGetInt(i), vars)
+				if err != nil {
+					return nil, err
+				}
+				list = append(list, item)
+			}
+			return list, nil
+		}
+		object := map[string]any{}
+		var err error
+		v.ForEach(func(k, item lua.LValue) {
+			if err != nil {
+				return
+			}
+			key, isName := k.(lua.LString)
+			if !isName {
+				err = r.newErr(field + ": " + k.String() + " is not a name")
+				return
+			}
+			object[string(key)], err = r.toJSON(field+"."+string(key), item, vars)
+		})
+		return object, err
+	}
+	return nil, r.newErr(field + " is a number, a string, a boolean or a table, not a " + value.Type().String())
+}
+
+func countKeys(t *lua.LTable) int {
+	n := 0
+	t.ForEach(func(_, _ lua.LValue) { n++ })
+	return n
 }
 
 // storage is the class rules of the storage field, a sub-path -> class table: sorted by sub-path, so a

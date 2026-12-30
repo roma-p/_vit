@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,7 +30,7 @@ recipe "add_task" {
     src        = "$src",
     message    = "created by add_task, 100$$ $task",
     branches   = { "base", "wip" },
-    meta       = { fps = 24, colorspace = "acescg" },
+    meta       = { fps = 23.976, colorspace = "acescg", approved = false, range = { start = 1001, stop = 1100 }, aovs = { "beauty", "$task" } },
 
     sources = function(i)
         if i.task == "lgt" or i.task == "cmp" then
@@ -79,7 +80,10 @@ func TestARecipePlansTheAssetFromItsInputs(t *testing.T) {
 		Attrs:     map[string]string{"seq": "seq10", "shot": "sh020", "task": "lgt", "name": "main"},
 		Message:   "created by add_task, 100$ lgt",
 		Branches:  []string{"base", "wip"},
-		Meta:      map[string]string{"fps": "24", "colorspace": "acescg"},
+		Meta: map[string]json.RawMessage{
+			"fps": json.RawMessage(`23.976`), "colorspace": json.RawMessage(`"acescg"`), "approved": json.RawMessage(`false`),
+			"range": json.RawMessage(`{"start":1001,"stop":1100}`), "aovs": json.RawMessage(`["beauty","lgt"]`),
+		},
 		Sources:   []types.RecipePlanSource{{Ref: ":/seq10/sh020/anim/main@tag=approved", Name: "anim"}},
 		Products:  []types.RecipePlanProduct{{Name: "render", Target: ":/products/seq10/sh020/lgt/render"}},
 		Storage:   []string{"hip_cache=volatile", "out=render_data", "out/tmp=volatile"},
@@ -152,6 +156,7 @@ func TestARecipeIsRefusedWhenItCannotBeRead(t *testing.T) {
 		"a product with none": recipe(`products = { { name = "render" } }`),
 		"no asset_path":       `recipe "r" { vit_api = 1 }`,
 		"an empty part":       `recipe "r" { vit_api = 1, input = { v = str { optional = true } }, asset_path = ":/seq10/$v/lgt" }`,
+		"a meta not JSON":     recipe(`meta = { f = function() end }`),
 		"an empty end":        `recipe "r" { vit_api = 1, input = { v = str { optional = true } }, asset_path = ":/seq10/lgt/$v" }`,
 	}
 	for label, source := range cases {

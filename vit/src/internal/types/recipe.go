@@ -1,6 +1,7 @@
 package types
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -35,19 +36,19 @@ const (
 // RecipePlan is what an add recipe makes of its inputs: the asset to add, at a path computed from its
 // attributes, and what to set on it.
 type RecipePlan struct {
-	Recipe    string              `json:"recipe"`
-	AssetPath string              `json:"asset_path"`
-	Attrs     map[string]string   `json:"attrs,omitempty"`
-	Src       string              `json:"src,omitempty"`
-	Message   string              `json:"message,omitempty"`
-	Branches  []string            `json:"branches,omitempty"`
-	Meta      map[string]string   `json:"meta,omitempty"`
-	Sources   []RecipePlanSource  `json:"sources,omitempty"`
-	Products  []RecipePlanProduct `json:"products,omitempty"`
-	Storage   []string            `json:"storage,omitempty"`   // class rules pattern=class, a deeper pattern after
-	Subassets []string            `json:"subassets,omitempty"` // subasset rules name[flags]=template
-	Mount     string              `json:"mount,omitempty"`
-	OnExists  RecipeOnExists      `json:"on_exists"`
+	Recipe    string                     `json:"recipe"`
+	AssetPath string                     `json:"asset_path"`
+	Attrs     map[string]string          `json:"attrs,omitempty"`
+	Src       string                     `json:"src,omitempty"`
+	Message   string                     `json:"message,omitempty"`
+	Branches  []string                   `json:"branches,omitempty"`
+	Meta      map[string]json.RawMessage `json:"meta,omitempty"` // typed: a number, a string, a boolean, a list or an object
+	Sources   []RecipePlanSource         `json:"sources,omitempty"`
+	Products  []RecipePlanProduct        `json:"products,omitempty"`
+	Storage   []string                   `json:"storage,omitempty"`   // class rules pattern=class, a deeper pattern after
+	Subassets []string                   `json:"subassets,omitempty"` // subasset rules name[flags]=template
+	Mount     string                     `json:"mount,omitempty"`
+	OnExists  RecipeOnExists             `json:"on_exists"`
 }
 
 type RecipePlanSource struct {
@@ -144,7 +145,7 @@ func (r *RecipeRunResult) ToStringSlice() []string {
 	line("src", p.Src)
 	line("message", p.Message)
 	line("branches", strings.Join(p.Branches, ", "))
-	line("meta", joinPairs(p.Meta))
+	line("meta", joinRawPairs(p.Meta))
 	for _, s := range p.Sources {
 		optional := ""
 		if s.Optional {
@@ -160,6 +161,15 @@ func (r *RecipeRunResult) ToStringSlice() []string {
 	line("mount", p.Mount)
 	line("on exists", string(p.OnExists))
 	return out
+}
+
+// joinRawPairs writes a table of JSON values as key=value, sorted by key.
+func joinRawPairs(m map[string]json.RawMessage) string {
+	values := make(map[string]string, len(m))
+	for k, v := range m {
+		values[k] = string(v)
+	}
+	return joinPairs(values)
 }
 
 // joinPairs writes a table as key=value, sorted by key.
