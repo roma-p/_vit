@@ -154,6 +154,13 @@ var cmdDefinition = clicore.CmdTree{
 					ArgParser:   buildRecipeLsArgParser(),
 					ResultType:  types.RecipeLsResult{},
 				},
+				"run": {
+					Name:        "Run recipe",
+					Description: "Run a recipe (a path or a ref, ref#name, ref::path) with its inputs as key=value: --dry-run gives the asset it plans",
+					Run:         runRecipeRun,
+					ArgParser:   buildRecipeRunArgParser(),
+					ResultType:  types.RecipeRunResult{},
+				},
 			},
 		},
 		"meta": {

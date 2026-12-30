@@ -59,6 +59,9 @@ func Plan(ctx context.Context, file string, source []byte, given map[string]stri
 	if plan.AssetPath == "" {
 		return nil, r.newErr("asset_path is required")
 	}
+	if hasEmptyPart(plan.AssetPath) {
+		return nil, r.newErr("asset_path " + plan.AssetPath + " has an empty part: an optional input it uses was not given?")
+	}
 	if plan.Src, err = r.string("src", all); err != nil {
 		return nil, err
 	}
@@ -364,6 +367,12 @@ func (r *loaded) format(field, name, value, format string) (string, error) {
 		return "-" + strings.Repeat("0", max(0, width-len(digits))) + digits[1:], nil
 	}
 	return strings.Repeat("0", max(0, width-len(digits))) + digits, nil
+}
+
+// hasEmptyPart tells whether a path, after its :/ or /, has an empty part between two /, or at its end.
+func hasEmptyPart(path string) bool {
+	rest := strings.TrimPrefix(strings.TrimPrefix(path, ":"), "/")
+	return slices.Contains(strings.Split(rest, "/"), "")
 }
 
 func isNameByte(b byte, isFirst bool) bool {

@@ -149,6 +149,10 @@ the scene would not read what was snapshotted with it.
   a part of an asset of recipes (`:/lib/recipes@tag=approved#add_task`, `...::add_task.lua`), read where
   `vit ls --path` finds it. `vit recipe ls <path>` lists the recipes of a file, a folder or an object,
   with their inputs and where they were read (a floating tag pinned to its version).
+- `vit recipe run <recipe> key=value... --dry-run` gives the asset the recipe plans from its inputs:
+  its path, attributes, src, branches, meta, sources, products, classes, subassets, mount and what to do
+  when it exists (`on_exists`: fail or skip). An `asset_path` with an empty part (an optional input not
+  given) is refused. Running the plan is not there yet: `--dry-run` is required.
 
 ## Mount points: a repo on several disks
 

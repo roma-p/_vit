@@ -105,3 +105,30 @@ func TestRecipeLsReadsARecipeFromARef(t *testing.T) {
 		t.Errorf("an unknown subasset: %v, want %s", err, types.ErrPathNotFound)
 	}
 }
+
+// recipe run --dry-run gives the asset a recipe plans from its inputs and where the recipe was read; a
+// run that is not a dry run is not there yet, and bad inputs are refused.
+func TestRecipeRunPlansTheAssetOfARecipe(t *testing.T) {
+	env := newLocksEnv(t)
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "add_task.lua"), recipeAddTask)
+	must(env.client.Add(ctx(), env.abs("lib/recipes"), types.AddRequest{Src: src}))
+	must(env.client.Tag(ctx(), env.branch("lib/recipes"), types.TagRequest{Family: "approved"}))
+	inRepo := fsutil.WithWorkDir(ctx(), env.repoPath)
+	inputs := map[string]string{"sequence": "seq10", "task": "lgt"}
+
+	run := must(env.client.RecipeRun(inRepo, ":/lib/recipes@tag=approved::add_task.lua", types.RecipeRunRequest{Inputs: inputs, DryRun: true}))
+	isPlanned := run.Plan.AssetPath == ":/seq10/lgt" && run.Plan.Attrs["task"] == "lgt" && run.From == "lib/recipes@tag=approved@name=001::add_task.lua"
+	if !isPlanned || !slices.Contains(run.ToStringSlice(), "  add        :/seq10/lgt") {
+		t.Errorf("the plan: %+v from %s, reads %q", run.Plan, run.From, run.ToStringSlice())
+	}
+
+	file := filepath.Join(src, "add_task.lua")
+	if _, err := env.client.RecipeRun(ctx(), file, types.RecipeRunRequest{Inputs: inputs}); !types.IsErrCode(err, types.ErrInvalidInut) {
+		t.Errorf("a run that is not a dry run: %v, want %s", err, types.ErrInvalidInut)
+	}
+	bad := map[string]string{"sequence": "seq10", "task": "paint"}
+	if _, err := env.client.RecipeRun(ctx(), file, types.RecipeRunRequest{Inputs: bad, DryRun: true}); !types.IsErrCode(err, types.ErrRecipe) {
+		t.Errorf("a bad input: %v, want %s", err, types.ErrRecipe)
+	}
+}

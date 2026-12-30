@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -112,4 +113,65 @@ func (in RecipeInput) describe() string {
 		line += " (optional)"
 	}
 	return strings.TrimRight(line, " ")
+}
+
+// RecipeRunRequest is the inputs of a recipe run; DryRun gives its plan and does nothing.
+type RecipeRunRequest struct {
+	Inputs map[string]string `json:"inputs,omitempty"`
+	DryRun bool              `json:"dry_run,omitempty"`
+}
+
+// RecipeRunResult is what a recipe run planned, and where the recipe was read.
+type RecipeRunResult struct {
+	From   string      `json:"from"`
+	Plan   *RecipePlan `json:"plan"`
+	DryRun bool        `json:"dry_run,omitempty"`
+}
+
+func (r *RecipeRunResult) ToStringSlice() []string {
+	p := r.Plan
+	head := "recipe " + p.Recipe + ", from " + r.From
+	if r.DryRun {
+		head += " (dry run: nothing done)"
+	}
+	out := []string{head, "  add        " + p.AssetPath}
+	line := func(label, value string) {
+		if value != "" {
+			out = append(out, fmt.Sprintf("  %-10s %s", label, value))
+		}
+	}
+	line("attr", joinPairs(p.Attrs))
+	line("src", p.Src)
+	line("message", p.Message)
+	line("branches", strings.Join(p.Branches, ", "))
+	line("meta", joinPairs(p.Meta))
+	for _, s := range p.Sources {
+		optional := ""
+		if s.Optional {
+			optional = " (optional)"
+		}
+		line("source", s.Name+" <- "+s.Ref+optional)
+	}
+	for _, pr := range p.Products {
+		line("product", pr.Name+" -> "+pr.Target)
+	}
+	line("classes", strings.Join(p.Storage, ", "))
+	line("subassets", strings.Join(p.Subassets, ", "))
+	line("mount", p.Mount)
+	line("on exists", string(p.OnExists))
+	return out
+}
+
+// joinPairs writes a table as key=value, sorted by key.
+func joinPairs(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	pairs := make([]string, len(keys))
+	for i, k := range keys {
+		pairs[i] = k + "=" + m[k]
+	}
+	return strings.Join(pairs, ", ")
 }

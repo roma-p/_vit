@@ -143,6 +143,9 @@ func (r *loaded) read() error {
 	if !isNumber || int(api) != APIVersion {
 		return r.newErr("vit_api is " + strconv.Itoa(APIVersion) + ", the version of the recipe API it is written for")
 	}
+	if r.table.RawGetString("asset_path") == lua.LNil {
+		return r.newErr("asset_path is required: where the asset goes, from its attributes")
+	}
 	if doc, isString := scalar(r.table.RawGetString("doc")); isString {
 		r.doc = doc
 	}

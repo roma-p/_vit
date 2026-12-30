@@ -61,6 +61,35 @@ func (c *Client) RecipeLs(ctx context.Context, path string) (*types.RecipeLsResu
 	return result, nil
 }
 
+// RecipeRun runs the recipe at path (named as for RecipeLs) with its inputs: the recipe plans the asset
+// to add. DryRun gives the plan and does nothing; running it is not there yet.
+func (c *Client) RecipeRun(ctx context.Context, path string, req types.RecipeRunRequest) (*types.RecipeRunResult, error) {
+	c.logger.Info("RecipeRun", "path", path, "dryRun", req.DryRun)
+	if err := ctx.Err(); err != nil {
+		return nil, types.NewCancelledError(err)
+	}
+	if !req.DryRun {
+		return nil, types.NewVitError(
+			types.ErrInvalidInut,
+			[]string{"recipe run only plans for now: give --dry-run"},
+			[]any{"recipe", path},
+		)
+	}
+	abs, from, err := c.userPathOf(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	source, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, newErrNoRecipe(path)
+	}
+	plan, err := recipe.Plan(ctx, from, source, req.Inputs)
+	if err != nil {
+		return nil, err
+	}
+	return &types.RecipeRunResult{From: from, Plan: plan, DryRun: req.DryRun}, nil
+}
+
 // -- FILE LOCAL -------------------------------------------------------------
 
 // userPathOf is the absolute path of a file or folder a user names, and how to name it back (from): a
