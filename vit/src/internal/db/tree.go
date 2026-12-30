@@ -44,6 +44,7 @@ type AddAssetToTreeRequest struct {
 	BlobBranch           string
 	ContentRootHash      string
 	BaselineTimeStamp    time.Time
+	Message              string // of the first commit, "Asset creation" for none
 	Attrs                map[string]string
 	Mount                string                   // UID of the mount the asset is created on, none for master
 	Classes              types.ClassRules         // the rules giving its files their class
@@ -75,6 +76,7 @@ func AddAssetToTree(
 		request.ContentRootHash,
 		request.BaselineTimeStamp,
 		request.FirstCommitSubassets,
+		request.Message,
 	); err != nil {
 		return nil, nil, err
 	}

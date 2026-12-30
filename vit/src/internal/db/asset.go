@@ -445,12 +445,16 @@ func initAsset(
 	blobBranch, contentRootHash string,
 	baselineTimeStamp time.Time,
 	subassets []types.DetectedSubasset,
+	message string,
 ) error {
+	if message == "" {
+		message = "Asset creation"
+	}
 	commitFirst := types.AssetCommit{
 		Subassets:  subassets,
 		Site:       opctx.RepoRefFor(asset.RepoUID).Site,
 		Author:     opctx.User,
-		Message:    "Asset creation",
+		Message:    message,
 		Timestamp:  opctx.TimeStamp,
 		Parent:     "",
 		Content:    contentRootHash,

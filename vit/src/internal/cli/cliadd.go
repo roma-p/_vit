@@ -11,6 +11,7 @@ import (
 func buildAddArgParser() *clicore.CmdParser {
 	ret := clicore.NewArgParser("add", []string{"assetPath"}, []string{"src"})
 	ret.AddArgCommaString("branches", "comma-separated extra branches to create at init, besides base")
+	_ = ret.AddArgString("message", "", "the message of the first commit (Asset creation by default)")
 	ret.AddArgCommaString("attr", "comma-separated attributes to set at init, as key=value")
 	addMetaFlags(ret, "of every new branch")
 	_ = ret.AddArgCommaString("classes", "comma-separated class rules, as pattern=class, the last matching one winning")
@@ -38,6 +39,7 @@ func runAdd(ctx context.Context, client *vit.Client, argParser *clicore.CmdParse
 	}
 	return client.Add(ctx, argParser.GetArg("assetPath"), types.AddRequest{
 		Src:       argParser.GetArg("src"),
+		Message:   *argParser.GetFlag("message").(*string),
 		Branches:  argParser.GetCommaString("branches"),
 		Attrs:     attrs,
 		Meta:      meta,

@@ -62,6 +62,7 @@ func (c *Client) Add(
 
 		op := newOperationAdd(opctx.Repo(), assetPath, src, req.Attrs, req.Branches)
 		op.Meta = req.Meta
+		op.Message = req.Message
 		op.Mount = req.Mount
 		op.Classes = req.Classes
 		op.Subassets = req.Subassets
@@ -72,6 +73,7 @@ func (c *Client) Add(
 				Opctx:     opctx,
 				Operation: op,
 				Command:   types.CommandAdd,
+				Message:   req.Message,
 			},
 		); err != nil {
 			return err
@@ -96,6 +98,7 @@ type operationAdd struct {
 	Src       string
 	Attrs     map[string]string
 	Branches  []string
+	Message   string // of the first commit
 	Meta      map[string]json.RawMessage
 	Mount     string              // name of the mount the asset is created on, none for master
 	Classes   types.ClassRules    // the rules giving its files their class
@@ -243,6 +246,7 @@ func (o *operationAdd) DBUpdate(
 			BlobBranch:           o.blobPathBranch,
 			ContentRootHash:      o.contentNode.ContentHash,
 			BaselineTimeStamp:    o.baselineTimeStamp,
+			Message:              o.Message,
 			Attrs:                o.Attrs,
 			Mount:                o.mount.UID,
 			Classes:              o.Classes,
