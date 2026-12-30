@@ -143,6 +143,19 @@ var cmdDefinition = clicore.CmdTree{
 				},
 			},
 		},
+		"recipe": {
+			Name:        "Recipe",
+			Description: "Read and run recipes: Lua files that plan an asset from inputs",
+			SubCommands: map[string]*clicore.CmdTree{
+				"ls": {
+					Name:        "List recipes",
+					Description: "List the recipes of a recipe file, a folder or an object (a path or a ref, ref#name, ref::path), with their inputs",
+					Run:         runRecipeLs,
+					ArgParser:   buildRecipeLsArgParser(),
+					ResultType:  types.RecipeLsResult{},
+				},
+			},
+		},
 		"meta": {
 			Name:        "Meta",
 			Description: "Manage the meta of a commit, a branch or a tag version",

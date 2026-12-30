@@ -311,7 +311,7 @@ func HasInner(refPath string) bool {
 
 // NewErrInnerNotRead refuses a part of an object given to a command that takes the whole object.
 func NewErrInnerNotRead(refPath string) error {
-	return newErrInner("a part of an object (# or ::) is read by ls only: name the whole object", refPath)
+	return newErrInner("a part of an object (# or ::) is read by ls and recipes only: name the whole object", refPath)
 }
 
 // -- FILE LOCAL -------------------------------------------------------------

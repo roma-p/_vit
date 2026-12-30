@@ -1,5 +1,10 @@
 package types
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Recipe is what a recipe file declares about itself: its name, what it does, and the inputs it takes.
 type Recipe struct {
 	Name   string        `json:"name"`
@@ -62,3 +67,49 @@ const (
 	RecipeOnExistsFail RecipeOnExists = "fail"
 	RecipeOnExistsSkip RecipeOnExists = "skip"
 )
+
+// RecipeLsResult is the recipes of a recipe file, of a folder or of an object's folder (its .lua files).
+type RecipeLsResult struct {
+	Recipes []RecipeListed `json:"recipes"`
+}
+
+// RecipeListed is one recipe of a listing: where it was read (From: a pinned ref and its part, or a file
+// path), and what it declares, or why it cannot be read.
+type RecipeListed struct {
+	From   string  `json:"from"`
+	Recipe *Recipe `json:"recipe,omitempty"`
+	Error  string  `json:"error,omitempty"`
+}
+
+func (r *RecipeLsResult) ToStringSlice() []string {
+	var out []string
+	for _, l := range r.Recipes {
+		if l.Recipe == nil {
+			out = append(out, l.From+"  (unreadable: "+l.Error+")")
+			continue
+		}
+		out = append(out, fmt.Sprintf("%-12s %s", l.Recipe.Name, l.Recipe.Doc), "  from "+l.From)
+		for _, in := range l.Recipe.Inputs {
+			out = append(out, "  "+in.describe())
+		}
+	}
+	return out
+}
+
+// describe is an input on one line: its name, type and what it takes.
+func (in RecipeInput) describe() string {
+	line := fmt.Sprintf("%-10s %-5s", in.Name, in.Type)
+	switch {
+	case in.Type == RecipeInputEnum:
+		line += " " + strings.Join(in.Values, " | ")
+	case in.Pattern != "":
+		line += " " + in.Pattern
+	}
+	if in.Default != "" {
+		line += " = " + in.Default
+	}
+	if in.Optional {
+		line += " (optional)"
+	}
+	return strings.TrimRight(line, " ")
+}

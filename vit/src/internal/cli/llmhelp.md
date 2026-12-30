@@ -138,6 +138,18 @@ the scene would not read what was snapshotted with it.
   lgt@tag=publish#scene --path)"`. In JSON, `vit ls` gives it as `abs_path`. A folder of the repo or an
   asset is `InvalidInput`, an object not presented `PointerNotFound`.
 
+## Recipes: assets planned from inputs
+
+- A recipe is a Lua file declaring `recipe "name" { ... }`, written for `vit_api = 1`: its inputs (`str`
+  with a Lua pattern, `enum`, `int`, `path`; required unless `optional`, a `default`), the attributes
+  computed from them, the asset path from the attributes (`asset_path = ":/$seq/$shot/$task"`), and what
+  to set on the asset. `$name` and `${name:03}` are replaced by an input or an attribute, `$$` is a `$`.
+  It runs in a sandbox: no files, no processes, 2 s at most.
+- A recipe is named by any path: a file (absolute, relative, or `:/` from the repo root), or the ref of
+  a part of an asset of recipes (`:/lib/recipes@tag=approved#add_task`, `...::add_task.lua`), read where
+  `vit ls --path` finds it. `vit recipe ls <path>` lists the recipes of a file, a folder or an object,
+  with their inputs and where they were read (a floating tag pinned to its version).
+
 ## Mount points: a repo on several disks
 
 A studio puts scenes on a fast disk and caches on a big slow one; a repo can span both.
@@ -170,7 +182,7 @@ A studio puts scenes on a fast disk and caches on a big slow one; a repo can spa
   `shot/sh010/lgt@branch=base`, a snapshot folder is its commit.
 - A part of an object follows its ref: `#<name>` a subasset (`lgt@tag=publish#aov_beauty`), `::<path>` a
   file or folder relative to the object's folder (`lgt@tag=publish::render/beauty`), never both, no
-  `..`. Only `vit ls` reads a part, and a path under an object's folder is that part for it
+  `..`. Only `vit ls` and the recipes read a part, and a path under an object's folder is that part for it
   (`.../publish-003/render/beauty` is `lgt@tag=publish@name=003::render/beauty`). Every other command
   takes the whole object: a part given to it is `InvalidInput`, and a path under an object's folder
   stands for the object.

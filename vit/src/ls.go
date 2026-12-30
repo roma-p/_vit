@@ -173,7 +173,11 @@ func lsObject(
 	}
 	presentedPath := presentedPathOf(opctx, ref, pinned)
 	if req.Path {
-		return &types.LsResult{Kind: "object", Path: ref.SnapshotPath(), AbsPath: presentedPath}, nil
+		named := ref
+		if ref.RefType == types.RefTypeTag {
+			named = pinned
+		}
+		return &types.LsResult{Kind: "object", Path: named.SnapshotPath(), AbsPath: presentedPath}, nil
 	}
 
 	size, err := contentSize(ref.RepoPath, ref.AssetPath, commit.Content)
