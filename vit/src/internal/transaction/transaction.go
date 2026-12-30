@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"vit/internal/blob"
@@ -14,20 +13,27 @@ import (
 	"vit/internal/workspace"
 )
 
-// Run runs an operation within its transaction, step by step below.
+// Run runs the operations of a request, in their order, within one transaction, step by step below:
+// all or nothing, each one seeing what the ones before it changed.
 func Run(ctx context.Context, r Request) error {
-	if len(r.Operations) != 1 {
-		return newErrPlanNotRun(len(r.Operations))
+	if len(r.Operations) == 0 {
+		return newErrNoOperation()
 	}
-	// 1. Prepare, before any transaction: read only, it gathers what Locks needs to declare.
-	if err := r.operation().Prepare(ctx, r.Opctx); err != nil {
-		return err
+	// 1. Prepare, before any transaction: read only, each gathers what its Locks needs to declare.
+	for _, op := range r.Operations {
+		if err := op.Prepare(ctx, r.Opctx); err != nil {
+			return err
+		}
 	}
 
-	// 2. Open the transaction on the objects the operation declares it changes: one transaction file
-	//    per object, refused while a conflicting operation runs. An operation declaring nothing runs
-	//    no transaction.
-	tids := transactionIDsOf(r.operation().Locks())
+	// 2. Open the transaction on the objects the operations declare they change, factored: one
+	//    transaction file per object, refused while a conflicting operation runs. Operations declaring
+	//    nothing run no transaction.
+	var declared []TransactionID
+	for _, op := range r.Operations {
+		declared = append(declared, transactionIDsOf(op.Locks())...)
+	}
+	tids := mergeTIDs(declared)
 	if len(tids) == 0 {
 		return nil
 	}
@@ -39,15 +45,15 @@ func Run(ctx context.Context, r Request) error {
 	}
 	defer tx.close()
 
-	// 3. Validate, read only: no conflicting operation can run anymore; the operation is dated by the
-	//    server clock.
-	if err := startAndValidate(ctx, &r, tx.serverNow(), phases); err != nil {
-		return err
-	}
+	// 3. Start: no conflicting operation can run anymore; the operations are dated by the server clock,
+	//    so every workstation dates the same way, and reads taken before may be stale: Validate re-reads.
+	phases.mark("start")
+	r.Opctx.StartTransaction(tx.serverNow())
 
-	// 4 to 8. Execute: blob copy, database update, intents, write, presentation (executeTransaction).
-	//    A transaction another process took over meanwhile makes the operation fail as lost.
-	intents, err := executeTransaction(tx.ctx, r, tids, tx, phases)
+	// 4 to 8. Execute: each operation validated, its blobs copied, the database updated; then the
+	//    intents, the write, the presentations (executeTransaction). A transaction another process took
+	//    over meanwhile makes the operations fail as lost.
+	intents, err := executeTransaction(tx.ctx, r, tx, phases)
 	err = tx.lostOr(err)
 
 	// 9. Close the transaction: its files are removed, conflicting operations may start again.
@@ -73,7 +79,7 @@ type Request struct {
 	OnWritten func(repoPath string, intent types.HistoryEntry)
 }
 
-// operation is the one operation of a request.
+// operation is the first operation of a request: its command names the transaction.
 func (r Request) operation() Operation { return r.Operations[0] }
 
 // isVitError tells whether err is a vit error of that name.
@@ -95,68 +101,64 @@ func transactionIDsOf(locks Locks) []TransactionID {
 	return tids
 }
 
-// startAndValidate runs once the transaction files are written: no conflicting transaction runs or can
-// start. The operation is dated by the server clock, so every workstation dates the same way, and
-// reads taken before them may be stale: Validate re-reads the source of truth.
-func startAndValidate(ctx context.Context, r *Request, now time.Time, phases *phaseTimer) error {
-	phases.mark("start")
-	r.Opctx.StartTransaction(now)
-
-	if err := r.operation().Validate(ctx, r.Opctx); err != nil {
-		return err
+// executeTransaction runs the operations within their transaction (steps 4 to 8 of Run).
+func executeTransaction(ctx context.Context, r Request, tx *activeTransaction, phases *phaseTimer) ([]intent, error) {
+	// 4. For each operation, in order: Validate, read only, re-reading the source of truth and what the
+	//    operations before it changed in the pool; the blob update, the heavy copy, minutes maybe, with
+	//    no lock on the database; the database update, in memory: the files it changes are locked,
+	//    nothing is written yet. The files each changes first are its own, for its intent.
+	changes := make([]map[string][]types.StoreChange, len(r.Operations))
+	seen := map[types.StoreChange]bool{}
+	for i, op := range r.Operations {
+		if err := op.Validate(ctx, r.Opctx); err != nil {
+			return nil, err
+		}
+		phases.mark("validate")
+		if err := updateBlob(ctx, r, op); err != nil {
+			return nil, err
+		}
+		phases.mark("blob")
+		if err := op.DBUpdate(ctx, r.Opctx); err != nil {
+			return nil, err
+		}
+		phases.mark("db_update")
+		var err error
+		if changes[i], err = newChangesByRepo(r.Opctx.JSONPool, seen); err != nil {
+			return nil, err
+		}
 	}
-	phases.mark("validate")
-	return nil
-}
-
-// executeTransaction runs a validated operation within its transaction (steps 4 to 8 of Run).
-func executeTransaction(
-	ctx context.Context,
-	r Request,
-	tids []TransactionID,
-	tx *activeTransaction,
-	phases *phaseTimer,
-) ([]intent, error) {
-	// 4. Blob update: the heavy copy, minutes maybe, with no lock on the database.
-	if err := updateBlob(ctx, r); err != nil {
-		return nil, err
-	}
-	phases.mark("blob")
-
-	// 5. Database update, in memory: the files it changes are locked, nothing is written yet.
-	if err := r.operation().DBUpdate(ctx, r.Opctx); err != nil {
-		return nil, err
-	}
-	phases.mark("db_update")
 	if err := tx.ensureStillValid(); err != nil {
 		return nil, err
 	}
 
-	// 6. Intents: before anything is written, one intent per repo the write changes. If one cannot be
-	//    recorded, the operation fails and nothing is written.
-	intents, err := recordIntents(ctx, r, tids)
+	// 5. Intents: before anything is written, one intent per operation and per repo its changes are in.
+	//    If one cannot be recorded, the operations fail and nothing is written.
+	intents, err := recordIntents(ctx, r, changes)
 	if err != nil {
 		return intents, err
 	}
 	phases.mark("intent")
 
-	// 7. Write: the database changes on disk, then its locks are released.
+	// 6. Write: the database changes on disk, once for all the operations, then its locks are released.
 	concurrent, err := flush(r, tx)
 	if err != nil {
 		return intents, err
 	}
 	phases.mark("flush")
 
-	// 8. Finish: the presentation in the workspace, best effort: what fails here fails no operation.
-	r.operation().Finish(ctx, r.Opctx, r.Logger, r.Presenter)
+	// 7. Finish: the presentations in the workspace, in order, best effort: what fails here fails no
+	//    operation.
+	for _, op := range r.Operations {
+		op.Finish(ctx, r.Opctx, r.Logger, r.Presenter)
+	}
 	phases.mark("finish")
 	return intents, concurrent
 }
 
-// updateBlob executes the blob plan of the operation, skipped (with its progress bar) when there is
+// updateBlob executes the blob plan of an operation, skipped (with its progress bar) when there is
 // nothing to copy or write.
-func updateBlob(ctx context.Context, r Request) error {
-	plan, err := r.operation().PlanBlobUpdate(ctx, r.Opctx)
+func updateBlob(ctx context.Context, r Request, op Operation) error {
+	plan, err := op.PlanBlobUpdate(ctx, r.Opctx)
 	if err != nil {
 		return err
 	}
@@ -196,23 +198,27 @@ type phaseTimer struct {
 
 func newPhaseTimer() *phaseTimer { return &phaseTimer{last: time.Now()} }
 
+// mark ends a phase: its time is added to the phase's, a phase of several operations summed.
 func (p *phaseTimer) mark(phase string) {
 	now := time.Now()
-	p.attrs = append(p.attrs, phase+"_ms", float64(now.Sub(p.last).Microseconds())/1000)
+	ms := float64(now.Sub(p.last).Microseconds()) / 1000
 	p.last = now
+	key := phase + "_ms"
+	for i := 0; i < len(p.attrs); i += 2 {
+		if p.attrs[i] == key {
+			p.attrs[i+1] = p.attrs[i+1].(float64) + ms
+			return
+		}
+	}
+	p.attrs = append(p.attrs, key, ms)
 }
 
 func (p *phaseTimer) log(r Request) {
 	r.Logger.Debug("transaction phases", append([]any{"command", r.operation().Command()}, p.attrs...)...)
 }
 
-func newErrPlanNotRun(n int) error {
-	return types.NewInternalVitError(
-		types.ErrTransactionFailed,
-		nil,
-		[]string{"a transaction runs one operation for now, not " + strconv.Itoa(n)},
-		[]any{"operations", n},
-	)
+func newErrNoOperation() error {
+	return types.NewInternalVitError(types.ErrTransactionFailed, nil, []string{"a transaction runs at least one operation"}, nil)
 }
 
 func newErrConcurrentWrite(err error) error {

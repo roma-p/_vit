@@ -17,23 +17,23 @@ type intent struct {
 	entry    types.HistoryEntry
 }
 
-// recordIntents records, before the flush, one intent in each repo the flush changes, listing what it
-// changes there. It blocks: an intent that cannot be recorded fails the operation before any write.
-func recordIntents(ctx context.Context, r Request, tids []TransactionID) ([]intent, error) {
-	changes, err := changesByRepo(r.Opctx.JSONPool)
-	if err != nil {
-		return nil, err
-	}
+// recordIntents records, before the flush, one intent per operation, in order, in each repo its changes
+// are in, listing them (changes[i], the operation i's). It blocks: an intent that cannot be recorded
+// fails the operations before any write.
+func recordIntents(ctx context.Context, r Request, changes []map[string][]types.StoreChange) ([]intent, error) {
 	var recorded []intent
-	for _, repoPath := range slices.Sorted(maps.Keys(changes)) {
-		in, err := newIntent(r, tids, repoPath, changes[repoPath])
-		if err != nil {
-			return recorded, err
+	for i, op := range r.Operations {
+		tids := transactionIDsOf(op.Locks())
+		for _, repoPath := range slices.Sorted(maps.Keys(changes[i])) {
+			in, err := newIntent(r, op, tids, repoPath, changes[i][repoPath])
+			if err != nil {
+				return recorded, err
+			}
+			if err := history.Record(ctx, in.repoPath, in.site, in.entry); err != nil {
+				return recorded, newErrHistoryRecord(err)
+			}
+			recorded = append(recorded, in)
 		}
-		if err := history.Record(ctx, in.repoPath, in.site, in.entry); err != nil {
-			return recorded, newErrHistoryRecord(err)
-		}
-		recorded = append(recorded, in)
 	}
 	return recorded, nil
 }
@@ -67,8 +67,9 @@ func recordOutcomes(ctx context.Context, r Request, intents []intent, err error)
 // -- FILE LOCAL -------------------------------------------------------------
 
 // changesByRepo turns the files the flush is about to write into the store objects they hold, repo by
-// repo. A file outside a store cannot be recorded: the operation fails before any write.
-func changesByRepo(pool *fsutil.JSONHandlerPool) (map[string][]types.StoreChange, error) {
+// repo, but those already seen: an operation's are the files it changed first. A file outside a store
+// cannot be recorded: the operations fail before any write.
+func newChangesByRepo(pool *fsutil.JSONHandlerPool, seen map[types.StoreChange]bool) (map[string][]types.StoreChange, error) {
 	files, err := pool.ChangedFiles()
 	if err != nil {
 		return nil, newErrHistoryRecord(err)
@@ -79,19 +80,25 @@ func changesByRepo(pool *fsutil.JSONHandlerPool) (map[string][]types.StoreChange
 		if !ok {
 			return nil, newErrUntracedWrite(file)
 		}
-		byRepo[obj.RepoPath] = append(byRepo[obj.RepoPath], types.StoreChange{Kind: obj.Kind, ID: obj.ID})
+		change := types.StoreChange{Kind: obj.Kind, ID: obj.ID}
+		if seen[change] {
+			continue
+		}
+		seen[change] = true
+		byRepo[obj.RepoPath] = append(byRepo[obj.RepoPath], change)
 	}
 	return byRepo, nil
 }
 
-func newIntent(r Request, tids []TransactionID, repoPath string, changes []types.StoreChange) (intent, error) {
-	e := newHistoryEntry(r, tids)
+func newIntent(r Request, op Operation, tids []TransactionID, repoPath string, changes []types.StoreChange) (intent, error) {
+	h := op.History()
+	e := newHistoryEntry(r, op, h, tids)
 	e.UID = fsutil.GenerateUID(8)
 	e.Changes = changes
 
 	isSubjectRepo := fsutil.PathOS(repoPath) == fsutil.PathOS(r.Opctx.RepoPath())
 	if isSubjectRepo {
-		if h := r.operation().History(); len(h.Attrs) > 0 {
+		if len(h.Attrs) > 0 {
 			e.NodeID, e.Attrs = h.NodeID, h.Attrs
 		}
 		return intent{repoPath: repoPath, site: r.Opctx.Site(), entry: e}, nil
@@ -118,14 +125,13 @@ func assetPathIn(tids []TransactionID, repoPath string) string {
 	return ""
 }
 
-func newHistoryEntry(r Request, tids []TransactionID) types.HistoryEntry {
-	h := r.operation().History()
+func newHistoryEntry(r Request, op Operation, h History, tids []TransactionID) types.HistoryEntry {
 	subject := h.Ref
 	if subject == nil && len(tids) > 0 {
 		subject = tids[0].Ref
 	}
 	e := types.HistoryEntry{
-		Command:   r.operation().Command(),
+		Command:   op.Command(),
 		Message:   h.Message,
 		User:      r.Opctx.User,
 		Timestamp: r.Opctx.TimeStamp,

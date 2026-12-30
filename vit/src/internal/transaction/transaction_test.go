@@ -774,6 +774,10 @@ func testDoc(repo string) string {
 	return fsutil.StorePath(repo, types.StoreKindAsset, fsutil.StoreID("test-asset"), ".json")
 }
 
+func otherTestDoc(repo string) string {
+	return fsutil.StorePath(repo, types.StoreKindAsset, fsutil.StoreID("other-asset"), ".json")
+}
+
 func testDocLock(repo string) string {
 	doc := testDoc(repo)
 	return filepath.Join(filepath.Dir(doc), "."+filepath.Base(doc)+".lock")
@@ -939,18 +943,106 @@ func TestAnOperationIsInItsTransactionFromItsValidate(t *testing.T) {
 	}
 }
 
-// A transaction runs one operation for now: a plan of several, or none, is refused before anything.
-func TestARequestRunsOneOperation(t *testing.T) {
+// A plan's operations run in their order in one transaction: each validated, its database updated,
+// then the next, which sees it; one write for all, then their presentations; one intent each, listing
+// the files it changed, and their outcomes.
+func TestAPlanRunsItsOperationsInOrderInOneTransaction(t *testing.T) {
 	repo := t.TempDir()
-	doc := filepath.Join(repo, "doc.json")
+	first, second := testDoc(repo), otherTestDoc(repo)
+	writeDoc(t, first, "before")
+	writeDoc(t, second, "before")
+	var trace []string
+	var tidsAtSecond int
+	var firstSeenBySecond string
 	opctx := newTestOpctx(repo, time.Now())
-	for _, ops := range [][]Operation{nil, {&docOperation{path: doc}, &docOperation{path: doc}}} {
-		err := Run(context.Background(), Request{Opctx: opctx, Operations: ops, Logger: slog.New(slog.DiscardHandler)})
-		if !isVitError(err, types.ErrTransactionFailed) {
-			t.Errorf("%d operations: %v, want %s", len(ops), err, types.ErrTransactionFailed)
+	t.Cleanup(opctx.Close)
+	ops := []*docOperation{
+		{path: first, value: "a", duringValidate: func() { trace = append(trace, "validate 1") }, duringDBUpdate: func() { trace = append(trace, "db 1") }, duringFinish: func() { trace = append(trace, "finish 1") }},
+		{path: second, value: "b", duringDBUpdate: func() { trace = append(trace, "db 2") }, duringFinish: func() { trace = append(trace, "finish 2") }},
+	}
+	ops[1].duringValidate = func() {
+		trace = append(trace, "validate 2")
+		tidsAtSecond = len(tidFiles(t, repo))
+		h, _ := fsutil.ResolveHandler[hookDoc](context.Background(), opctx.JSONPool, first, false, nil)
+		firstSeenBySecond = h.Data.V
+	}
+
+	err := Run(context.Background(), Request{Opctx: opctx, Operations: []Operation{ops[0], ops[1]}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"validate 1", "db 1", "validate 2", "db 2", "finish 1", "finish 2"}
+	if !slices.Equal(trace, want) {
+		t.Errorf("order: %v, want %v", trace, want)
+	}
+	if tidsAtSecond != 1 || firstSeenBySecond != "a" {
+		t.Errorf("at the second's Validate: %d transaction files (want 1, the same lock merged), the first's doc %q (want a)", tidsAtSecond, firstSeenBySecond)
+	}
+	if readDoc(t, first) != "a" || readDoc(t, second) != "b" {
+		t.Errorf("written: %q %q", readDoc(t, first), readDoc(t, second))
+	}
+	entries, _ := history.ReadAll(repo, "")
+	var intents []types.HistoryEntry
+	done := 0
+	for _, e := range entries {
+		if e.Done != "" {
+			done++
+		}
+		if !e.IsOutcome() {
+			intents = append(intents, e)
 		}
 	}
-	if _, err := os.Stat(doc); !os.IsNotExist(err) {
-		t.Errorf("the refused plan wrote: %v", err)
+	isOneEach := len(intents) == 2 && len(intents[0].Changes) == 1 && len(intents[1].Changes) == 1 && intents[0].Changes[0] != intents[1].Changes[0]
+	if !isOneEach || done != 2 {
+		t.Errorf("history: %+v", entries)
+	}
+}
+
+// A plan is all or nothing: an operation refused leaves nothing written, no intent, no presentation, no
+// transaction file.
+func TestAPlanIsAllOrNothing(t *testing.T) {
+	repo := t.TempDir()
+	first, second := testDoc(repo), otherTestDoc(repo)
+	writeDoc(t, first, "before")
+	writeDoc(t, second, "before")
+	ops := []*docOperation{{path: first, value: "a"}, {path: second, value: "b", validateErr: errors.New("refused")}}
+	opctx := newTestOpctx(repo, time.Now())
+	t.Cleanup(opctx.Close)
+
+	err := Run(context.Background(), Request{Opctx: opctx, Operations: []Operation{ops[0], ops[1]}, Logger: slog.New(slog.DiscardHandler)})
+	if err == nil || err.Error() != "refused" {
+		t.Fatalf("err = %v", err)
+	}
+	entries, _ := history.ReadAll(repo, "")
+	if readDoc(t, first) != "before" || ops[0].finished || len(tidFiles(t, repo)) != 0 || len(entries) != 0 {
+		t.Errorf("after a refused plan: %q, finished %v, %d transaction files, history %+v", readDoc(t, first), ops[0].finished, len(tidFiles(t, repo)), entries)
+	}
+	if err := Run(context.Background(), Request{Opctx: opctx, Logger: slog.New(slog.DiscardHandler)}); !isVitError(err, types.ErrTransactionFailed) {
+		t.Errorf("no operation: %v, want %s", err, types.ErrTransactionFailed)
+	}
+}
+
+// A file two operations of a plan change is listed by the first: every file written is in an intent,
+// once.
+func TestAFileTwoOperationsChangeIsTheFirstsChange(t *testing.T) {
+	repo := t.TempDir()
+	doc := testDoc(repo)
+	writeDoc(t, doc, "before")
+	opctx := newTestOpctx(repo, time.Now())
+	t.Cleanup(opctx.Close)
+
+	err := Run(context.Background(), Request{Opctx: opctx, Operations: []Operation{&docOperation{path: doc, value: "a"}, &docOperation{path: doc, value: "b"}}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := history.ReadAll(repo, "")
+	var intents []types.HistoryEntry
+	for _, e := range entries {
+		if !e.IsOutcome() {
+			intents = append(intents, e)
+		}
+	}
+	if readDoc(t, doc) != "b" || len(intents) != 1 || len(intents[0].Changes) != 1 {
+		t.Errorf("doc %q, intents %+v", readDoc(t, doc), intents)
 	}
 }
