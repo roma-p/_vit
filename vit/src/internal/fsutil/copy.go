@@ -29,8 +29,11 @@ func CopyFiles(ctx context.Context, progress *CopyProgress, requests []types.Cop
 			}
 		}
 	}
-	progress.init("Copying", totalItems, totalBytes)
-	defer func() { progress.close(err == nil) }()
+	isShown := totalItems > 0
+	if isShown {
+		progress.init("Copying", totalItems, totalBytes)
+		defer func() { progress.close(err == nil) }()
+	}
 
 	for _, wave := range copyWaves(requests) {
 		if err = ForEach(ctx, IOWorkers, wave, func(req types.CopyFilesRequest) error {

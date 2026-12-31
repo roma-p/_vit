@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"vit/internal/types"
 )
 
 // syncBuffer is a thread-safe buffer for testing
@@ -26,179 +28,79 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func TestProgressBar_UpdateItem_InProgress(t *testing.T) {
-	var buf bytes.Buffer
-	pb := newProgressBar("Copying", 3, &buf)
-
-	// Simulate partial progress on an item
-	pb.UpdateItem("file1.txt", 100, 50)
-
-	pb.mu.RLock()
-	defer pb.mu.RUnlock()
-
-	if pb.currentItem != "file1.txt" {
-		t.Errorf("expected currentItem 'file1.txt', got '%s'", pb.currentItem)
-	}
-	if pb.currentItemSize != 100 {
-		t.Errorf("expected currentItemSize 100, got %d", pb.currentItemSize)
-	}
-	if pb.currentItemDone != 50 {
-		t.Errorf("expected currentItemDone 50, got %d", pb.currentItemDone)
-	}
-	if pb.completedItems != 0 {
-		t.Errorf("expected completedItems 0, got %d", pb.completedItems)
-	}
-}
-
-func TestProgressBar_UpdateItem_Completed(t *testing.T) {
-	var buf bytes.Buffer
-	pb := newProgressBar("Copying", 3, &buf)
-
-	// Complete an item (done >= size)
-	pb.UpdateItem("file1.txt", 100, 100)
-
-	pb.mu.RLock()
-	defer pb.mu.RUnlock()
-
-	// After completion, current item should be cleared
-	if pb.currentItem != "" {
-		t.Errorf("expected currentItem empty after completion, got '%s'", pb.currentItem)
-	}
-	if pb.currentItemSize != 0 {
-		t.Errorf("expected currentItemSize 0 after completion, got %d", pb.currentItemSize)
-	}
-	if pb.completedItems != 1 {
-		t.Errorf("expected completedItems 1, got %d", pb.completedItems)
-	}
-}
-
-func TestProgressBar_UpdateItem_MultipleItems(t *testing.T) {
-	var buf bytes.Buffer
-	pb := newProgressBar("Copying", 3, &buf)
-
-	// Complete 3 items
-	pb.UpdateItem("file1.txt", 100, 100)
-	pb.UpdateItem("file2.txt", 200, 200)
-	pb.UpdateItem("file3.txt", 50, 50)
-
-	pb.mu.RLock()
-	defer pb.mu.RUnlock()
-
-	if pb.completedItems != 3 {
-		t.Errorf("expected completedItems 3, got %d", pb.completedItems)
-	}
-}
-
-func TestProgressBar_Done_WritesCompletionMessage(t *testing.T) {
+// A copy alone draws its files and the one being copied, then its completion line.
+func TestProgressDisplay_aCopyAlone(t *testing.T) {
 	var buf syncBuffer
-	pb := newProgressBar("Copying", 2, &buf)
-
-	// Complete some items
-	pb.UpdateItem("file1.txt", 100, 100)
-	pb.UpdateItem("file2.txt", 100, 100)
-
-	// Start display and immediately signal done
-	pb.StartDisplay()
-	pb.Done()
-
-	// Wait for goroutine to write final message
-	time.Sleep(50 * time.Millisecond)
-
-	output := buf.String()
-	if !strings.Contains(output, "✓") {
-		t.Errorf("expected checkmark in output, got: %s", output)
-	}
-	if !strings.Contains(output, "Copying") {
-		t.Errorf("expected operation name in output, got: %s", output)
-	}
-	if !strings.Contains(output, "2/2") {
-		t.Errorf("expected '2/2' completion count in output, got: %s", output)
-	}
-}
-
-func TestProgressBar_Display_ShowsProgress(t *testing.T) {
-	var buf syncBuffer
-	pb := newProgressBar("Copying", 2, &buf)
-
-	pb.StartDisplay()
-
-	// Simulate item in progress
-	pb.UpdateItem("bigfile.bin", 1000, 500)
-
-	// Wait for at least one tick (100ms)
+	d := newProgressDisplay(&buf)
+	d.start("", "Copying", 2)
+	d.update("", "big.bin", 1000, 500)
 	time.Sleep(150 * time.Millisecond)
+	d.update("", "big.bin", 1000, 1000)
+	d.update("", "small.bin", 10, 10)
+	d.finish("")
 
-	pb.Done()
-	time.Sleep(50 * time.Millisecond)
-
-	output := buf.String()
-
-	// Should show operation name
-	if !strings.Contains(output, "Copying") {
-		t.Errorf("expected 'Copying' in output, got: %s", output)
-	}
-
-	// Should show item name at some point
-	if !strings.Contains(output, "bigfile.bin") {
-		t.Errorf("expected 'bigfile.bin' in output, got: %s", output)
-	}
-
-	// Should contain progress bar characters
-	if !strings.Contains(output, "█") && !strings.Contains(output, "░") {
-		t.Errorf("expected progress bar characters in output, got: %s", output)
+	out := buf.String()
+	for _, want := range []string{"Copying [", "big.bin [", "✓ Copying: 2/2 items completed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
 	}
 }
 
-func TestProgressBar_ZeroTotalItems(t *testing.T) {
+// A plan draws one line: the operation going on and its rank, then its copy; a copy ending in it leaves no
+// completion line, the plan's ends the drawing.
+func TestProgressDisplay_aPlanOnOneLine(t *testing.T) {
 	var buf syncBuffer
-	pb := newProgressBar("Copying", 0, &buf)
-
-	pb.StartDisplay()
-
-	// With 0 total items, completing items should still work
-	pb.UpdateItem("file1.txt", 100, 100)
-
+	d := newProgressDisplay(&buf)
+	d.start(types.ProgressScopePlan, "Plan", 3)
+	d.update(types.ProgressScopePlan, "add", 1, 0)
+	d.start("", "Copying", 4)
+	d.update("", "scene.ma", 100, 50)
 	time.Sleep(150 * time.Millisecond)
+	d.update("", "scene.ma", 100, 100)
+	d.finish("")
+	d.update(types.ProgressScopePlan, "add", 1, 1)
+	d.update(types.ProgressScopePlan, "source-add", 1, 0)
+	time.Sleep(150 * time.Millisecond)
+	d.update(types.ProgressScopePlan, "source-add", 1, 1)
+	d.update(types.ProgressScopePlan, "product-add", 1, 0)
+	d.update(types.ProgressScopePlan, "product-add", 1, 1)
+	d.finish(types.ProgressScopePlan)
 
-	pb.Done()
-	time.Sleep(50 * time.Millisecond)
-
-	// Should not panic and should complete
-	output := buf.String()
-	if !strings.Contains(output, "✓") {
-		t.Errorf("expected checkmark in final output, got: %s", output)
+	out := buf.String()
+	for _, want := range []string{"[1/3 add] Copying [", "scene.ma", "[2/3 source-add]", "✓ Plan: 3/3 operations completed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	for _, unwanted := range []string{"✓ Copying", "\n[", "Plan ["} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("%q in %q", unwanted, out)
+		}
 	}
 }
 
-func TestProgressBar_ConcurrentUpdates(t *testing.T) {
+// Updates from many goroutines count every item.
+func TestProgressDisplay_concurrentUpdates(t *testing.T) {
 	var buf syncBuffer
-	pb := newProgressBar("Copying", 100, &buf)
-
-	pb.StartDisplay()
-
-	// Simulate concurrent updates (shouldn't cause race conditions)
-	done := make(chan struct{})
-	for i := range 10 {
-		go func(n int) {
-			for range 10 {
-				pb.UpdateItem("file.txt", 100, 100)
-			}
-			done <- struct{}{}
-		}(i)
-	}
-
-	// Wait for all goroutines
+	d := newProgressDisplay(&buf)
+	d.start("", "Copying", 100)
+	var wg sync.WaitGroup
 	for range 10 {
-		<-done
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				d.update("", "file.txt", 100, 100)
+			}
+		}()
 	}
-
-	pb.Done()
-	time.Sleep(50 * time.Millisecond)
-
-	pb.mu.RLock()
-	defer pb.mu.RUnlock()
-
-	if pb.completedItems != 100 {
-		t.Errorf("expected 100 completed items, got %d", pb.completedItems)
+	wg.Wait()
+	d.mu.Lock()
+	completed := d.copy.completed
+	d.mu.Unlock()
+	d.finish("")
+	if completed != 100 {
+		t.Errorf("%d items completed, want 100", completed)
 	}
 }

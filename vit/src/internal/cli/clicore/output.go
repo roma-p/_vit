@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"vit/internal/types"
 )
@@ -57,7 +56,7 @@ type Output struct {
 	Logger   *slog.Logger
 	Option   OutputOpt
 	Paged    bool
-	progress *progressBar
+	progress *progressDisplay
 }
 
 func NewOutput(opt OutputOpt) *Output {
@@ -98,8 +97,10 @@ func (o *Output) InitProgress(manifest types.ProgressManifest) {
 			false,
 		)
 	} else {
-		o.progress = newProgressBar(manifest.Operation, manifest.TotalItems, o.Stderr)
-		o.progress.StartDisplay()
+		if o.progress == nil {
+			o.progress = newProgressDisplay(o.Stderr)
+		}
+		o.progress.start(manifest.Scope, manifest.Operation, manifest.TotalItems)
 	}
 }
 
@@ -117,7 +118,7 @@ func (o *Output) UpdateProgress(updatedItem types.ProgressItem) {
 		)
 	} else {
 		if o.progress != nil {
-			o.progress.UpdateItem(updatedItem.Name, updatedItem.Size, updatedItem.Done)
+			o.progress.update(updatedItem.Scope, updatedItem.Name, updatedItem.Size, updatedItem.Done)
 		}
 	}
 }
@@ -136,9 +137,7 @@ func (o *Output) CloseProgress(progressFinish types.ProgressFinish) {
 		)
 	} else {
 		if o.progress != nil {
-			o.progress.Done()
-			// Give the display goroutine a moment to print final message
-			time.Sleep(150 * time.Millisecond)
+			o.progress.finish(progressFinish.Scope)
 		}
 	}
 }

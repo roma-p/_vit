@@ -145,6 +145,8 @@ pub struct ProgressManifest {
     pub total_items: i64,
     #[serde(rename = "total_bytes", default, deserialize_with = "null_default")]
     pub total_bytes: i64,
+    #[serde(rename = "scope", default, deserialize_with = "null_default")]
+    pub scope: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -155,12 +157,16 @@ pub struct ProgressItem {
     pub size: i64,
     #[serde(rename = "done", default, deserialize_with = "null_default")]
     pub done: i64,
+    #[serde(rename = "scope", default, deserialize_with = "null_default")]
+    pub scope: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ProgressFinish {
     #[serde(rename = "status", default, deserialize_with = "null_default")]
     pub status: bool,
+    #[serde(rename = "scope", default, deserialize_with = "null_default")]
+    pub scope: String,
 }
 
 // ---- flags -----------------------------------------------------------------

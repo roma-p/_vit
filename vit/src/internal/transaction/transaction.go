@@ -20,6 +20,9 @@ func Run(ctx context.Context, r Request) error {
 	if len(r.Operations) == 0 {
 		return newErrNoOperation()
 	}
+	if r.Progress == nil {
+		r.Progress = &types.ProgressWriterEmpty{}
+	}
 	// 1. Prepare, before any transaction: read only, each gathers what its Effects need to declare, and
 	//    sees the objects the operations before it announced.
 	var declared []TransactionID
@@ -157,6 +160,19 @@ func announce(opctx *opcontext.OperationContext, effects []Effect) {
 
 // executeTransaction runs the operations within their transaction (steps 4 to 8 of Run).
 func executeTransaction(ctx context.Context, r Request, tids []TransactionID, tx *activeTransaction, phases *phaseTimer) ([]intent, error) {
+	isPlan := len(r.Operations) > 1
+	if isPlan {
+		r.Progress.InitProgress(types.ProgressManifest{Operation: "Plan", TotalItems: len(r.Operations), Scope: types.ProgressScopePlan})
+	}
+	intents, err := executeOperations(ctx, r, tids, tx, phases, isPlan)
+	if isPlan {
+		r.Progress.CloseProgress(types.ProgressFinish{Status: err == nil, Scope: types.ProgressScopePlan})
+	}
+	return intents, err
+}
+
+// executeOperations runs the operations within their transaction, a plan's progress counting them.
+func executeOperations(ctx context.Context, r Request, tids []TransactionID, tx *activeTransaction, phases *phaseTimer, isPlan bool) ([]intent, error) {
 	// 4. For each operation, in order: Validate, read only, re-reading the source of truth and what the
 	//    operations before it changed in the pool; the blob update, the heavy copy, minutes maybe, with
 	//    no lock on the database; the database update, in memory: the files it changes are locked,
@@ -164,6 +180,9 @@ func executeTransaction(ctx context.Context, r Request, tids []TransactionID, tx
 	changes := make([]map[string][]types.StoreChange, len(r.Operations))
 	seen := map[types.StoreChange]bool{}
 	for i, op := range r.Operations {
+		if isPlan {
+			r.Progress.UpdateProgress(types.ProgressItem{Name: string(op.Command()), Size: 1, Done: 0, Scope: types.ProgressScopePlan})
+		}
 		if err := op.Validate(ctx, r.Opctx); err != nil {
 			return nil, err
 		}
@@ -182,6 +201,9 @@ func executeTransaction(ctx context.Context, r Request, tids []TransactionID, tx
 		var err error
 		if changes[i], err = newChangesByRepo(r.Opctx.JSONPool, seen); err != nil {
 			return nil, err
+		}
+		if isPlan {
+			r.Progress.UpdateProgress(types.ProgressItem{Name: string(op.Command()), Size: 1, Done: 1, Scope: types.ProgressScopePlan})
 		}
 	}
 	if err := tx.ensureStillValid(); err != nil {

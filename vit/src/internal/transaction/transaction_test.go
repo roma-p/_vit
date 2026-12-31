@@ -1066,3 +1066,54 @@ func TestAFileTwoOperationsChangeIsTheFirstsChange(t *testing.T) {
 		t.Errorf("doc %q, intents %+v, want two: the first listing the file, the second nothing", readDoc(t, doc), intents)
 	}
 }
+
+// A plan's progress counts its operations, only when it has several: one operation shows no plan.
+func TestAPlanShowsItsProgressOnlyForSeveralOperations(t *testing.T) {
+	repo := t.TempDir()
+	first, second := testDoc(repo), otherTestDoc(repo)
+	writeDoc(t, first, "before")
+	writeDoc(t, second, "before")
+	run := func(ops ...Operation) *recordedProgress {
+		progress := &recordedProgress{}
+		opctx := newTestOpctx(repo, time.Now())
+		t.Cleanup(opctx.Close)
+		if err := Run(context.Background(), Request{Opctx: opctx, Operations: ops, Logger: slog.New(slog.DiscardHandler), Progress: progress}); err != nil {
+			t.Fatal(err)
+		}
+		return progress
+	}
+
+	if one := run(&docOperation{path: first, value: "a"}); len(one.plans) != 0 {
+		t.Errorf("one operation showed a plan: %+v", one.plans)
+	}
+	two := run(&docOperation{path: first, value: "b"}, &docOperation{path: second, value: "b"})
+	isCounted := len(two.plans) == 1 && two.plans[0].TotalItems == 2 && two.planItems == 2 && two.planClosed
+	if !isCounted {
+		t.Errorf("two operations: plans %+v, %d items, closed %v", two.plans, two.planItems, two.planClosed)
+	}
+}
+
+type recordedProgress struct {
+	plans      []types.ProgressManifest
+	planItems  int
+	planClosed bool
+}
+
+func (p *recordedProgress) InitProgress(m types.ProgressManifest) {
+	if m.Scope == types.ProgressScopePlan {
+		p.plans = append(p.plans, m)
+	}
+}
+
+func (p *recordedProgress) UpdateProgress(item types.ProgressItem) {
+	isOperationDone := item.Scope == types.ProgressScopePlan && item.Done >= item.Size
+	if isOperationDone {
+		p.planItems++
+	}
+}
+
+func (p *recordedProgress) CloseProgress(f types.ProgressFinish) {
+	if f.Scope == types.ProgressScopePlan {
+		p.planClosed = true
+	}
+}
