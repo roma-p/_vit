@@ -81,6 +81,7 @@ func AddAssetToTree(
 		return nil, nil, err
 	}
 
+	opctx.MarkCreated(types.NewRefEmpty(request.RepoRef.Path, treePath))
 	asset.Data.Mount = request.Mount
 	asset.Data.Classes = request.Classes
 	asset.Data.Subassets = request.Subassets

@@ -136,3 +136,65 @@ func TestAPlanWorksOnTheAssetItCreates(t *testing.T) {
 		t.Errorf("the refused plan created its asset: %v", err)
 	}
 }
+
+// A plan announces what its operations create to the ones after them: an asset tagged once created, a
+// tag locking the product the plan declares (tagged only once it produced something), a source read on a
+// tag the plan posed; an asset the plan creates twice is refused before any transaction.
+func TestAPlanAnnouncesWhatItCreates(t *testing.T) {
+	env := newLocksEnv(t)
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "scene.ma"), "scene")
+	runPlan := func(build func(opctx *opcontext.OperationContext) []transaction.Operation) error {
+		return env.client.withOperation(ctx(), env.repoPath, func(opctx *opcontext.OperationContext, _ string) error {
+			return env.client.runTransaction(ctx(), transaction.Request{Opctx: opctx, Operations: build(opctx)})
+		})
+	}
+	branchOf := func(opctx *opcontext.OperationContext, path string) *types.Ref {
+		return types.NewRefBranch(opctx.Repo(), path, types.DefaultBranchName)
+	}
+	tagged := func(path string) bool {
+		_, err := env.client.Ls(ctx(), env.abs(path)+"@tag=approved", types.LsRequest{})
+		return err == nil
+	}
+
+	err := runPlan(func(opctx *opcontext.OperationContext) []transaction.Operation {
+		return []transaction.Operation{
+			newOperationAdd(opctx.Repo(), "lib/rig", src, nil, nil),
+			&operationTag{InputRef: branchOf(opctx, "lib/rig"), TagFamily: "approved", Message: "first"},
+		}
+	})
+	if err != nil || !tagged("lib/rig") {
+		t.Errorf("an add then a tag of it: %v, tagged %v", err, tagged("lib/rig"))
+	}
+
+	err = runPlan(func(opctx *opcontext.OperationContext) []transaction.Operation {
+		return []transaction.Operation{
+			newOperationAdd(opctx.Repo(), "seq10/lgt", src, nil, nil),
+			&operationProductAdd{RefOrigin: branchOf(opctx, "seq10/lgt"), RefTarget: branchOf(opctx, "seq10/render"), ProductName: "render", Create: true},
+			&operationTag{InputRef: branchOf(opctx, "seq10/lgt"), TagFamily: "approved", Message: "first"},
+		}
+	})
+	if err != nil || !tagged("seq10/lgt") || tagged("seq10/render") {
+		t.Errorf("an add, a product of it, then a tag: %v, origin tagged %v, product tagged %v (want not: it produced nothing yet)", err, tagged("seq10/lgt"), tagged("seq10/render"))
+	}
+
+	err = runPlan(func(opctx *opcontext.OperationContext) []transaction.Operation {
+		rig := types.NewRefTagFloating(opctx.Repo(), "lib/prop", "approved", opctx.Repo().Site)
+		return []transaction.Operation{
+			newOperationAdd(opctx.Repo(), "lib/prop", src, nil, nil),
+			&operationTag{InputRef: branchOf(opctx, "lib/prop"), TagFamily: "approved", Message: "first"},
+			newOperationAdd(opctx.Repo(), "seq20/anim", src, nil, nil),
+			&operationSourceAdd{RefWithNewDep: branchOf(opctx, "seq20/anim"), RefDepSpec: rig, NewDepedencyName: "prop"},
+		}
+	})
+	if err != nil {
+		t.Errorf("a source read on a tag the plan posed: %v", err)
+	}
+
+	err = runPlan(func(opctx *opcontext.OperationContext) []transaction.Operation {
+		return []transaction.Operation{newOperationAdd(opctx.Repo(), "seq30/a", src, nil, nil), newOperationAdd(opctx.Repo(), "seq30/a", src, nil, nil)}
+	})
+	if !types.IsErrCode(err, types.ErrPathTaken) {
+		t.Errorf("an asset created twice: %v, want %s", err, types.ErrPathTaken)
+	}
+}

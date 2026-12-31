@@ -133,11 +133,19 @@ func (o *operationAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
+	asset := types.NewRefEmpty(o.RepoRef.Path, o.AssetPath)
+	if opctx.IsAnnouncedAsset(asset) {
+		return newErrCreatedTwice(asset)
+	}
 	return nil
 }
 
-func (o *operationAdd) Locks() transaction.Locks {
-	return transaction.Locks{Created: []*types.Ref{types.NewRefEmpty(o.RepoRef.Path, o.AssetPath)}}
+func (o *operationAdd) Effects() []transaction.Effect {
+	effects := []transaction.Effect{{Kind: transaction.EffectCreateAsset, Ref: types.NewRefEmpty(o.RepoRef.Path, o.AssetPath)}}
+	for _, name := range append([]string{types.DefaultBranchName}, o.Branches...) {
+		effects = append(effects, transaction.Effect{Kind: transaction.EffectCreateBranch, Ref: types.NewRefBranch(o.RepoRef, o.AssetPath, name)})
+	}
+	return effects
 }
 
 func (o *operationAdd) Validate(

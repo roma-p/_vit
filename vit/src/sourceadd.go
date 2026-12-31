@@ -104,22 +104,18 @@ type operationSourceAdd struct {
 	DepCommitID    string
 }
 
-func (o *operationSourceAdd) Locks() transaction.Locks {
-	return transaction.Locks{Edited: []*types.Ref{o.RefWithNewDep}, EditOp: transaction.TransactionBranch}
+func (o *operationSourceAdd) Effects() []transaction.Effect {
+	return []transaction.Effect{{Kind: transaction.EffectEditBranch, Ref: o.RefWithNewDep}}
 }
 
-// Prepare checks the source early, to refuse it before any transaction: its locks need nothing. A
-// consumer that does not exist yet is not refused here, Validate refuses it: an operation before it in a
-// plan may create it.
+// Prepare checks the source early, to refuse it before any transaction: its effects need nothing. A
+// consumer or a provider an operation before it in a plan creates is checked by Validate, under lock.
 func (o *operationSourceAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
-	consumerExists, _, err := assetAndBranchExist(ctx, opctx, o.RefWithNewDep)
-	if err != nil {
-		return err
-	}
-	if !consumerExists {
+	isPlanned := isAnnounced(opctx, o.RefWithNewDep) || isAnnounced(opctx, o.RefDepSpec)
+	if isPlanned {
 		return nil
 	}
 	if err := o.Validate(ctx, opctx); err != nil {

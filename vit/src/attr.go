@@ -94,11 +94,8 @@ func (o *operationAttr) Prepare(
 	return nil
 }
 
-func (o *operationAttr) Locks() transaction.Locks {
-	return transaction.Locks{
-		Edited: []*types.Ref{types.NewRefEmpty(o.RepoRef.Path, o.TreePath)},
-		EditOp: transaction.TransactionAttr,
-	}
+func (o *operationAttr) Effects() []transaction.Effect {
+	return []transaction.Effect{{Kind: transaction.EffectEditAttr, Ref: types.NewRefEmpty(o.RepoRef.Path, o.TreePath)}}
 }
 
 func (o *operationAttr) Validate(

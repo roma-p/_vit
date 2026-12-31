@@ -114,12 +114,12 @@ func (o *operationSourcePush) historySummary() string {
 		updates, len(o.subOps), strings.Join(names, ", "))
 }
 
-func (o *operationSourcePush) Locks() transaction.Locks {
-	refs := make([]*types.Ref, 0, len(o.subOps))
+func (o *operationSourcePush) Effects() []transaction.Effect {
+	effects := make([]transaction.Effect, 0, len(o.subOps))
 	for _, s := range o.subOps {
-		refs = append(refs, s.RefConsumer)
+		effects = append(effects, transaction.Effect{Kind: transaction.EffectEditBranch, Ref: s.RefConsumer})
 	}
-	return transaction.Locks{Edited: refs, EditOp: transaction.TransactionBranch}
+	return effects
 }
 
 // Prepare finds the consumers before the lock: a consumer added in between is

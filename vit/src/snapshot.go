@@ -94,12 +94,12 @@ type operationCommit struct {
 	CommitPath string
 }
 
-func (o *operationCommit) Locks() transaction.Locks {
-	refs := []*types.Ref{o.Ref}
+func (o *operationCommit) Effects() []transaction.Effect {
+	effects := []transaction.Effect{{Kind: transaction.EffectEditBranch, Ref: o.Ref}}
 	for _, pc := range o.productCommits {
-		refs = append(refs, pc.Ref)
+		effects = append(effects, transaction.Effect{Kind: transaction.EffectEditBranch, Ref: pc.Ref})
 	}
-	return transaction.Locks{Edited: refs, EditOp: transaction.TransactionBranch}
+	return effects
 }
 
 func (o *operationCommit) Prepare(
@@ -118,6 +118,10 @@ func (o *operationCommit) prepareChanges(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
+	isPlanned, err := isOnlyAnnounced(ctx, opctx, o.Ref)
+	if err != nil || isPlanned {
+		return err
+	}
 	r, err := resolveChangeRecord(ctx, resolveChangeRecordRequest{
 		Opctx:     opctx,
 		BranchRef: o.Ref,
@@ -331,8 +335,29 @@ type originProduct struct {
 	targetRef *types.Ref // the product target's branch ref — what we capture
 }
 
-// productEdgesForRef finds the products of ref's object: for a branch, those of its head.
+// productEdgesForRef finds the products of ref's object: for a branch, those of its head, and those
+// operations before it in a plan give it.
 func productEdgesForRef(
+	ctx context.Context,
+	opctx *opcontext.OperationContext,
+	ref *types.Ref,
+) ([]originProduct, error) {
+	isPlanned, err := isOnlyAnnounced(ctx, opctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if isPlanned {
+		return announcedProducts(opctx, ref), nil
+	}
+	inDB, err := productEdgesInDB(ctx, opctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return append(inDB, announcedProducts(opctx, ref)...), nil
+}
+
+// productEdgesInDB finds the products ref's object has in the db: for a branch, those of its head.
+func productEdgesInDB(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	ref *types.Ref,

@@ -102,15 +102,26 @@ type operationMeta struct {
 	visible types.Meta
 }
 
+// Prepare names the object by what it is (a snapshot key or a floating tag resolved to its commit or tag
+// version), so that its lock is the object's whatever name it was given.
 func (o *operationMeta) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
-	return nil
+	isPlanned, err := isOnlyAnnounced(ctx, opctx, o.Ref)
+	if err != nil || isPlanned {
+		return err
+	}
+	asset, err := db.GetJSONAssetFromRef(ctx, opctx, o.Ref, false)
+	if err != nil {
+		return err
+	}
+	o.Ref, err = db.ResolveMetaRef(asset.Data, o.Ref)
+	return err
 }
 
-func (o *operationMeta) Locks() transaction.Locks {
-	return transaction.Locks{Edited: []*types.Ref{o.Ref}, EditOp: transaction.TransactionMeta}
+func (o *operationMeta) Effects() []transaction.Effect {
+	return []transaction.Effect{{Kind: transaction.EffectEditMeta, Ref: o.Ref}}
 }
 
 func (o *operationMeta) Validate(

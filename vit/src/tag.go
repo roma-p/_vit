@@ -117,16 +117,17 @@ func (o *operationTag) Prepare(
 	return o.oc.prepareChanges(ctx, opctx)
 }
 
-func (o *operationTag) Locks() transaction.Locks {
-	refs := []*types.Ref{o.InputRef}
-	for _, p := range o.productTargets {
-		refs = append(refs, p.targetRef)
-	}
-	op := transaction.TransactionTag
+func (o *operationTag) Effects() []transaction.Effect {
+	kind := transaction.EffectEditTag
 	if o.InputRef.RefType == types.RefTypeBranch {
-		op = transaction.TransactionBranch
+		kind = transaction.EffectEditBranch
 	}
-	return transaction.Locks{Edited: refs, EditOp: op}
+	effects := []transaction.Effect{{Kind: kind, Ref: o.InputRef}}
+	for _, p := range o.productTargets {
+		effects = append(effects, transaction.Effect{Kind: kind, Ref: p.targetRef})
+	}
+	family := types.NewRefTagFloating(o.InputRef.RepoRef(), o.InputRef.AssetPath, o.TagFamily, "")
+	return append(effects, transaction.Effect{Kind: transaction.EffectCreateTag, Ref: family})
 }
 
 func (o *operationTag) Validate(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"vit/internal/blob"
@@ -19,20 +20,21 @@ func Run(ctx context.Context, r Request) error {
 	if len(r.Operations) == 0 {
 		return newErrNoOperation()
 	}
-	// 1. Prepare, before any transaction: read only, each gathers what its Locks needs to declare.
+	// 1. Prepare, before any transaction: read only, each gathers what its Effects need to declare, and
+	//    sees the objects the operations before it announced.
+	var declared []TransactionID
 	for _, op := range r.Operations {
 		if err := op.Prepare(ctx, r.Opctx); err != nil {
 			return err
 		}
+		effects := op.Effects()
+		announce(r.Opctx, effects)
+		declared = append(declared, transactionIDsOf(effects)...)
 	}
 
-	// 2. Open the transaction on the objects the operations declare they change, factored: one
-	//    transaction file per object, refused while a conflicting operation runs. Operations declaring
-	//    nothing run no transaction.
-	var declared []TransactionID
-	for _, op := range r.Operations {
-		declared = append(declared, transactionIDsOf(op.Locks())...)
-	}
+	// 2. Open the transaction on the objects the operations lock, factored: one transaction file per
+	//    object, refused while a conflicting operation runs. Operations locking nothing run no
+	//    transaction.
 	tids := mergeTIDs(declared)
 	if len(tids) == 0 {
 		return nil
@@ -53,7 +55,7 @@ func Run(ctx context.Context, r Request) error {
 	// 4 to 8. Execute: each operation validated, its blobs copied, the database updated; then the
 	//    intents, the write, the presentations (executeTransaction). A transaction another process took
 	//    over meanwhile makes the operations fail as lost.
-	intents, err := executeTransaction(tx.ctx, r, tx, phases)
+	intents, err := executeTransaction(tx.ctx, r, tids, tx, phases)
 	err = tx.lostOr(err)
 
 	// 9. Close the transaction: its files are removed, conflicting operations may start again.
@@ -90,19 +92,71 @@ func isVitError(err error, name string) bool {
 
 // -- FILE LOCAL -------------------------------------------------------------
 
-func transactionIDsOf(locks Locks) []TransactionID {
-	tids := make([]TransactionID, 0, len(locks.Created)+len(locks.Edited))
-	for _, ref := range locks.Created {
-		tids = append(tids, newTransactionID(TransactionTreeChanged, types.NewRefEmpty(ref.RepoPath, ref.AssetPath)))
-	}
-	for _, ref := range locks.Edited {
-		tids = append(tids, newTransactionID(locks.EditOp, ref))
+// Locked is what effects lock, factored as Run does.
+func Locked(effects []Effect) []TransactionID {
+	return mergeTIDs(transactionIDsOf(effects))
+}
+
+// transactionIDsOf is what effects lock: an asset created its tree, an object edited the object; an
+// effect that only announces locks nothing.
+func transactionIDsOf(effects []Effect) []TransactionID {
+	tids := make([]TransactionID, 0, len(effects))
+	for _, e := range effects {
+		switch e.Kind {
+		case EffectCreateAsset:
+			tids = append(tids, newTransactionID(TransactionTreeChanged, types.NewRefEmpty(e.Ref.RepoPath, e.Ref.AssetPath)))
+		case EffectEditBranch:
+			tids = append(tids, newTransactionID(TransactionBranch, e.Ref))
+		case EffectEditTag:
+			tids = append(tids, newTransactionID(TransactionTag, e.Ref))
+		case EffectEditAttr:
+			tids = append(tids, newTransactionID(TransactionAttr, e.Ref))
+		case EffectEditMeta:
+			tids = append(tids, newTransactionID(TransactionMeta, e.Ref))
+		}
 	}
 	return tids
 }
 
+// checkLocked refuses an operation that, validated, changes an object the transaction does not lock:
+// what it read before the transaction announced less than it does.
+func checkLocked(tids []TransactionID, op Operation) error {
+	for _, t := range transactionIDsOf(op.Effects()) {
+		isLocked := slices.ContainsFunc(tids, func(l TransactionID) bool {
+			isSame := l.Operation == t.Operation && l.Ref.RepoPath == t.Ref.RepoPath && l.Encode() == t.Encode()
+			return isSame || coversTID(l, t)
+		})
+		if !isLocked {
+			return types.NewInternalVitError(
+				types.ErrTransactionFailed,
+				nil,
+				[]string{"the operation changes " + t.Ref.RelativePath() + " it did not lock: run it again, or as separate commands"},
+				[]any{"lock", t.Encode()},
+			)
+		}
+	}
+	return nil
+}
+
+// announce tells the Prepare of the next operations of a plan what an operation's effects create: its
+// assets, branches, tag families and products. StartTransaction forgets it.
+func announce(opctx *opcontext.OperationContext, effects []Effect) {
+	for _, e := range effects {
+		switch e.Kind {
+		case EffectCreateAsset:
+			opctx.AnnounceAsset(e.Ref)
+		case EffectCreateBranch:
+			opctx.AnnounceBranch(e.Ref)
+		case EffectCreateTag:
+			opctx.AnnounceTag(e.Ref)
+		case EffectAddProduct:
+			opctx.AnnounceProduct(e.Ref, e.To, e.Name)
+		}
+	}
+}
+
 // executeTransaction runs the operations within their transaction (steps 4 to 8 of Run).
-func executeTransaction(ctx context.Context, r Request, tx *activeTransaction, phases *phaseTimer) ([]intent, error) {
+func executeTransaction(ctx context.Context, r Request, tids []TransactionID, tx *activeTransaction, phases *phaseTimer) ([]intent, error) {
 	// 4. For each operation, in order: Validate, read only, re-reading the source of truth and what the
 	//    operations before it changed in the pool; the blob update, the heavy copy, minutes maybe, with
 	//    no lock on the database; the database update, in memory: the files it changes are locked,
@@ -111,6 +165,9 @@ func executeTransaction(ctx context.Context, r Request, tx *activeTransaction, p
 	seen := map[types.StoreChange]bool{}
 	for i, op := range r.Operations {
 		if err := op.Validate(ctx, r.Opctx); err != nil {
+			return nil, err
+		}
+		if err := checkLocked(tids, op); err != nil {
 			return nil, err
 		}
 		phases.mark("validate")

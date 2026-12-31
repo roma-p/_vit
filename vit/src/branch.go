@@ -139,12 +139,15 @@ func (o *operationBranch) Prepare(
 	return err
 }
 
-func (o *operationBranch) Locks() transaction.Locks {
-	refs := []*types.Ref{o.InputRef}
+func (o *operationBranch) Effects() []transaction.Effect {
+	effects := []transaction.Effect{{Kind: transaction.EffectEditBranch, Ref: o.InputRef}}
 	for _, p := range o.productTargets {
-		refs = append(refs, p.targetRef)
+		effects = append(effects, transaction.Effect{Kind: transaction.EffectEditBranch, Ref: p.targetRef})
 	}
-	return transaction.Locks{Edited: refs, EditOp: transaction.TransactionBranch}
+	for _, name := range o.BranchNames {
+		effects = append(effects, transaction.Effect{Kind: transaction.EffectCreateBranch, Ref: types.NewRefBranch(o.InputRef.RepoRef(), o.InputRef.AssetPath, name)})
+	}
+	return effects
 }
 
 func (o *operationBranch) Validate(

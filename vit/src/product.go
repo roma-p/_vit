@@ -135,12 +135,14 @@ func (o *operationProductAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
-	assetExists, branchExists, err := assetAndBranchExist(ctx, opctx, o.RefTarget)
+	assetInDB, branchInDB, err := assetAndBranchExist(ctx, opctx, o.RefTarget)
 	if err != nil {
 		return err
 	}
+	assetExists := assetInDB || opctx.IsAnnouncedAsset(o.RefTarget)
+	branchExists := branchInDB || opctx.IsAnnouncedBranch(o.RefTarget)
 	isCreationAsked := o.Mount != "" || len(o.Classes) > 0 || len(o.Subassets) > 0
-	if assetExists && isCreationAsked {
+	if assetInDB && isCreationAsked {
 		if err := checkExistingTarget(ctx, opctx, o.RefTarget, o); err != nil {
 			return err
 		}
@@ -163,15 +165,21 @@ func (o *operationProductAdd) Prepare(
 	return nil
 }
 
-func (o *operationProductAdd) Locks() transaction.Locks {
-	locks := transaction.Locks{Edited: []*types.Ref{o.RefOrigin}, EditOp: transaction.TransactionBranch}
+func (o *operationProductAdd) Effects() []transaction.Effect {
+	effects := []transaction.Effect{
+		{Kind: transaction.EffectEditBranch, Ref: o.RefOrigin},
+		{Kind: transaction.EffectAddProduct, Ref: o.RefOrigin, To: o.RefTarget, Name: o.ProductName},
+	}
 	switch {
 	case o.addOp != nil:
-		locks.Created = []*types.Ref{o.RefTarget}
+		effects = append(effects, o.addOp.Effects()...)
 	case o.createBranch:
-		locks.Edited = append(locks.Edited, o.RefTarget)
+		effects = append(effects,
+			transaction.Effect{Kind: transaction.EffectEditBranch, Ref: o.RefTarget},
+			transaction.Effect{Kind: transaction.EffectCreateBranch, Ref: o.RefTarget},
+		)
 	}
-	return locks
+	return effects
 }
 
 func (o *operationProductAdd) Validate(

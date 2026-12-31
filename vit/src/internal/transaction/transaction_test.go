@@ -428,30 +428,37 @@ func TestTransactionLogsItsPhases(t *testing.T) {
 // -- FILE LOCAL -------------------------------------------------------------
 
 type docOperation struct {
-	path           string
-	value          string
-	duringValidate func()
-	validateErr    error
-	duringDBUpdate func()
-	duringWrite    func()
-	repo           string
-	duringFinish   func()
-	waitForCancel  bool
-	finished       bool
+	path              string
+	value             string
+	duringValidate    func()
+	validateErr       error
+	duringDBUpdate    func()
+	duringWrite       func()
+	repo              string
+	duringFinish      func()
+	waitForCancel     bool
+	finished          bool
+	validated         bool
+	moreAfterValidate bool
 }
 
 func (o *docOperation) Prepare(context.Context, *opcontext.OperationContext) error {
 	return nil
 }
 
-func (o *docOperation) Locks() Locks {
-	return Locks{Edited: []*types.Ref{types.NewRefEmpty(o.repoPath(), "asset")}, EditOp: TransactionTag}
+func (o *docOperation) Effects() []Effect {
+	effects := []Effect{{Kind: EffectEditTag, Ref: types.NewRefEmpty(o.repoPath(), "asset")}}
+	if o.validated && o.moreAfterValidate {
+		effects = append(effects, Effect{Kind: EffectEditTag, Ref: types.NewRefEmpty(o.repoPath(), "other")})
+	}
+	return effects
 }
 
 func (o *docOperation) Validate(context.Context, *opcontext.OperationContext) error {
 	if o.duringValidate != nil {
 		o.duringValidate()
 	}
+	o.validated = true
 	return o.validateErr
 }
 
@@ -515,9 +522,9 @@ type preparedDocOperation struct {
 	locksBeforePrepare  bool
 }
 
-func (o *preparedDocOperation) Locks() Locks {
+func (o *preparedDocOperation) Effects() []Effect {
 	o.locksBeforePrepare = o.locksBeforePrepare || !o.prepared
-	return o.docOperation.Locks()
+	return o.docOperation.Effects()
 }
 
 func (o *preparedDocOperation) Prepare(context.Context, *opcontext.OperationContext) error {
@@ -1022,8 +1029,20 @@ func TestAPlanIsAllOrNothing(t *testing.T) {
 	}
 }
 
+// An operation that, validated, changes more than it locked is refused: nothing is written.
+func TestAnOperationChangingWhatItDidNotLockIsRefused(t *testing.T) {
+	repo := t.TempDir()
+	doc := testDoc(repo)
+	writeDoc(t, doc, "before")
+
+	err := runDoc(t, repo, &docOperation{path: doc, value: "after", moreAfterValidate: true})
+	if !isVitError(err, types.ErrTransactionFailed) || readDoc(t, doc) != "before" {
+		t.Errorf("err %v, doc %q", err, readDoc(t, doc))
+	}
+}
+
 // A file two operations of a plan change is listed by the first: every file written is in an intent,
-// once.
+// once, and every operation has its intent.
 func TestAFileTwoOperationsChangeIsTheFirstsChange(t *testing.T) {
 	repo := t.TempDir()
 	doc := testDoc(repo)
@@ -1042,7 +1061,8 @@ func TestAFileTwoOperationsChangeIsTheFirstsChange(t *testing.T) {
 			intents = append(intents, e)
 		}
 	}
-	if readDoc(t, doc) != "b" || len(intents) != 1 || len(intents[0].Changes) != 1 {
-		t.Errorf("doc %q, intents %+v", readDoc(t, doc), intents)
+	isListedOnce := len(intents) == 2 && len(intents[0].Changes) == 1 && len(intents[1].Changes) == 0
+	if readDoc(t, doc) != "b" || !isListedOnce {
+		t.Errorf("doc %q, intents %+v, want two: the first listing the file, the second nothing", readDoc(t, doc), intents)
 	}
 }

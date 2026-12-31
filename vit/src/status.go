@@ -70,12 +70,17 @@ func resolveChangeRecord(
 	ctx context.Context,
 	request resolveChangeRecordRequest,
 ) (*resolveChangeRecordResult, error) {
-	workspacePath, ok, err := workspace.ResolveWorkspacePathFromRef(request.Opctx, request.BranchRef.RepoPath, request.BranchRef)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
+	isCreatedNow := request.Opctx.IsCreatedInTransaction(request.BranchRef)
+	var workspacePath string
+	if !isCreatedNow {
+		path, ok, err := workspace.ResolveWorkspacePathFromRef(request.Opctx, request.BranchRef.RepoPath, request.BranchRef)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
+		}
+		workspacePath = path
 	}
 
 	jsonAsset, err := db.GetJSONAssetFromRef(
@@ -99,12 +104,6 @@ func resolveChangeRecord(
 		return request.Prepared, nil
 	}
 
-	isSkipped := versionedOnly(request.Opctx, jsonAsset.Data, commitBranch.Dependencies)
-	workspaceDirStat, err := fsutil.NewDirStatFromDir(ctx, workspacePath, isSkipped)
-	if err != nil {
-		return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
-	}
-
 	baseline := commitBranch.Timestamp
 
 	parentCommit, err := db.GetCommit(jsonAsset.Data, commitBranch.Parent)
@@ -121,9 +120,20 @@ func resolveChangeRecord(
 		return nil, err
 	}
 	lastCommitStat := blob.ContentNodeToDirStat(contentRoot, "") // TODO: do we need root path?
-	droppedMoved, err := setMovedApart(ctx, request.Opctx, jsonAsset.Data, contentRoot, lastCommitStat, workspaceDirStat, baseline)
-	if err != nil {
-		return nil, err
+
+	// a branch the transaction created is what it just wrote, its workspace not presented yet
+	workspaceDirStat := lastCommitStat
+	var droppedMoved []string
+	if !isCreatedNow {
+		isSkipped := versionedOnly(request.Opctx, jsonAsset.Data, commitBranch.Dependencies)
+		workspaceDirStat, err = fsutil.NewDirStatFromDir(ctx, workspacePath, isSkipped)
+		if err != nil {
+			return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
+		}
+		droppedMoved, err = setMovedApart(ctx, request.Opctx, jsonAsset.Data, contentRoot, lastCommitStat, workspaceDirStat, baseline)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	changes := workspaceDirStat.Diff(lastCommitStat, baseline)

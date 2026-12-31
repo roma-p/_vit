@@ -18,12 +18,20 @@ type intent struct {
 }
 
 // recordIntents records, before the flush, one intent per operation, in order, in each repo its changes
-// are in, listing them (changes[i], the operation i's). It blocks: an intent that cannot be recorded
-// fails the operations before any write.
+// are in, listing them (changes[i], the operation i's); an operation whose files an operation before it
+// changed first still gets its intent, in its repo, listing nothing: the log keeps every operation (a
+// transaction changing nothing records nothing). It blocks: an intent that cannot be recorded fails the
+// operations before any write.
 func recordIntents(ctx context.Context, r Request, changes []map[string][]types.StoreChange) ([]intent, error) {
 	var recorded []intent
+	hasChangedBefore := false
 	for i, op := range r.Operations {
-		tids := transactionIDsOf(op.Locks())
+		tids := transactionIDsOf(op.Effects())
+		isListedBefore := len(changes[i]) == 0 && hasChangedBefore
+		hasChangedBefore = hasChangedBefore || len(changes[i]) > 0
+		if isListedBefore {
+			changes[i] = map[string][]types.StoreChange{r.Opctx.RepoPath(): nil}
+		}
 		for _, repoPath := range slices.Sorted(maps.Keys(changes[i])) {
 			in, err := newIntent(r, op, tids, repoPath, changes[i][repoPath])
 			if err != nil {

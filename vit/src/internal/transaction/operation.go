@@ -59,21 +59,24 @@ import (
 // (committing when taggin a branch for instnace)
 type Operation interface {
 	// Prepare runs before the transaction exists: no transaction file, no lock, read only access on db.
-	// Its purpose is to gather what Locks needs to declare the objects the operation changes (the
-	// products a snapshot or a tag cascades to, the consumers a source push moves, whether a product
-	// target must be created...). An operation that needs nothing returns nil. Anything it reads may
-	// change before Validate: Validate checks again.
+	// Its purpose is to gather what Effects needs to declare (the products a snapshot or a tag cascades
+	// to, the consumers a source push moves, whether a product target must be created...). An operation
+	// that needs nothing returns nil. Anything it reads may change before Validate: Validate checks
+	// again. In a plan it sees, besides the db, what the operations before it announced (opctx's planned
+	// objects): an object absent from both is refused here, one only announced is checked by Validate.
 	Prepare(ctx context.Context, opctx *opcontext.OperationContext) error
 
-	// Locks declares the objects the operation is about to change, before anything runs:
-	//		- 1. the transaction writes one transaction file per declared object, and refuses to
-	//           start while a conflicting operation runs on one of them (no queue: the user retries).
-	//      - 2. it is called once, after Prepare and before Validate: it reads only what the
-	//           operation already holds (user input, data gathered by Prepare), no db access.
-	//      - 3. it must be complete: an object changed without being declared is not protected
+	// Effects declares what the operation is about to change, before anything runs:
+	//		- 1. the transaction derives from them one transaction file per object to lock, and refuses
+	//           to start while a conflicting operation runs on one of them (no queue: the user retries).
+	//      - 2. in a plan, the objects they create and the products they link are announced to the
+	//           Prepare of the operations after it.
+	//      - 3. it is called once, after Prepare: it reads only what the operation already holds
+	//           (user input, data gathered by Prepare), no db access.
+	//      - 4. it must be complete: an object changed without being declared is not protected
 	//           against a concurrent operation, and nothing checks it.
-	//      - an operation declaring nothing runs without a transaction (Run returns at once).
-	Locks() Locks
+	//      - an operation declaring no lock runs without a transaction (Run returns at once).
+	Effects() []Effect
 
 	// Validate shall gather data from db (using read only access)
 	// Its puprose is:
@@ -133,17 +136,35 @@ type History struct {
 	Attrs   []types.AttrChange
 }
 
-// Locks is what an operation declares it changes (see Operation.Locks):
-//   - Created: asset paths whose tree the operation changes (an asset created with its folders, by
-//     add or product add --create). It conflicts with any operation on that path, above it or under
-//     it, but an attr or meta edit above it.
-//   - Edited: existing objects the operation changes, all under the same EditOp:
-//     -- Commit, Branch, Tag create objects on an asset: they conflict with a commit, branch or tag
-//     on the same object, and with a tree change on the asset, above it or under it.
-//     -- Attr, Meta edit an existing node or object: they conflict with the same edit on the same
-//     object, and with a tree change on the asset or above it.
-type Locks struct {
-	Created []*types.Ref
-	Edited  []*types.Ref
-	EditOp  TransactionOperation
+// Effect is one change an operation declares (see Operation.Effects): a Kind on Ref, an asset (an empty
+// ref) or an object of it; for a product, To is its target branch and Name its name.
+type Effect struct {
+	Kind EffectKind
+	Ref  *types.Ref
+	To   *types.Ref
+	Name string
 }
+
+// EffectKind is what an effect changes, and what it locks:
+//   - CreateAsset creates an asset and its folders: a TreeChanged on its path, conflicting with any
+//     operation on that path, above it or under it, but an attr or meta edit above it.
+//   - EditBranch and EditTag create objects from, or change, an object of an asset (a commit on a branch,
+//     a source of it, a tag of it, a branch from it): they conflict with the same lock on the same
+//     object, and with a tree change on the asset, above it or under it.
+//   - EditAttr and EditMeta edit an existing node or object: they conflict with the same edit on the
+//     same object, and with a tree change on the asset or above it.
+//   - CreateBranch, CreateTag and AddProduct only announce, to the Prepare of the operations after it
+//     in a plan, a branch or a tag family that will exist and a product the origin branch Ref will have
+//     (To): they lock nothing, the operation's other effects do.
+type EffectKind string
+
+const (
+	EffectCreateAsset  EffectKind = "create-asset"
+	EffectEditBranch   EffectKind = "edit-branch"
+	EffectEditTag      EffectKind = "edit-tag"
+	EffectEditAttr     EffectKind = "edit-attr"
+	EffectEditMeta     EffectKind = "edit-meta"
+	EffectCreateBranch EffectKind = "create-branch"
+	EffectCreateTag    EffectKind = "create-tag"
+	EffectAddProduct   EffectKind = "add-product"
+)

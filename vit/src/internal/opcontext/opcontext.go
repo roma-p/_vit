@@ -33,6 +33,8 @@ type OperationContext struct {
 	configChange     *types.HistoryEntry // what the operation changes in the config, recorded when it is written
 
 	usedTreeIndexes map[string]*opTreeIndex
+	announced       announced
+	createdAssets   map[string]bool // in the transaction, the assets it created so far
 }
 
 // opTreeIndex is the tree index of a repo for an operation: the shared version it got, or its own copy
@@ -168,6 +170,8 @@ func (o *OperationContext) StartTransaction(now time.Time) {
 	o.TimeStamp = now
 	o.JSONPool.DropReadCache()
 	o.usedTreeIndexes = make(map[string]*opTreeIndex)
+	o.announced = announced{}
+	o.createdAssets = map[string]bool{}
 	o.inTransaction = true
 }
 

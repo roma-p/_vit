@@ -93,8 +93,8 @@ func shortID(id string) string {
 	return id
 }
 
-func (o *operationSourcePull) Locks() transaction.Locks {
-	return transaction.Locks{Edited: []*types.Ref{o.RefConsumer}, EditOp: transaction.TransactionBranch}
+func (o *operationSourcePull) Effects() []transaction.Effect {
+	return []transaction.Effect{{Kind: transaction.EffectEditBranch, Ref: o.RefConsumer}}
 }
 
 func (o *operationSourcePull) Prepare(

@@ -2,6 +2,7 @@ package vit
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
@@ -93,6 +94,14 @@ func TestOperationLocks(t *testing.T) {
 			want: []string{"Branch seq/b/anim@branch=base"},
 		},
 		{
+			name: "meta of a floating tag locks its version",
+			path: env.abs("asset/rig") + "@tag=approved",
+			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
+				return &operationMeta{Ref: ref, command: types.CommandMetaSet, Set: map[string]json.RawMessage{"fps": json.RawMessage("24")}}
+			},
+			want: []string{"Meta asset/rig@tag=approved@name=001"},
+		},
+		{
 			name: "product add creating the target",
 			path: env.branch("shot/anim"),
 			op: func(_ *opcontext.OperationContext, ref *types.Ref) transaction.Operation {
@@ -129,7 +138,7 @@ func TestOperationLocks(t *testing.T) {
 						return err
 					}
 				}
-				got = lockKeys(op.Locks())
+				got = lockKeys(transaction.Locked(op.Effects()))
 				return nil
 			})
 			if !slices.Equal(got, c.want) {
@@ -222,13 +231,14 @@ func (e *locksEnv) headCommit(ref *types.Ref) *types.Ref {
 	return commit
 }
 
-func lockKeys(l transaction.Locks) []string {
+func lockKeys(tids []transaction.TransactionID) []string {
 	var keys []string
-	for _, r := range l.Created {
-		keys = append(keys, "TreeChanged "+r.AssetPath)
-	}
-	for _, r := range l.Edited {
-		keys = append(keys, string(l.EditOp)+" "+r.RelativePath())
+	for _, t := range tids {
+		if t.Operation == transaction.TransactionTreeChanged {
+			keys = append(keys, "TreeChanged "+t.Ref.AssetPath)
+			continue
+		}
+		keys = append(keys, string(t.Operation)+" "+t.Ref.RelativePath())
 	}
 	slices.Sort(keys)
 	return keys
