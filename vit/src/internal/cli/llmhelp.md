@@ -149,10 +149,25 @@ the scene would not read what was snapshotted with it.
   a part of an asset of recipes (`:/lib/recipes@tag=approved#add_task`, `...::add_task.lua`), read where
   `vit ls --path` finds it. `vit recipe ls <path>` lists the recipes of a file, a folder or an object,
   with their inputs and where they were read (a floating tag pinned to its version).
-- `vit recipe run <recipe> key=value... --dry-run` gives the asset the recipe plans from its inputs:
-  its path, attributes, src, branches, meta, sources, products, classes, subassets, mount and what to do
-  when it exists (`on_exists`: fail or skip). An `asset_path` with an empty part (an optional input not
-  given) is refused. Running the plan is not there yet: `--dry-run` is required.
+- `vit recipe run <recipe> key=value...` does what the recipe plans from its inputs, in one transaction,
+  all or nothing: the add of its asset (path, attributes, src, message, branches, meta, classes,
+  subassets, mount), then its sources, then its products (their targets created), then its `tags`
+  (`tags = { "approved" }`: the asset tagged once done, its sources in the version; a later recipe of
+  the same run may source that tag). The asset's meta
+  records the recipe under `recipe` (its name and where it was read). An asset that exists fails the run
+  (`on_exists = "fail"`, the default) or is kept (`"skip"`: its missing sources and products are added,
+  the run can be replayed); an `optional` source that does not resolve is skipped. It lists each step,
+  done or skipped. `--dry-run` gives the plan and does nothing. An `asset_path` with an empty part (an
+  optional input not given) is refused.
+- A recipe calls recipes with `children = { { recipe = "add_asset", input = { path = "$seq/anim" } }, ... }`
+  (or a function of the inputs returning that list, for a loop). A name is the recipe next to the
+  caller: `name.lua` in its folder, of the same version of an asset of recipes; a ref or a `:/` path
+  names one elsewhere. A child sees only the inputs it is given (the caller's `$` replaced first). A
+  recipe may have an `asset_path`, children, or both: its asset comes first, then its children, depth
+  first, the whole tree in one transaction; an asset added twice is kept or refused by `on_exists`. A
+  recipe calling itself, or calls deeper than 16, are refused. The asset's `recipe` meta records the
+  chain of calls (`add_seq > add_shot > add_asset`); `--dry-run` lists each recipe with an asset and its
+  chain.
 
 ## Mount points: a repo on several disks
 

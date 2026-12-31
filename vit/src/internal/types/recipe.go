@@ -49,6 +49,15 @@ type RecipePlan struct {
 	Subassets []string                   `json:"subassets,omitempty"` // subasset rules name[flags]=template
 	Mount     string                     `json:"mount,omitempty"`
 	OnExists  RecipeOnExists             `json:"on_exists"`
+	Tags      []string                   `json:"tags,omitempty"`     // the tag families to tag the asset with, once done
+	Children  []RecipePlanCall           `json:"children,omitempty"` // the recipes it calls, after its asset
+}
+
+// RecipePlanCall is a recipe a recipe calls: its name (a recipe next to the caller) or path, and the
+// inputs it is given.
+type RecipePlanCall struct {
+	Recipe string            `json:"recipe"`
+	Input  map[string]string `json:"input,omitempty"`
 }
 
 type RecipePlanSource struct {
@@ -124,21 +133,46 @@ type RecipeRunRequest struct {
 
 // RecipeRunResult is what a recipe run planned, and where the recipe was read.
 type RecipeRunResult struct {
-	From   string      `json:"from"`
-	Plan   *RecipePlan `json:"plan"`
-	DryRun bool        `json:"dry_run,omitempty"`
+	From   string          `json:"from"`
+	Plans  []RecipeRunPlan `json:"plans"` // the recipes of the run that have an asset, in order
+	DryRun bool            `json:"dry_run,omitempty"`
+	Steps  []RecipeStep    `json:"steps,omitempty"` // a run: what it did, in order
+}
+
+// RecipeRunPlan is a recipe of a run: the chain of recipes that called it, where it was read, and its
+// plan.
+type RecipeRunPlan struct {
+	Chain []string    `json:"chain"`
+	From  string      `json:"from"`
+	Plan  *RecipePlan `json:"plan"`
 }
 
 func (r *RecipeRunResult) ToStringSlice() []string {
-	p := r.Plan
-	head := "recipe " + p.Recipe + ", from " + r.From
-	if r.DryRun {
-		head += " (dry run: nothing done)"
+	if !r.DryRun {
+		out := []string{"recipe " + r.From}
+		for _, s := range r.Steps {
+			line := fmt.Sprintf("  %-8s %-12s %-12s %s", s.Status, s.Recipe, s.Op, s.Target)
+			if s.Note != "" {
+				line += " (" + s.Note + ")"
+			}
+			out = append(out, line)
+		}
+		return out
 	}
-	out := []string{head, "  add        " + p.AssetPath}
+	out := []string{"recipe " + r.From + " (dry run: nothing done)"}
+	for _, rp := range r.Plans {
+		out = append(out, "  "+strings.Join(rp.Chain, " > ")+"  (from "+rp.From+")")
+		out = append(out, planLines(rp.Plan)...)
+	}
+	return out
+}
+
+// planLines are the lines of a recipe's plan, under its recipe.
+func planLines(p *RecipePlan) []string {
+	out := []string{"    add        " + p.AssetPath}
 	line := func(label, value string) {
 		if value != "" {
-			out = append(out, fmt.Sprintf("  %-10s %s", label, value))
+			out = append(out, fmt.Sprintf("    %-10s %s", label, value))
 		}
 	}
 	line("attr", joinPairs(p.Attrs))
@@ -159,6 +193,7 @@ func (r *RecipeRunResult) ToStringSlice() []string {
 	line("classes", strings.Join(p.Storage, ", "))
 	line("subassets", strings.Join(p.Subassets, ", "))
 	line("mount", p.Mount)
+	line("tags", strings.Join(p.Tags, ", "))
 	line("on exists", string(p.OnExists))
 	return out
 }
@@ -185,3 +220,20 @@ func joinPairs(m map[string]string) string {
 	}
 	return strings.Join(pairs, ", ")
 }
+
+// RecipeStep is one operation a recipe run did, or skipped (an asset or a dependency that exists, an
+// optional source that does not resolve), with why.
+type RecipeStep struct {
+	Recipe string           `json:"recipe"`
+	Op     string           `json:"op"` // add, source add, product add
+	Target string           `json:"target"`
+	Status RecipeStepStatus `json:"status"`
+	Note   string           `json:"note,omitempty"`
+}
+
+type RecipeStepStatus string
+
+const (
+	RecipeStepDone    RecipeStepStatus = "done"
+	RecipeStepSkipped RecipeStepStatus = "skipped"
+)

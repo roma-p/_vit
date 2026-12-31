@@ -20,8 +20,11 @@ const evalTimeout = 2 * time.Second
 // fields are the fields a recipe may set; any other is refused, a typo found at once.
 var fields = []string{
 	"vit_api", "doc", "input", "attr", "asset_path", "src", "message", "branches", "meta", "sources",
-	"products", "storage", "subassets", "mount", "on_exists",
+	"products", "storage", "subassets", "mount", "on_exists", "children", "tags",
 }
+
+// callFields are the fields of a call of another recipe, in children.
+var callFields = []string{"recipe", "input"}
 
 // unsafeGlobals are the functions of Lua's base library a recipe does not get: loading code or files,
 // printing, changing environments.
@@ -143,8 +146,10 @@ func (r *loaded) read() error {
 	if !isNumber || int(api) != APIVersion {
 		return r.newErr("vit_api is " + strconv.Itoa(APIVersion) + ", the version of the recipe API it is written for")
 	}
-	if r.table.RawGetString("asset_path") == lua.LNil {
-		return r.newErr("asset_path is required: where the asset goes, from its attributes")
+	hasAsset := r.table.RawGetString("asset_path") != lua.LNil
+	hasChildren := r.table.RawGetString("children") != lua.LNil
+	if !hasAsset && !hasChildren {
+		return r.newErr("a recipe has an asset_path (where its asset goes, from its attributes), children (the recipes it calls), or both")
 	}
 	if doc, isString := scalar(r.table.RawGetString("doc")); isString {
 		r.doc = doc

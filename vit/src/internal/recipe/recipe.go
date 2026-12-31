@@ -57,6 +57,13 @@ func Plan(ctx context.Context, file string, source []byte, given map[string]stri
 	if plan.AssetPath, err = r.string("asset_path", all); err != nil {
 		return nil, err
 	}
+	if plan.Children, err = r.calls(all); err != nil {
+		return nil, err
+	}
+	hasAsset := r.table.RawGetString("asset_path") != lua.LNil
+	if !hasAsset {
+		return plan, nil
+	}
 	if plan.AssetPath == "" {
 		return nil, r.newErr("asset_path is required")
 	}
@@ -76,6 +83,9 @@ func Plan(ctx context.Context, file string, source []byte, given map[string]stri
 		return nil, err
 	}
 	if plan.Subassets, err = r.stringList("subassets", all); err != nil {
+		return nil, err
+	}
+	if plan.Tags, err = r.stringList("tags", all); err != nil {
 		return nil, err
 	}
 	if plan.Meta, err = r.jsonMap("meta", all); err != nil {
@@ -344,6 +354,53 @@ func (r *loaded) onExists(vars map[string]string) (types.RecipeOnExists, error) 
 		return types.RecipeOnExistsSkip, nil
 	}
 	return "", r.newErr("on_exists is fail or skip, not " + value)
+}
+
+// calls are the recipes children calls: each a table { recipe = "name", input = { ... } }, its name and
+// its inputs interpolated with this recipe's variables; a child sees only the inputs it is given.
+func (r *loaded) calls(vars map[string]string) ([]types.RecipePlanCall, error) {
+	value, err := r.field("children", vars)
+	if err != nil || value == lua.LNil {
+		return nil, err
+	}
+	items, err := r.list("children", value)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]types.RecipePlanCall, 0, len(items))
+	for i, item := range items {
+		field := "children[" + strconv.Itoa(i+1) + "]"
+		t, isTable := item.(*lua.LTable)
+		if !isTable {
+			return nil, r.newErr(field + " is { recipe = \"name\", input = { ... } }, not a " + item.Type().String())
+		}
+		var unknown []string
+		t.ForEach(func(k, _ lua.LValue) {
+			key, isString := k.(lua.LString)
+			if !isString || !slices.Contains(callFields, string(key)) {
+				unknown = append(unknown, k.String())
+			}
+		})
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			return nil, r.newErr(field + ": no field " + strings.Join(unknown, ", ") + "; its fields: " + strings.Join(callFields, ", "))
+		}
+		name, isString := scalar(t.RawGetString("recipe"))
+		if !isString || name == "" {
+			return nil, r.newErr(field + " names the recipe it calls: recipe = \"name\"")
+		}
+		call := types.RecipePlanCall{}
+		if call.Recipe, err = r.interpolate(field, name, vars); err != nil {
+			return nil, err
+		}
+		if input := t.RawGetString("input"); input != lua.LNil {
+			if call.Input, err = r.tableStrings(field+".input", input, vars); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, call)
+	}
+	return out, nil
 }
 
 // tableList is a field that is a list of tables of strings, each interpolated.
