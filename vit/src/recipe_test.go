@@ -404,3 +404,50 @@ func TestARecipeTagsItsAsset(t *testing.T) {
 		}
 	}
 }
+
+// Lists go from the command line to the recipes they call: a sequence of the shots given, each with the
+// tasks given.
+func TestRecipesTakeLists(t *testing.T) {
+	env := newLocksEnv(t)
+	seed := t.TempDir()
+	writeFile(t, filepath.Join(seed, "scene"), "scene")
+	recipes := t.TempDir()
+	writeFile(t, filepath.Join(recipes, "add_task.lua"), `recipe "add_task" {
+    vit_api = 1,
+    input = { path = str {} },
+    asset_path = ":/$path",
+    src = "`+filepath.ToSlash(seed)+`",
+}`)
+	writeFile(t, filepath.Join(recipes, "add_shot.lua"), `recipe "add_shot" {
+    vit_api = 1,
+    input = { seq = str {}, shot = int {}, tasks = list { enum { "layout", "anim", "lgt" } } },
+    children = function(i)
+        local out = {}
+        for _, task in ipairs(i.tasks) do
+            out[#out + 1] = { recipe = "add_task", input = { path = i.seq .. "/sh" .. string.format("%03d", tonumber(i.shot)) .. "/" .. task } }
+        end
+        return out
+    end,
+}`)
+	writeFile(t, filepath.Join(recipes, "add_seq.lua"), `recipe "add_seq" {
+    vit_api = 1,
+    input = { seq = str {}, shots = list { int {} }, tasks = list { enum { "layout", "anim", "lgt" } } },
+    children = function(i)
+        local out = {}
+        for _, shot in ipairs(i.shots) do
+            out[#out + 1] = { recipe = "add_shot", input = { seq = i.seq, shot = shot, tasks = i.tasks } }
+        end
+        return out
+    end,
+}`)
+	inRepo := fsutil.WithWorkDir(ctx(), env.repoPath)
+	run := must(env.client.RecipeRun(inRepo, filepath.Join(recipes, "add_seq.lua"), types.RecipeRunRequest{Inputs: map[string]string{"seq": "seq10", "shots": "10,20", "tasks": "anim,lgt"}}))
+	var added []string
+	for _, s := range run.Steps {
+		added = append(added, s.Target)
+	}
+	want := []string{"seq10/sh010/anim", "seq10/sh010/lgt", "seq10/sh020/anim", "seq10/sh020/lgt"}
+	if !slices.Equal(added, want) {
+		t.Errorf("added %v, want %v", added, want)
+	}
+}

@@ -118,10 +118,20 @@ func (r *loaded) inputValues(given map[string]string) (map[string]string, error)
 		}
 	}
 	values := make(map[string]string, len(r.inputs))
+	r.lists = map[string]bool{}
 	for _, in := range r.inputs {
 		value, isGiven := given[in.Name]
 		if !isGiven {
 			value = in.Default
+		}
+		if in.Type == types.RecipeInputList {
+			items, err := r.listValue(in, value)
+			if err != nil {
+				return nil, err
+			}
+			r.lists[in.Name] = true
+			values[in.Name] = strings.Join(items, ",")
+			continue
 		}
 		isMissing := value == "" && !in.Optional
 		if isMissing {
@@ -135,6 +145,33 @@ func (r *loaded) inputValues(given map[string]string) (map[string]string, error)
 		values[in.Name] = value
 	}
 	return values, nil
+}
+
+// listValue is the items of a list input, comma-separated in value, each checked by the list's item type;
+// none for a required list is refused.
+func (r *loaded) listValue(in types.RecipeInput, value string) ([]string, error) {
+	items := splitList(value)
+	if len(items) == 0 && !in.Optional {
+		return nil, r.newErr("input " + in.Name + " is required: a list, comma-separated")
+	}
+	item := types.RecipeInput{Name: in.Name, Type: in.Item, Pattern: in.Pattern, Values: in.Values}
+	for _, v := range items {
+		if err := r.checkInput(item, v); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}
+
+// splitList is the items of a comma-separated list, trimmed, the empty ones dropped.
+func splitList(value string) []string {
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
 }
 
 func (r *loaded) checkInput(in types.RecipeInput, value string) error {
@@ -394,13 +431,58 @@ func (r *loaded) calls(vars map[string]string) ([]types.RecipePlanCall, error) {
 			return nil, err
 		}
 		if input := t.RawGetString("input"); input != lua.LNil {
-			if call.Input, err = r.tableStrings(field+".input", input, vars); err != nil {
+			if call.Input, err = r.callInput(field+".input", input, vars); err != nil {
 				return nil, err
 			}
 		}
 		out = append(out, call)
 	}
 	return out, nil
+}
+
+// callInput is the inputs a call gives: strings, numbers or booleans, or a Lua list for a list input of
+// the called recipe (comma-joined), each interpolated.
+func (r *loaded) callInput(field string, value lua.LValue, vars map[string]string) (map[string]string, error) {
+	t, isTable := value.(*lua.LTable)
+	if !isTable {
+		return nil, r.newErr(field + " is a table { name = value }, not a " + value.Type().String())
+	}
+	out := map[string]string{}
+	var err error
+	t.ForEach(func(k, v lua.LValue) {
+		if err != nil {
+			return
+		}
+		key, isName := k.(lua.LString)
+		if !isName {
+			err = r.newErr(field + ": " + k.String() + " is not a name")
+			return
+		}
+		s, isScalar := scalar(v)
+		if list, isList := v.(*lua.LTable); isList {
+			items, listErr := r.list(field+"."+string(key), list)
+			if listErr != nil {
+				err = listErr
+				return
+			}
+			parts := make([]string, 0, len(items))
+			for _, item := range items {
+				p, isItem := scalar(item)
+				if !isItem {
+					err = r.newErr(field + "." + string(key) + ": a list of strings or numbers")
+					return
+				}
+				parts = append(parts, p)
+			}
+			s, isScalar = strings.Join(parts, ","), true
+		}
+		if !isScalar {
+			err = r.newErr(field + ": " + string(key) + " = " + v.String() + " is not a string, a number, a boolean or a list")
+			return
+		}
+		out[string(key)], err = r.interpolate(field, s, vars)
+	})
+	return out, err
 }
 
 // tableList is a field that is a list of tables of strings, each interpolated.

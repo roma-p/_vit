@@ -18,6 +18,7 @@ type Recipe struct {
 type RecipeInput struct {
 	Name     string          `json:"name"`
 	Type     RecipeInputType `json:"type"`
+	Item     RecipeInputType `json:"item,omitempty"` // list: the type of its items, Pattern and Values checking each
 	Optional bool            `json:"optional,omitempty"`
 	Default  string          `json:"default,omitempty"`
 	Pattern  string          `json:"pattern,omitempty"` // str: a Lua pattern the whole value matches
@@ -31,6 +32,7 @@ const (
 	RecipeInputEnum RecipeInputType = "enum"
 	RecipeInputInt  RecipeInputType = "int"
 	RecipeInputPath RecipeInputType = "path"
+	RecipeInputList RecipeInputType = "list" // items of the type Item, given comma-separated
 )
 
 // RecipePlan is what an add recipe makes of its inputs: the asset to add, at a path computed from its
@@ -109,7 +111,11 @@ func (r *RecipeLsResult) ToStringSlice() []string {
 
 // describe is an input on one line: its name, type and what it takes.
 func (in RecipeInput) describe() string {
-	line := fmt.Sprintf("%-10s %-5s", in.Name, in.Type)
+	typ := string(in.Type)
+	if in.Type == RecipeInputList {
+		typ = "list of " + string(in.Item)
+	}
+	line := fmt.Sprintf("%-10s %-5s", in.Name, typ)
 	switch {
 	case in.Type == RecipeInputEnum:
 		line += " " + strings.Join(in.Values, " | ")

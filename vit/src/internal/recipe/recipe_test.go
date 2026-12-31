@@ -169,3 +169,63 @@ func TestARecipeIsRefusedWhenItCannotBeRead(t *testing.T) {
 		}
 	}
 }
+
+const addSeq = `recipe "add_seq" {
+    vit_api = 1,
+    input = {
+        seq   = str {},
+        shots = list { int {} },
+        tasks = list { enum { "layout", "anim", "lgt" }, default = "layout,lgt" },
+        notes = list { str { pattern = "%a+" }, optional = true },
+    },
+    attr = { shots = "$shots" },
+    children = function(i)
+        local out = {}
+        for _, shot in ipairs(i.shots) do
+            out[#out + 1] = { recipe = "add_shot", input = { seq = i.seq, shot = shot, tasks = i.tasks } }
+        end
+        return out
+    end,
+}`
+
+// A list input takes comma-separated items, each of its item type: a Lua list in a function, joined in
+// a string, given to a child as a list.
+func TestARecipeTakesListInputs(t *testing.T) {
+	described, err := Describe(context.Background(), "add_seq.lua", []byte(addSeq))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shots := described.Inputs[2]; shots.Name != "shots" || shots.Type != types.RecipeInputList || shots.Item != types.RecipeInputInt {
+		t.Errorf("the shots input: %+v", shots)
+	}
+
+	plan, err := Plan(context.Background(), "add_seq.lua", []byte(addSeq), map[string]string{"seq": "seq10", "shots": "10, 20,30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Children) != 3 || plan.Children[1].Input["shot"] != "20" || plan.Children[0].Input["tasks"] != "layout,lgt" {
+		t.Errorf("the children: %+v", plan.Children)
+	}
+	if plan.Attrs["shots"] != "10,20,30" {
+		t.Errorf("$shots: %q, want the list joined", plan.Attrs["shots"])
+	}
+
+	for label, inputs := range map[string]map[string]string{
+		"an item not of its type": {"seq": "seq10", "shots": "10,sh20"},
+		"an item out of its enum": {"seq": "seq10", "shots": "10", "tasks": "layout,paint"},
+		"a required list empty":   {"seq": "seq10", "shots": " , "},
+		"an item not its pattern": {"seq": "seq10", "shots": "10", "notes": "ok,n0t"},
+	} {
+		if _, err := Plan(context.Background(), "add_seq.lua", []byte(addSeq), inputs); !types.IsErrCode(err, types.ErrRecipe) {
+			t.Errorf("%s: %v, want %s", label, err, types.ErrRecipe)
+		}
+	}
+	for label, source := range map[string]string{
+		"a list of lists": `recipe "r" { vit_api = 1, asset_path = ":/a", input = { x = list { list { int {} } } } }`,
+		"a list of none":  `recipe "r" { vit_api = 1, asset_path = ":/a", input = { x = list {} } }`,
+	} {
+		if _, err := Describe(context.Background(), "r.lua", []byte(source)); !types.IsErrCode(err, types.ErrRecipe) {
+			t.Errorf("%s: %v, want %s", label, err, types.ErrRecipe)
+		}
+	}
+}

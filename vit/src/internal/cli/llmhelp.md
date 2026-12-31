@@ -141,7 +141,8 @@ the scene would not read what was snapshotted with it.
 ## Recipes: assets planned from inputs
 
 - A recipe is a Lua file declaring `recipe "name" { ... }`, written for `vit_api = 1`: its inputs (`str`
-  with a Lua pattern, `enum`, `int`, `path`; required unless `optional`, a `default`), the attributes
+  with a Lua pattern, `enum`, `int`, `path`, or `list { <one of them> }`; required unless `optional`, a
+  `default`), the attributes
   computed from them, the asset path from the attributes (`asset_path = ":/$seq/$shot/$task"`), and what
   to set on the asset. `$name` and `${name:03}` are replaced by an input or an attribute, `$$` is a `$`.
   It runs in a sandbox: no files, no processes, 2 s at most.
@@ -159,6 +160,9 @@ the scene would not read what was snapshotted with it.
   the run can be replayed); an `optional` source that does not resolve is skipped. It lists each step,
   done or skipped. `--dry-run` gives the plan and does nothing. An `asset_path` with an empty part (an
   optional input not given) is refused.
+- A list input is given comma-separated (`shots=10,20,30 tasks=anim,lgt`), each item checked by its type;
+  in a function it is a Lua list (`for _, s in ipairs(i.shots)`), in a string `$shots` is the list
+  joined by commas, and a call may give a Lua list to a list input of the recipe it calls.
 - A recipe calls recipes with `children = { { recipe = "add_asset", input = { path = "$seq/anim" } }, ... }`
   (or a function of the inputs returning that list, for a loop). A name is the recipe next to the
   caller: `name.lua` in its folder, of the same version of an asset of recipes; a ref or a `:/` path

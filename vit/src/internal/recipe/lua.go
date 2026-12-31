@@ -44,6 +44,7 @@ type loaded struct {
 	name   string
 	doc    string
 	inputs []types.RecipeInput
+	lists  map[string]bool // the inputs that are lists: a Lua list in a function, comma-joined in a string
 	table  *lua.LTable
 }
 
@@ -119,7 +120,7 @@ func (r *loaded) register() {
 		}))
 		return 1
 	}))
-	for _, t := range []types.RecipeInputType{types.RecipeInputStr, types.RecipeInputEnum, types.RecipeInputInt, types.RecipeInputPath} {
+	for _, t := range []types.RecipeInputType{types.RecipeInputStr, types.RecipeInputEnum, types.RecipeInputInt, types.RecipeInputPath, types.RecipeInputList} {
 		L.SetGlobal(string(t), L.NewFunction(func(L *lua.LState) int {
 			spec := L.OptTable(1, L.NewTable())
 			spec.RawSetString(inputMarker, lua.LString(t))
@@ -179,19 +180,35 @@ func (r *loaded) readInputs() error {
 			inputType, isMarked = spec.RawGetString(inputMarker).(lua.LString)
 		}
 		if !isName || !isMarked {
-			err = r.newErr("input " + k.String() + " is str { ... }, enum { ... }, int { ... } or path { ... }")
+			err = r.newErr("input " + k.String() + " is str { ... }, enum { ... }, int { ... }, path { ... } or list { <one of them> }")
 			return
 		}
 		in := types.RecipeInput{Name: string(name), Type: types.RecipeInputType(inputType)}
 		in.Optional = lua.LVAsBool(spec.RawGetString("optional"))
 		in.Default, _ = scalar(spec.RawGetString("default"))
-		in.Pattern, _ = scalar(spec.RawGetString("pattern"))
-		for i := 1; i <= spec.MaxN(); i++ {
-			if s, isString := scalar(spec.RawGetInt(i)); isString {
+		itemSpec := spec
+		if in.Type == types.RecipeInputList {
+			item, isItem := spec.RawGetInt(1).(*lua.LTable)
+			var itemType lua.LString
+			isItemMarked := false
+			if isItem {
+				itemType, isItemMarked = item.RawGetString(inputMarker).(lua.LString)
+			}
+			isNested := isItemMarked && types.RecipeInputType(itemType) == types.RecipeInputList
+			if !isItemMarked || isNested {
+				err = r.newErr("input " + in.Name + " is a list of str { ... }, enum { ... }, int { ... } or path { ... }")
+				return
+			}
+			in.Item = types.RecipeInputType(itemType)
+			itemSpec = item
+		}
+		in.Pattern, _ = scalar(itemSpec.RawGetString("pattern"))
+		for i := 1; i <= itemSpec.MaxN(); i++ {
+			if s, isString := scalar(itemSpec.RawGetInt(i)); isString {
 				in.Values = append(in.Values, s)
 			}
 		}
-		isEnumWithoutValues := in.Type == types.RecipeInputEnum && len(in.Values) == 0
+		isEnumWithoutValues := (in.Type == types.RecipeInputEnum || in.Item == types.RecipeInputEnum) && len(in.Values) == 0
 		if isEnumWithoutValues {
 			err = r.newErr("input " + in.Name + " is an enum of no value: enum { \"a\", \"b\" }")
 			return
@@ -211,7 +228,15 @@ func (r *loaded) field(field string, vars map[string]string) (lua.LValue, error)
 	}
 	arg := r.state.NewTable()
 	for k, v := range vars {
-		arg.RawSetString(k, lua.LString(v))
+		if !r.lists[k] {
+			arg.RawSetString(k, lua.LString(v))
+			continue
+		}
+		list := r.state.NewTable()
+		for _, item := range splitList(v) {
+			list.Append(lua.LString(item))
+		}
+		arg.RawSetString(k, list)
 	}
 	if err := r.state.CallByParam(lua.P{Fn: fn, NRet: 1, Protect: true}, arg); err != nil {
 		return nil, r.newErr(field + ": " + err.Error())
