@@ -108,10 +108,20 @@ func (o *operationSourceAdd) Locks() transaction.Locks {
 	return transaction.Locks{Edited: []*types.Ref{o.RefWithNewDep}, EditOp: transaction.TransactionBranch}
 }
 
+// Prepare checks the source early, to refuse it before any transaction: its locks need nothing. A
+// consumer that does not exist yet is not refused here, Validate refuses it: an operation before it in a
+// plan may create it.
 func (o *operationSourceAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
+	consumerExists, _, err := assetAndBranchExist(ctx, opctx, o.RefWithNewDep)
+	if err != nil {
+		return err
+	}
+	if !consumerExists {
+		return nil
+	}
 	if err := o.Validate(ctx, opctx); err != nil {
 		return err
 	}

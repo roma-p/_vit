@@ -135,7 +135,7 @@ func (o *operationProductAdd) Prepare(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 ) error {
-	assetExists, branchExists, err := productTargetState(ctx, opctx, o.RefTarget)
+	assetExists, branchExists, err := assetAndBranchExist(ctx, opctx, o.RefTarget)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,9 @@ func (o *operationProductAdd) historySummary() string {
 	return fmt.Sprintf("%s → %s", o.ProductName, o.RefTarget.RelativePath())
 }
 
-func productTargetState(
+// assetAndBranchExist tells whether the asset of ref exists, and its branch, read from the tree index
+// and the asset: what a Prepare sees, before the transaction.
+func assetAndBranchExist(
 	ctx context.Context,
 	opctx *opcontext.OperationContext,
 	ref *types.Ref,
