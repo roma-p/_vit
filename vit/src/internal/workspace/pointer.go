@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"vit/internal/fsutil"
@@ -134,23 +136,29 @@ func resolveWorkspace(opctx *opcontext.OperationContext, repoPath string, ref *t
 	default:
 		return "", "", false, nil
 	}
-	reverse, err := fsutil.NewJSONHandlerFromFile[RefPointers](refPointersPath(repoPath, ref.AssetPath))
+	reverse, err := readRefPointers(repoPath, ref.AssetPath)
 	if err != nil {
+		return "", "", false, newErrWorkspaceInternal(err, "cannot read the workspaces of "+ref.AssetPath)
+	}
+	if reverse == nil {
 		return "", "", false, nil
 	}
-	rel, ok := reverse.Data.Workspaces[ref.ObjectPath()]
+	rel, ok := reverse.Workspaces[ref.ObjectPath()]
 	if !ok {
 		return "", "", false, nil
 	}
-	h, err := fsutil.NewJSONHandlerFromFile[Pointer](pointerPath(repoPath, rel))
-	if err != nil || !sameObject(&h.Data.Ref, ref) {
+	pointer, err := fsutil.ReadJSONConfirmed[Pointer](pointerPath(repoPath, rel), pointerReadTries)
+	if err != nil {
+		return "", "", false, newErrWorkspaceInternal(err, "cannot read the pointer of the workspace "+rel)
+	}
+	if pointer == nil || !sameObject(&pointer.Ref, ref) {
 		return "", "", false, nil
 	}
-	isOnMaster := reverse.Data.Mount == ""
+	isOnMaster := reverse.Mount == ""
 	if isOnMaster {
 		return fsutil.PathOS(repoPath, rel), repoPath, true, nil
 	}
-	mount, err := opctx.MountOf(&types.Asset{RepoUID: ref.RepoUID, AssetPath: ref.AssetPath, Mount: reverse.Data.Mount})
+	mount, err := opctx.MountOf(&types.Asset{RepoUID: ref.RepoUID, AssetPath: ref.AssetPath, Mount: reverse.Mount})
 	if err != nil {
 		return "", "", false, err
 	}
@@ -231,6 +239,28 @@ func tryResolveRef(
 
 func pointerPath(repoPath, rel string) string {
 	return fsutil.StorePath(repoPath, types.StoreKindPointer, fsutil.StoreID(rel), ".json")
+}
+
+// pointerReadTries is how many reads confirm a workspace file another client may be replacing (NFS).
+const pointerReadTries = 3
+
+// readRefPointers reads the workspaces of an asset, nil when it has none: a read failing while another
+// client replaces the file (stale or transient on NFS) is tried again, a file absent is not.
+func readRefPointers(repoPath, assetPath string) (*RefPointers, error) {
+	path := refPointersPath(repoPath, assetPath)
+	var reverse *RefPointers
+	err := fsutil.RetryRead(pointerReadTries, func() error {
+		h, err := fsutil.NewJSONHandlerFromFile[RefPointers](path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		reverse = h.Data
+		return nil
+	})
+	return reverse, err
 }
 
 func refPointersPath(repoPath, assetPath string) string {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"vit/internal/fsutil"
 	"vit/internal/opcontext"
@@ -112,6 +113,43 @@ func TestConcurrentPresentationsOfOneAssetAllResolve(t *testing.T) {
 	for _, ref := range refs {
 		if _, ok := resolves(t, repo, ref); !ok {
 			t.Fatalf("%s lost", ref.ObjectPath())
+		}
+	}
+}
+
+// A workspace file that cannot be read is an error, not an object without a workspace: a snapshot then
+// says why instead of "untracked". An asset never presented is absent at once, with no retry.
+func TestAnUnreadableWorkspaceFileIsAnError(t *testing.T) {
+	repo := t.TempDir()
+	rr := &types.RepoRef{UID: "repo", Path: repo}
+	branch := types.NewRefBranch(rr, "sh010/anim", "base")
+	var noOpctxOnMaster *opcontext.OperationContext
+
+	start := time.Now()
+	_, ok, err := ResolveWorkspacePathFromRef(noOpctxOnMaster, repo, types.NewRefBranch(rr, "sh020/anim", "base"))
+	if ok || err != nil || time.Since(start) > 50*time.Millisecond {
+		t.Errorf("an asset never presented: ok %v, err %v, in %s; want absent at once", ok, err, time.Since(start))
+	}
+
+	presentAt(t, repo, "sh010/anim/branches/branch-base", branch)
+	rel, _ := resolves(t, repo, branch)
+	for label, path := range map[string]string{
+		"its pointer":  pointerPath(repo, rel),
+		"its pointers": refPointersPath(repo, branch.AssetPath),
+	} {
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, ok, err := ResolveWorkspacePathFromRef(noOpctxOnMaster, repo, branch)
+		if ok || !types.IsErrCode(err, types.ErrWorkspaceInternal) {
+			t.Errorf("%s unreadable: ok %v, err %v; want %s", label, ok, err, types.ErrWorkspaceInternal)
+		}
+		if err := os.WriteFile(path, original, 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

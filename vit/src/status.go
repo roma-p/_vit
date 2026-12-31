@@ -128,7 +128,12 @@ func resolveChangeRecord(
 		isSkipped := versionedOnly(request.Opctx, jsonAsset.Data, commitBranch.Dependencies)
 		workspaceDirStat, err = fsutil.NewDirStatFromDir(ctx, workspacePath, isSkipped)
 		if err != nil {
-			return nil, workspace.NewErrUntrackedFile(request.BranchRef.RelativePath())
+			return nil, types.NewInternalVitError(
+				types.ErrWorkspaceInternal,
+				err,
+				[]string{"cannot read the workspace of " + request.BranchRef.RelativePath()},
+				[]any{"path", workspacePath},
+			)
 		}
 		droppedMoved, err = setMovedApart(ctx, request.Opctx, jsonAsset.Data, contentRoot, lastCommitStat, workspaceDirStat, baseline)
 		if err != nil {
